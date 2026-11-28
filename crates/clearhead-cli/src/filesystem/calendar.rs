@@ -388,6 +388,7 @@ fn prepare_calendar_sync(
     report.lifecycle = lifecycle;
     report.habit_exports = habit_export_ids;
     report.habit_series = habit_exports.series.plan(&store)?;
+    report.habit_pending = habit_exports.series.pending_ids();
     report.warnings.extend(habit_exports.warnings);
     let mut mirror_resources = linked_mirrors;
     mirror_resources.extend(sync_recurring_mirror_resources(

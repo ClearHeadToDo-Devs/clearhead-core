@@ -199,18 +199,26 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
     for id in &report.habit_exports {
         println!("push habit → calendar series created: #{id}");
     }
+    for id in &report.habit_pending {
+        println!("pull calendar → habit retained occurrence overrides: #{id}");
+    }
     for entry in &report.habit_series {
+        let target = if entry.action_id.is_some() {
+            "action"
+        } else {
+            "habit"
+        };
         let mut changes = Vec::new();
-        render_merge_field("habit", "title", &entry.title, &mut changes);
-        render_merge_field("habit", "recurrence", &entry.recurrence, &mut changes);
-        render_merge_field("habit", "description", &entry.description, &mut changes);
-        render_merge_field("habit", "block", &entry.block, &mut changes);
-        render_merge_field("habit", "exceptions", &entry.exceptions, &mut changes);
+        render_merge_field(target, "title", &entry.title, &mut changes);
+        render_merge_field(target, "recurrence", &entry.recurrence, &mut changes);
+        render_merge_field(target, "description", &entry.description, &mut changes);
+        render_merge_field(target, "block", &entry.block, &mut changes);
+        render_merge_field(target, "exceptions", &entry.exceptions, &mut changes);
         println!(
-            "{}: Habit {} #{}",
+            "{}: {} #{}",
             changes.join(", "),
             entry.name,
-            entry.habit_id
+            entry.target_id()
         );
     }
     for lifecycle in &report.lifecycle {

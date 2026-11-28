@@ -1,4 +1,4 @@
-//! Native delivery of text-authored Habit catch-up. No calendar I/O effects.
+//! Native delivery of Habit catch-up, retained edits and initial merge bases.
 
 mod fast_forward;
 pub use fast_forward::fast_forward;
@@ -11,6 +11,11 @@ use clearhead_core::domain::Habit;
 use clearhead_core::domain::habit_slots::{SlotKey, occurrence_id};
 use clearhead_core::workspace::action_files::{
     ActionFileRole, actions_anchor, classify_action_file,
+};
+use clearhead_core::workspace::calendar::habit_occurrences::apply_pending_override;
+use clearhead_core::workspace::calendar::habit_series::stamp_occurrence_base;
+use clearhead_core::workspace::calendar::sync_store::{
+    PlansSyncStore, decode_plans_sync_store, encode_plans_sync_store,
 };
 use clearhead_core::workspace::habit_files::habits_from_actions;
 use clearhead_core::workspace::habit_stamp::{
@@ -71,7 +76,17 @@ pub fn apply_habits(
         .collect();
 
     let workspace = read_workspace(workspace_root)?;
+    let store_path = mounts.workspace.join("sync/plans.json");
+    files.read(&store_path)?;
+    let (store_snapshot, store_expected) = &files.files[&store_path];
+    let store_text =
+        std::str::from_utf8(store_snapshot.bytes()).map_err(|error| at_path(&store_path, error))?;
+    let store = decode_plans_sync_store(
+        (*store_expected != ExpectedResource::Missing).then_some(store_text),
+        &mounts.plans_root(),
+    )?;
     let mut apply = CatchUp {
+        store,
         files,
         scope: PredecessorScope::new(&workspace.charters),
         occupied,
@@ -95,6 +110,10 @@ pub fn apply_habits(
         let target = actions_anchor(path).expect("classified Habit path");
         validate_source_path(&target, &charter_root)?;
         apply.stage_file(path, doc, &target, charter_id)?;
+    }
+    if apply.result.occurrences > 0 {
+        let bytes = encode_plans_sync_store(&apply.store)?.into_bytes();
+        apply.effects.push(apply.files.write(&store_path, bytes)?);
     }
     if !dry_run && !apply.effects.is_empty() {
         let batch = EffectBatch::new(apply.effects, apply.files.preconditions())
@@ -138,6 +157,7 @@ fn discover(
 
 struct CatchUp<'a> {
     files: ObservedFiles<'a>,
+    store: PlansSyncStore,
     scope: PredecessorScope,
     occupied: HashSet<Uuid>,
     repeated: HashSet<Uuid>,
@@ -188,7 +208,10 @@ impl CatchUp<'_> {
             self.result.has_backlog |= batch.has_backlog;
             self.result.occurrences += batch.occurrences.len();
             for occurrence in batch.occurrences {
-                let tree = occurrence.actions();
+                let mut tree = occurrence.actions().to_vec();
+                apply_pending_override(&mut tree[0], metadata.extra.get("habits"))
+                    .map_err(WorkspaceError::Actions)?;
+                stamp_occurrence_base(&mut self.store, &tree[0])?;
                 metadata
                     .actions
                     .entry(tree[0].id.to_string())
@@ -198,7 +221,7 @@ impl CatchUp<'_> {
                     .clone()
                     .map(OccurrenceLineage::Native);
                 self.occupied.extend(tree.iter().map(|action| action.id));
-                generated.extend_from_slice(tree);
+                generated.extend_from_slice(&tree);
             }
         }
         if generated.is_empty() {

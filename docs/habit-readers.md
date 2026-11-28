@@ -111,9 +111,29 @@ local pushes, independent conflicts, dry-run immutability and repeat sync.
 
 The timestamp reader recognizes IANA zones and verifies ClearHead's own
 constant-offset definition. Other custom TZIDs warn and hold only that
-resource. Occurrence edits, UID replacement, deletion, and closing a series
-are not implemented here. Pending occurrence overrides prevent recreating a
-missing calendar resource, rather than silently discarding them.
+resource. UID replacement, deletion, and closing a series are not implemented
+here. Pending occurrence overrides prevent recreating a missing calendar
+resource, rather than silently discarding them.
+
+Single-occurrence VEVENT edits use the same native field merge for the
+materialized Action's name, description and block. The canonical native key
+comes from RECURRENCE-ID, never the moved DTSTART; only the root is patched,
+not its template steps, window or workflow fields. Catch-up records initial
+merge bases with the generated rows, so an override received before the next
+calendar sync still has a three-way baseline. Multiple series/occurrence pushes
+compose into one resource write; occurrence pulls compose with other Action
+changes in the same text file.
+
+Overrides for unmaterialized slots are retained under the Habit's UUID in
+`pending_overrides`, as calendar text including its time-zone definitions.
+Catch-up applies those sidecar facts when the original slot arrives, without
+reading the calendar or moving the arrival cutoff to the new DTSTART. Repeated
+sync does not rewrite unchanged pending facts. The added reader inventory
+matches are owning ordinary-Action file lookups and reuse of already hydrated
+native lineage, not discovery or lowering of Habit/template rows. Additional
+`habit_calendar_roundtrip` regressions cover name/description pulls, original-slot
+identity through DATE/floating/UTC moves, retained future edits, Action-UUID
+conflict resolution, dry runs and stable replay.
 
 ## Guard and evidence
 

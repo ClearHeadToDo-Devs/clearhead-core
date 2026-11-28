@@ -644,6 +644,209 @@ fn an_unsupported_zone_holds_only_its_habit_resource() {
     );
 }
 
+fn materialize(env: &TestEnv, now: &str) -> usize {
+    let result = clearhead_cli::filesystem::habits::apply_habits(
+        &env.data_dir,
+        now.parse().unwrap(),
+        100,
+        false,
+    )
+    .unwrap();
+    assert!(result.refused.is_empty(), "{:?}", result.refused);
+    result.occurrences
+}
+
+fn native_occurrence(env: &TestEnv, key: &str) -> clearhead_core::Action {
+    use clearhead_core::domain::habit_slots::{SlotKey, occurrence_id};
+    let id = occurrence_id(SERIES.parse().unwrap(), &key.parse::<SlotKey>().unwrap());
+    clearhead_cli::filesystem::load_domain_model(&env.data_dir)
+        .unwrap()
+        .all_actions()
+        .into_iter()
+        .find(|action| action.id == id)
+        .unwrap()
+        .clone()
+}
+
+fn add_override(path: &std::path::Path, fields: &str) {
+    let source = fs::read_to_string(path).unwrap();
+    fs::write(path, source.replace("END:VCALENDAR", &format!(
+        "BEGIN:VEVENT\r\nUID:{SERIES}\r\nDTSTAMP:20261101T000000Z\r\n{fields}\r\nEND:VEVENT\r\nEND:VCALENDAR"
+    ))).unwrap();
+}
+
+#[test]
+fn a_calendar_occurrence_rename_and_description_target_only_its_action() {
+    let (env, path, definition) = series_fixture("2026-11-09", "$Original body$");
+    assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);
+    let before = native_occurrence(&env, "D:2026-11-10");
+    add_override(
+        &path,
+        "RECURRENCE-ID;VALUE=DATE:20261110\r\nSUMMARY:Phone rename\r\nDESCRIPTION:Budget $5 and [notes]",
+    );
+    let peer = fs::read_to_string(&path).unwrap();
+    let snapshot = snapshot_tree(&env.data_dir);
+    env.command()
+        .args(["sync", "calendar", "--dry-run"])
+        .assert()
+        .success();
+    assert_eq!(snapshot_tree(&env.data_dir), snapshot);
+    env.command().args(["sync", "calendar"]).assert().success();
+    let changed = native_occurrence(&env, "D:2026-11-10");
+    let mut expected = before;
+    expected.name = "Phone rename".into();
+    expected.description = Some("Budget $5 and [notes]".into());
+    assert_eq!(changed, expected);
+    assert_eq!(native_occurrence(&env, "D:2026-11-09").name, "Review");
+    assert_eq!(
+        native_occurrence(&env, "D:2026-11-11")
+            .description
+            .as_deref(),
+        Some("Original body")
+    );
+    assert_eq!(
+        fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+        definition
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), peer);
+    assert_series_stable(&env);
+}
+
+#[test]
+fn a_moved_occurrence_keeps_its_original_slot_and_native_uuid_in_every_text_frame() {
+    for (block, key, recurrence, start, end, moved) in [
+        (
+            "2026-11-09/2026-11-10",
+            "D:2026-11-10",
+            "RECURRENCE-ID;VALUE=DATE:20261110",
+            "DTSTART;VALUE=DATE:20261120",
+            "DTEND;VALUE=DATE:20261122",
+            "2026-11-20/2026-11-21",
+        ),
+        (
+            "2026-11-09T09:00/2026-11-09T10:00",
+            "F:2026-11-10T09:00:00",
+            "RECURRENCE-ID:20261110T090000",
+            "DTSTART:20261120T110000",
+            "DTEND:20261120T120000",
+            "2026-11-20T11:00:00/2026-11-20T12:00:00",
+        ),
+        (
+            "2026-11-09T09:00+00:00/2026-11-09T10:00+00:00",
+            "U:2026-11-10T09:00:00Z",
+            "RECURRENCE-ID:20261110T090000Z",
+            "DTSTART:20261120T110000Z",
+            "DTEND:20261120T120000Z",
+            "2026-11-20T11:00:00Z/2026-11-20T12:00:00Z",
+        ),
+    ] {
+        let (env, path, definition) = series_fixture(block, "$Original body$");
+        assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);
+        let before = native_occurrence(&env, key);
+        add_override(&path, &format!("{recurrence}\r\n{start}\r\n{end}"));
+        env.command().args(["sync", "calendar"]).assert().success();
+        let changed = native_occurrence(&env, key);
+        assert_eq!(changed.id, before.id);
+        assert_eq!(changed.native_occurrence, before.native_occurrence);
+        assert_eq!(changed.name, before.name);
+        assert_eq!(changed.due_date, before.due_date);
+        assert_eq!(changed.planned.unwrap().to_string(), moved);
+        assert_eq!(
+            fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+            definition
+        );
+        assert_eq!(materialize(&env, "2026-11-21T12:00:00Z"), 0);
+        assert_series_stable(&env);
+    }
+}
+
+#[test]
+fn a_future_override_survives_sync_and_applies_when_the_original_slot_arrives() {
+    let (env, path, definition) = series_fixture("2026-11-09", "$Original body$");
+    assert_eq!(materialize(&env, "2026-11-09T12:00:00Z"), 1);
+    env.command().args(["sync", "calendar"]).assert().success();
+    add_override(
+        &path,
+        "RECURRENCE-ID;VALUE=DATE:20261111\r\nDTSTART;VALUE=DATE:20261120\r\nDTEND;VALUE=DATE:20261122\r\nSUMMARY:Future rename\r\nDESCRIPTION:Future body",
+    );
+    env.command().args(["sync", "calendar"]).assert().success();
+    let sidecar = env.data_dir.join("charters/.next.json");
+    let facts: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&sidecar).unwrap()).unwrap();
+    assert!(
+        facts["habits"][SERIES]["pending_overrides"]["D:2026-11-11"]
+            .as_str()
+            .unwrap()
+            .contains("Future rename")
+    );
+    assert_series_stable(&env);
+    // Catch-up consumes native sidecar facts, not a second read of the calendar.
+    fs::remove_file(&path).unwrap();
+    assert_eq!(materialize(&env, "2026-11-10T12:00:00Z"), 1);
+    assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 1);
+    let changed = native_occurrence(&env, "D:2026-11-11");
+    assert_eq!(changed.name, "Future rename");
+    assert_eq!(changed.description.as_deref(), Some("Future body"));
+    assert_eq!(
+        changed.planned.unwrap().to_string(),
+        "2026-11-20/2026-11-21"
+    );
+    assert_eq!(native_occurrence(&env, "D:2026-11-10").name, "Review");
+    assert_eq!(materialize(&env, "2026-11-21T12:00:00Z"), 0);
+    assert_eq!(
+        fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+        definition
+    );
+}
+
+#[test]
+fn occurrence_conflicts_resolve_by_action_uuid_and_share_the_series_calendar_write() {
+    let (env, path, _) = series_fixture("2026-11-09", "$Original body$");
+    assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);
+    env.command().args(["sync", "calendar"]).assert().success();
+    add_override(
+        &path,
+        "RECURRENCE-ID;VALUE=DATE:20261110\r\nSUMMARY:Phone rename\r\nDESCRIPTION:First body",
+    );
+    env.command().args(["sync", "calendar"]).assert().success();
+    let id = native_occurrence(&env, "D:2026-11-10").id.to_string();
+    let actions = env.data_dir.join("charters/next.actions");
+    let local = fs::read_to_string(&actions)
+        .unwrap()
+        .replace("Phone rename", "Local rename");
+    fs::write(&actions, local).unwrap();
+    let habits = env.data_dir.join("charters/next.habits.actions");
+    let local = fs::read_to_string(&habits)
+        .unwrap()
+        .replace("Review", "Local series");
+    fs::write(&habits, local).unwrap();
+    let peer = fs::read_to_string(&path)
+        .unwrap()
+        .replace("SUMMARY:Phone rename", "SUMMARY:Remote rename")
+        .replace("DESCRIPTION:First body", "DESCRIPTION:Second body");
+    fs::write(&path, peer).unwrap();
+    env.command().args(["sync", "calendar"]).assert().code(2);
+    assert_eq!(native_occurrence(&env, "D:2026-11-10").name, "Local rename");
+    assert_eq!(
+        native_occurrence(&env, "D:2026-11-10")
+            .description
+            .as_deref(),
+        Some("Second body")
+    );
+    env.command()
+        .args(["sync", "calendar", "--conflict", "action", "--action", &id])
+        .assert()
+        .success();
+    let calendar = fs::read_to_string(&path).unwrap();
+    assert!(calendar.contains("SUMMARY:Local rename"), "{calendar}");
+    assert!(calendar.contains("SUMMARY:Local series"), "{calendar}");
+    assert!(
+        calendar.contains("RECURRENCE-ID;VALUE=DATE:20261110"),
+        "{calendar}"
+    );
+    assert_series_stable(&env);
+}
+
 #[test]
 fn floating_and_utc_anchors_keep_their_value_forms() {
     for (offset, suffix) in [("", ""), ("+00:00", "Z")] {

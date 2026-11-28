@@ -7,7 +7,11 @@ use std::path::{Path, PathBuf};
 use icalendar::{Calendar, Component, Event, Property};
 use uuid::Uuid;
 
-use crate::domain::Habit;
+use crate::domain::habit_slots::occurrence_id;
+use crate::domain::{Action, Habit};
+use crate::workspace::MarkdownCharter;
+
+use super::habit_occurrences::{overlay, pending_overrides, slot_key};
 use crate::reference::ReferenceEntity;
 use crate::workspace::WorkspaceError;
 use crate::workspace::actions::{
@@ -33,6 +37,8 @@ const EXCEPTIONS: &str = "habit_exceptions";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HabitSeriesEntry {
     pub habit_id: Uuid,
+    /// A single-occurrence edit targets this Action, not the Habit definition.
+    pub action_id: Option<Uuid>,
     pub name: String,
     pub title: Reconcile<String>,
     pub recurrence: Reconcile<String>,
@@ -42,6 +48,10 @@ pub struct HabitSeriesEntry {
 }
 
 impl HabitSeriesEntry {
+    pub fn target_id(&self) -> Uuid {
+        self.action_id.unwrap_or(self.habit_id)
+    }
+
     pub(super) fn outcomes(&self) -> [OutcomeKind; 5] {
         [
             kind(&self.title),
@@ -65,7 +75,7 @@ impl HabitSeriesEntry {
 
 impl ReferenceEntity for HabitSeriesEntry {
     fn reference_id(&self) -> Uuid {
-        self.habit_id
+        self.target_id()
     }
     fn reference_alias(&self) -> Option<&str> {
         None
@@ -80,7 +90,39 @@ struct SeriesFields {
     exceptions: SeriesExceptions,
 }
 
+/// Record the projection at native materialization, before a first peer edit
+/// can arrive. Catch-up and calendar export share these merge-base fields.
+pub fn stamp_occurrence_base(
+    store: &mut PlansSyncStore,
+    action: &Action,
+) -> Result<(), WorkspaceError> {
+    SeriesFields::occurrence(action)
+        .map_err(WorkspaceError::Actions)?
+        .stamp(store, action.id)
+}
+
 impl SeriesFields {
+    fn stamp(&self, store: &mut PlansSyncStore, id: Uuid) -> Result<(), WorkspaceError> {
+        store.stamp(id, TITLE, &self.title)?;
+        store.stamp(id, RULE, &self.rule)?;
+        store.stamp(id, DESCRIPTION, &self.description)?;
+        store.stamp(id, BLOCK, &self.block)?;
+        store.stamp(id, EXCEPTIONS, &self.exceptions)
+    }
+
+    fn occurrence(action: &Action) -> Result<Self, String> {
+        Ok(Self {
+            title: action.name.clone(),
+            rule: String::new(),
+            description: action.description.clone(),
+            block: SeriesBlock::from_planned(
+                action.planned.ok_or("occurrence has no block")?,
+                None,
+            ),
+            exceptions: SeriesExceptions::default(),
+        })
+    }
+
     fn local(habit: &Habit, metadata: Option<&serde_json::Value>) -> Result<Self, String> {
         let facts = facts(metadata, habit.definition.id)?;
         Ok(Self {
@@ -95,6 +137,8 @@ impl SeriesFields {
 
 struct ObservedSeries {
     id: Uuid,
+    habit_id: Uuid,
+    recurrence_id: Option<Property>,
     uid: String,
     path: PathBuf,
     calendar: PlanResourceState,
@@ -106,6 +150,7 @@ struct ObservedSeries {
 pub struct HabitSeriesInput {
     initial: BTreeMap<Uuid, SeriesFields>,
     observed: Vec<ObservedSeries>,
+    pending: BTreeMap<Uuid, BTreeMap<String, String>>,
     /// Immutable text reads obtained by the host for the resolved pulls.
     pub texts: BTreeMap<PathBuf, (ResourceLocation, String)>,
 }
@@ -114,14 +159,53 @@ impl HabitSeriesInput {
     pub(super) fn create(
         &mut self,
         habit: &Habit,
+        charter: &MarkdownCharter,
         metadata: Option<&serde_json::Value>,
     ) -> Result<(), String> {
         self.initial
             .insert(habit.definition.id, SeriesFields::local(habit, metadata)?);
+        for sourced in &charter.actions {
+            let action = &sourced.action;
+            if action
+                .native_occurrence
+                .as_ref()
+                .is_some_and(|o| o.habit_id == habit.definition.id)
+            {
+                self.initial
+                    .insert(action.id, SeriesFields::occurrence(action)?);
+            }
+        }
         Ok(())
     }
 
     pub(super) fn observe(
+        &mut self,
+        habit: &Habit,
+        charter: &MarkdownCharter,
+        resource: &PlanResourceState,
+        calendar: &Calendar,
+        event: &Event,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<(), String> {
+        let mut staged = Self::default();
+        staged.observe_master(
+            habit,
+            charter
+                .habits_file
+                .as_deref()
+                .ok_or("Habit has no source file")?,
+            resource,
+            calendar,
+            event,
+            metadata,
+        )?;
+        staged.observe_occurrences(habit, charter, resource, calendar, metadata)?;
+        self.observed.extend(staged.observed);
+        self.pending.extend(staged.pending);
+        Ok(())
+    }
+
+    fn observe_master(
         &mut self,
         habit: &Habit,
         path: &Path,
@@ -149,6 +233,8 @@ impl HabitSeriesInput {
         proposed.validate()?;
         self.observed.push(ObservedSeries {
             id: habit.definition.id,
+            habit_id: habit.definition.id,
+            recurrence_id: None,
             uid: event.get_uid().ok_or("missing calendar UID")?.to_owned(),
             path: path.to_path_buf(),
             calendar: resource.clone(),
@@ -164,6 +250,86 @@ impl HabitSeriesInput {
         Ok(())
     }
 
+    fn observe_occurrences(
+        &mut self,
+        habit: &Habit,
+        charter: &MarkdownCharter,
+        resource: &PlanResourceState,
+        calendar: &Calendar,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<(), String> {
+        let id = habit.definition.id;
+        let previous_pending = pending_overrides(metadata, id)?;
+        let mut pending = previous_pending.clone();
+        let mut overrides = BTreeMap::new();
+        for event in calendar.components.iter().filter_map(|c| c.as_event()) {
+            if event.property_value("RECURRENCE-ID").is_none() {
+                continue;
+            }
+            let slot = slot_key(calendar, event)?;
+            let mut validated = habit.definition.clone();
+            overlay(calendar, event, &mut validated)?;
+            let target = occurrence_id(id, &slot);
+            if overrides.insert(target, event).is_some() {
+                return Err(format!(
+                    "duplicate occurrence override for {}",
+                    slot.as_str()
+                ));
+            }
+            let mut retained = calendar.clone();
+            retained.components.retain(|c| c.as_event().is_none());
+            retained.push(event.clone());
+            pending.insert(slot.as_str().to_owned(), retained.to_string());
+        }
+        for sourced in &charter.actions {
+            let action = &sourced.action;
+            let Some(lineage) = action
+                .native_occurrence
+                .as_ref()
+                .filter(|o| o.habit_id == id)
+            else {
+                continue;
+            };
+            pending.remove(&lineage.occurrence_key);
+            let local = SeriesFields::occurrence(action)?;
+            let event = overrides.get(&action.id).copied();
+            let mut peer_action = action.clone();
+            if let Some(event) = event {
+                overlay(calendar, event, &mut peer_action)?;
+            }
+            let peer = SeriesFields::occurrence(&peer_action)?;
+            self.observed.push(ObservedSeries {
+                id: action.id,
+                habit_id: id,
+                recurrence_id: event
+                    .and_then(|e| e.properties().get("RECURRENCE-ID"))
+                    .cloned(),
+                uid: calendar
+                    .components
+                    .iter()
+                    .find_map(|c| c.as_event())
+                    .and_then(|e| e.get_uid())
+                    .ok_or("missing UID")?
+                    .to_owned(),
+                path: charter
+                    .actions_file
+                    .clone()
+                    .ok_or("occurrence has no actions file")?,
+                calendar: resource.clone(),
+                local,
+                peer,
+            });
+        }
+        if pending != previous_pending {
+            self.pending.insert(id, pending);
+        }
+        Ok(())
+    }
+
+    pub fn pending_ids(&self) -> Vec<Uuid> {
+        self.pending.keys().copied().collect()
+    }
+
     pub fn plan(&self, store: &PlansSyncStore) -> Result<Vec<HabitSeriesEntry>, WorkspaceError> {
         let titles = store.field_bases(TITLE)?;
         let rules = store.field_bases(RULE)?;
@@ -174,7 +340,8 @@ impl HabitSeriesInput {
             .observed
             .iter()
             .map(|series| HabitSeriesEntry {
-                habit_id: series.id,
+                habit_id: series.habit_id,
+                action_id: (series.id != series.habit_id).then_some(series.id),
                 name: series.local.title.clone(),
                 title: reconcile(
                     &series.local.title,
@@ -214,7 +381,7 @@ impl HabitSeriesInput {
         let pulls: BTreeSet<_> = entries
             .iter()
             .filter(|entry| entry.pulls_text())
-            .map(|entry| entry.habit_id)
+            .map(|entry| entry.target_id())
             .collect();
         self.observed
             .iter()
@@ -231,39 +398,15 @@ impl HabitSeriesInput {
     ) -> Result<BTreeSet<PathBuf>, WorkspaceError> {
         let mut dirty = BTreeSet::new();
         for entry in entries {
+            if entry.action_id.is_some() {
+                continue;
+            }
             if !matches!(entry.block, Reconcile::TakeCalendar(_))
                 && !matches!(entry.exceptions, Reconcile::TakeCalendar(_))
             {
                 continue;
             }
-            let charter = workspace
-                .charters
-                .iter()
-                .find(|charter| {
-                    charter
-                        .habits
-                        .iter()
-                        .any(|habit| habit.definition.id == entry.habit_id)
-                })
-                .ok_or_else(|| WorkspaceError::Parse("Habit has no owning charter".into()))?;
-            let resource = resources
-                .iter_mut()
-                .find(|resource| Some(&resource.actions_file) == charter.actions_file.as_ref())
-                .ok_or_else(|| WorkspaceError::Parse("Habit sidecar evidence is missing".into()))?;
-            let habits = resource
-                .sidecar
-                .extra
-                .entry("habits".into())
-                .or_insert_with(|| serde_json::json!({}));
-            let habits = habits
-                .as_object_mut()
-                .ok_or_else(|| WorkspaceError::Parse("invalid habits sidecar".into()))?;
-            let facts = habits
-                .entry(entry.habit_id.to_string())
-                .or_insert_with(|| serde_json::json!({}));
-            let facts = facts
-                .as_object_mut()
-                .ok_or_else(|| WorkspaceError::Parse("invalid Habit sidecar".into()))?;
+            let (path, facts) = habit_sidecar(workspace, resources, entry.habit_id)?;
             if let Reconcile::TakeCalendar(block) = &entry.block {
                 facts.insert("frame".into(), block.frame.clone().into());
             }
@@ -271,7 +414,15 @@ impl HabitSeriesInput {
                 facts.insert("exdate".into(), serde_json::json!(exceptions.exdate));
                 facts.insert("rdate".into(), serde_json::json!(exceptions.rdate));
             }
-            dirty.insert(resource.actions_file.clone());
+            dirty.insert(path);
+        }
+        for (id, pending) in &self.pending {
+            let (path, facts) = habit_sidecar(workspace, resources, *id)?;
+            let value = serde_json::json!(pending);
+            if facts.get("pending_overrides") != Some(&value) {
+                facts.insert("pending_overrides".into(), value);
+                dirty.insert(path);
+            }
         }
         Ok(dirty)
     }
@@ -280,23 +431,20 @@ impl HabitSeriesInput {
         self,
         entries: &[HabitSeriesEntry],
         store: &mut PlansSyncStore,
-    ) -> Result<Vec<Effect>, WorkspaceError> {
+        effects: &mut Vec<Effect>,
+    ) -> Result<(), WorkspaceError> {
         for (id, fields) in self.initial {
-            store.stamp(id, TITLE, &fields.title)?;
-            store.stamp(id, RULE, &fields.rule)?;
-            store.stamp(id, DESCRIPTION, &fields.description)?;
-            store.stamp(id, BLOCK, &fields.block)?;
-            store.stamp(id, EXCEPTIONS, &fields.exceptions)?;
+            fields.stamp(store, id)?;
         }
-        let mut effects = Vec::new();
         let mut pulls: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut calendars = BTreeMap::new();
         let observed: BTreeMap<_, _> = self
             .observed
             .into_iter()
             .map(|series| (series.id, series))
             .collect();
         for entry in entries {
-            let id = entry.habit_id;
+            let id = entry.target_id();
             let series = observed.get(&id).ok_or_else(|| {
                 WorkspaceError::Parse(format!("missing calendar evidence for Habit {id}"))
             })?;
@@ -309,23 +457,67 @@ impl HabitSeriesInput {
                 pulls.entry(&series.path).or_default().push(entry);
             }
             if entry.outcomes().contains(&OutcomeKind::TakeAction) {
-                effects.push(Effect::Write {
-                    path: series.calendar.location.clone(),
-                    bytes: patch_master(&series.calendar.source, &series.uid, entry)?.into_bytes(),
-                });
+                let source = calendars
+                    .entry(series.calendar.location.clone())
+                    .or_insert_with(|| series.calendar.source.clone());
+                *source = patch_master(source, &series.uid, series.recurrence_id.as_ref(), entry)?;
             }
         }
+        effects.extend(calendars.into_iter().map(|(path, source)| Effect::Write {
+            path,
+            bytes: source.into_bytes(),
+        }));
         for (path, entries) in pulls {
             let (location, source) = self.texts.get(path).ok_or_else(|| {
                 WorkspaceError::Parse(format!("missing text evidence for {}", path.display()))
             })?;
-            effects.push(Effect::Write {
-                path: location.clone(),
-                bytes: patch_text(source, &entries)?.into_bytes(),
-            });
+            if let Some(Effect::Write { bytes, .. }) = effects
+                .iter_mut()
+                .find(|effect| matches!(effect, Effect::Write { path, .. } if path == location))
+            {
+                let source = std::str::from_utf8(bytes)
+                    .map_err(|error| WorkspaceError::Parse(error.to_string()))?;
+                *bytes = patch_text(source, &entries)?.into_bytes();
+            } else {
+                effects.push(Effect::Write {
+                    path: location.clone(),
+                    bytes: patch_text(source, &entries)?.into_bytes(),
+                });
+            }
         }
-        Ok(effects)
+        Ok(())
     }
+}
+
+fn habit_sidecar<'a>(
+    workspace: &crate::workspace::Workspace,
+    resources: &'a mut [super::reconcile::SyncActionResourceState],
+    id: Uuid,
+) -> Result<(PathBuf, &'a mut serde_json::Map<String, serde_json::Value>), WorkspaceError> {
+    let charter = workspace
+        .charters
+        .iter()
+        .find(|charter| charter.habits.iter().any(|h| h.definition.id == id))
+        .ok_or_else(|| WorkspaceError::Parse("Habit has no owning charter".into()))?;
+    let resource = resources
+        .iter_mut()
+        .find(|r| Some(&r.actions_file) == charter.actions_file.as_ref())
+        .ok_or_else(|| WorkspaceError::Parse("Habit sidecar evidence is missing".into()))?;
+    let path = resource.actions_file.clone();
+    let habits = resource
+        .sidecar
+        .extra
+        .entry("habits".into())
+        .or_insert_with(|| serde_json::json!({}));
+    let facts = habits
+        .as_object_mut()
+        .ok_or_else(|| WorkspaceError::Parse("invalid habits sidecar".into()))?
+        .entry(id.to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    let facts = facts
+        .as_object_mut()
+        .ok_or_else(|| WorkspaceError::Parse("invalid Habit sidecar".into()))?;
+    Ok((path, facts))
 }
 
 fn equivalent_rules(left: &str, right: &str) -> bool {
@@ -347,7 +539,7 @@ fn patch_text(source: &str, entries: &[&HabitSeriesEntry]) -> Result<String, Wor
     let mut cursor = root.walk();
     let targets: BTreeMap<_, _> = entries
         .iter()
-        .map(|entry| (entry.habit_id, *entry))
+        .map(|entry| (entry.target_id(), *entry))
         .collect();
     let mut found = BTreeSet::new();
     let mut patches = Vec::new();
@@ -367,7 +559,7 @@ fn patch_text(source: &str, entries: &[&HabitSeriesEntry]) -> Result<String, Wor
         let Some(entry) = id.and_then(|id| targets.get(&id)) else {
             continue;
         };
-        if !found.insert(entry.habit_id) {
+        if !found.insert(entry.target_id()) {
             return Err(WorkspaceError::Parse(format!(
                 "duplicate Habit row #{}",
                 entry.habit_id
@@ -396,7 +588,7 @@ fn patch_text(source: &str, entries: &[&HabitSeriesEntry]) -> Result<String, Wor
         if let Reconcile::TakeCalendar(block) = &entry.block {
             let field = metadata
                 .iter()
-                .find(|node| node.child_by_field_name("recurrence").is_some())
+                .find(|node| node.kind() == "do_date")
                 .ok_or_else(|| WorkspaceError::Parse("Habit row has no planned block".into()))?;
             let start = field
                 .child_by_field_name("start")
@@ -442,9 +634,10 @@ fn patch_text(source: &str, entries: &[&HabitSeriesEntry]) -> Result<String, Wor
 fn patch_master(
     source: &str,
     uid: &str,
+    recurrence_id: Option<&Property>,
     entry: &HabitSeriesEntry,
 ) -> Result<String, WorkspaceError> {
-    let properties = master_properties(source, uid);
+    let properties = master_properties(source, uid, recurrence_id);
     let mut patches = Vec::new();
     for (key, outcome) in [("SUMMARY", &entry.title), ("RRULE", &entry.recurrence)] {
         let Reconcile::TakeAction(value) = outcome else {
@@ -542,7 +735,11 @@ fn read_property(source: &str) -> Result<Property, String> {
     icalendar::parser::unfold(source).parse()
 }
 
-fn master_properties(source: &str, uid: &str) -> BTreeMap<String, Vec<Range<usize>>> {
+fn master_properties(
+    source: &str,
+    uid: &str,
+    recurrence_id: Option<&Property>,
+) -> BTreeMap<String, Vec<Range<usize>>> {
     // The caller has already parsed and checked that this resource has one
     // VEVENT master. Walk physical spans only to keep its other bytes intact.
     let mut offset = 0;
@@ -575,7 +772,11 @@ fn master_properties(source: &str, uid: &str) -> BTreeMap<String, Vec<Range<usiz
             "END" => {
                 event_depth -= 1;
                 if event_depth == 0 {
-                    if !properties.contains_key("RECURRENCE-ID")
+                    let address = properties
+                        .get("RECURRENCE-ID")
+                        .and_then(|spans: &Vec<Range<usize>>| spans.first())
+                        .and_then(|span| read_property(&source[span.clone()]).ok());
+                    if address.as_ref() == recurrence_id
                         && properties
                             .get("UID")
                             .and_then(|spans: &Vec<Range<usize>>| spans.first())

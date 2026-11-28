@@ -119,7 +119,7 @@ pub fn plan_habit_exports(
         }
         let (charter, habit, metadata) = habits[uid];
         if !habit.definition.state.is_terminal()
-            && let Some(path) = &charter.habits_file
+            && charter.habits_file.is_some()
             && let Some(event) = calendar
                 .components
                 .iter()
@@ -127,7 +127,7 @@ pub fn plan_habit_exports(
                 .find(|event| event.property_value("RECURRENCE-ID").is_none())
             && let Err(error) = exports
                 .series
-                .observe(habit, path, resource, &calendar, event, metadata)
+                .observe(habit, charter, resource, &calendar, event, metadata)
         {
             exports.warnings.push(format!(
                 "Habit UID {uid} held at {}: {error}",
@@ -175,7 +175,7 @@ pub fn plan_habit_exports(
         }
         exports
             .series
-            .create(habit, metadata)
+            .create(habit, charter, metadata)
             .map_err(WorkspaceError::Parse)?;
         exports
             .creations

@@ -55,7 +55,13 @@ pub struct SeriesBlock {
 
 impl SeriesBlock {
     pub(super) fn local(habit: &Habit, facts: Option<&serde_json::Value>) -> Self {
-        let planned = habit.definition.planned.expect("validated Habit anchor");
+        Self::from_planned(
+            habit.definition.planned.expect("validated Habit anchor"),
+            facts,
+        )
+    }
+
+    pub(super) fn from_planned(planned: Planned, facts: Option<&serde_json::Value>) -> Self {
         let frame = facts
             .and_then(|facts| facts.get("frame"))
             .and_then(|v| v.as_str())
