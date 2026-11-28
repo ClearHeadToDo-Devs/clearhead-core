@@ -800,6 +800,182 @@ fn a_future_override_survives_sync_and_applies_when_the_original_slot_arrives() 
 }
 
 #[test]
+fn a_zoned_future_override_is_retained_byte_for_byte_and_repeat_sync_is_idle() {
+    let (env, path, _) = series_fixture(
+        "2026-11-09T09:00+05:30/2026-11-09T10:00+05:30",
+        "$Original body$",
+    );
+    add_override(
+        &path,
+        "RECURRENCE-ID;TZID=ClearHead-UTC+0530:20261111T090000\r\nDTSTART;TZID=ClearHead-UTC+0530:20261120T110000\r\nDTEND;TZID=ClearHead-UTC+0530:20261120T120000\r\nSUMMARY:Future rename",
+    );
+    let peer = fs::read_to_string(&path).unwrap();
+    env.command().args(["sync", "calendar"]).assert().success();
+    let sidecar = env.data_dir.join("charters/.next.json");
+    let facts: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&sidecar).unwrap()).unwrap();
+    let retained = facts["habits"][SERIES]["pending_overrides"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let zone = |source: &str| {
+        source
+            .split("BEGIN:VTIMEZONE")
+            .nth(1)
+            .unwrap()
+            .split("END:VTIMEZONE")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(zone(retained), zone(&peer));
+    assert_eq!(retained.matches("BEGIN:VEVENT").count(), 1);
+    let modified = fs::metadata(&sidecar).unwrap().modified().unwrap();
+    assert_series_stable(&env);
+    assert_eq!(
+        fs::metadata(&sidecar).unwrap().modified().unwrap(),
+        modified
+    );
+    fs::remove_file(&path).unwrap();
+    assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);
+    let changed = native_occurrence(&env, "U:2026-11-11T03:30:00Z");
+    assert_eq!(changed.name, "Future rename");
+    assert_eq!(
+        changed.planned.unwrap().to_string(),
+        "2026-11-20T11:00:00+05:30/2026-11-20T12:00:00+05:30"
+    );
+}
+
+#[test]
+fn unreadable_master_blocks_do_not_hold_safe_series_fields() {
+    for bad_end in ["DURATION:PT1H", "DTEND:20261109T100000Z"] {
+        let (env, path, original) =
+            series_fixture("2026-11-09T09:00/2026-11-09T10:00", "$Original body$");
+        let peer = fs::read_to_string(&path)
+            .unwrap()
+            .replace("DTEND:20261109T100000", bad_end)
+            .replace("SUMMARY:Review", "SUMMARY:Phone rename")
+            .replace("DESCRIPTION:Original body", "DESCRIPTION:New body")
+            .replace("COUNT=3", "COUNT=4");
+        fs::write(&path, &peer).unwrap();
+        env.command()
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stderr(contains("block held"));
+        assert_eq!(
+            fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+            original
+                .replace("Review", "Phone rename")
+                .replace("Original body", "New body")
+                .replace("COUNT=3", "COUNT=4")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), peer);
+        let snapshot = snapshot_tree(&env.data_dir);
+        env.command()
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stderr(contains("block held"));
+        assert_eq!(snapshot_tree(&env.data_dir), snapshot);
+        // Holding an unreadable peer block must also prevent a local block push.
+        let habits = env.data_dir.join("charters/next.habits.actions");
+        fs::write(
+            &habits,
+            fs::read_to_string(&habits)
+                .unwrap()
+                .replace("T09:00", "T08:00"),
+        )
+        .unwrap();
+        env.command()
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stderr(contains("block held"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), peer);
+    }
+}
+
+#[test]
+fn an_unreadable_override_does_not_hold_the_master_or_other_occurrences() {
+    for invalid in [
+        "DTSTART:20261110T090000\r\nDURATION:PT1H",
+        "DTSTART;TZID=Peer/Custom:20261110T090000",
+    ] {
+        let (env, path, original) = series_fixture("2026-11-09", "$Original body$");
+        assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);
+        let before = native_occurrence(&env, "D:2026-11-10");
+        add_override(
+            &path,
+            &format!("RECURRENCE-ID;VALUE=DATE:20261110\r\nSUMMARY:Held rename\r\n{invalid}"),
+        );
+        add_override(
+            &path,
+            "RECURRENCE-ID;VALUE=DATE:20261111\r\nSUMMARY:Safe occurrence",
+        );
+        let peer = fs::read_to_string(&path)
+            .unwrap()
+            .replace("SUMMARY:Review", "SUMMARY:Safe series");
+        fs::write(&path, &peer).unwrap();
+        env.command()
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stderr(contains("override held"));
+        assert_eq!(native_occurrence(&env, "D:2026-11-10"), before);
+        assert_eq!(
+            native_occurrence(&env, "D:2026-11-11").name,
+            "Safe occurrence"
+        );
+        assert_eq!(
+            fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+            original.replace("Review", "Safe series")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), peer);
+        let snapshot = snapshot_tree(&env.data_dir);
+        env.command()
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stderr(contains("override held"));
+        assert_eq!(snapshot_tree(&env.data_dir), snapshot);
+    }
+}
+
+#[test]
+fn a_same_frame_block_pull_does_not_rewrite_unchanged_sidecar_facts() {
+    let (env, path, _) = series_fixture("2026-11-09T09:00/2026-11-09T10:00", "");
+    for day in ["12", "13"] {
+        let peer = fs::read_to_string(&path)
+            .unwrap()
+            .replace("20261109", &format!("202611{day}"))
+            .replace("20261112", &format!("202611{day}"));
+        fs::write(&path, peer).unwrap();
+        let sidecar = env.data_dir.join("charters/.next.json");
+        let before = if day == "13" {
+            Some((
+                fs::read(&sidecar).unwrap(),
+                fs::metadata(&sidecar).unwrap().modified().unwrap(),
+            ))
+        } else {
+            None
+        };
+        env.command().args(["sync", "calendar"]).assert().success();
+        if let Some((bytes, modified)) = before {
+            assert_eq!(fs::read(&sidecar).unwrap(), bytes);
+            assert_eq!(
+                fs::metadata(&sidecar).unwrap().modified().unwrap(),
+                modified
+            );
+        }
+    }
+}
+
+#[test]
 fn occurrence_conflicts_resolve_by_action_uuid_and_share_the_series_calendar_write() {
     let (env, path, _) = series_fixture("2026-11-09", "$Original body$");
     assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);

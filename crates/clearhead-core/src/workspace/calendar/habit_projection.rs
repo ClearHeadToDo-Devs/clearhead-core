@@ -14,7 +14,7 @@ use crate::workspace::{Workspace, WorkspaceError};
 
 use super::habit_fields::{SeriesBlock, SeriesExceptions, description, facts};
 use super::habit_series::HabitSeriesInput;
-use super::habit_time::{fixed_timezone, read_bound};
+use super::habit_time::fixed_timezone;
 use super::reconcile::{PlanResourceState, SyncCalendarWrite};
 
 #[derive(Default)]
@@ -100,23 +100,6 @@ pub fn plan_habit_exports(
             )));
         }
         exports.existing.insert(resource.location.clone());
-        if let Some(error) = calendar
-            .components
-            .iter()
-            .filter_map(CalendarComponent::as_event)
-            .flat_map(|event| {
-                ["DTSTART", "DTEND", "RECURRENCE-ID"]
-                    .into_iter()
-                    .filter_map(|key| event.properties().get(key))
-            })
-            .find_map(|property| read_bound(&calendar, property).err())
-        {
-            exports.warnings.push(format!(
-                "Habit UID {uid} held at {}: {error}",
-                resource.location
-            ));
-            continue;
-        }
         let (charter, habit, metadata) = habits[uid];
         if !habit.definition.state.is_terminal()
             && charter.habits_file.is_some()
@@ -135,6 +118,8 @@ pub fn plan_habit_exports(
             ));
         }
     }
+
+    exports.warnings.append(&mut exports.series.warnings);
 
     for (uid, (charter, habit, metadata)) in habits {
         let id = habit.definition.id;
