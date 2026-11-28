@@ -33,7 +33,8 @@ const STORE_VERSION: u32 = 1;
 
 type Time = Option<DateTime<Local>>;
 
-/// Machine-local merge bases, keyed first by action UUID and then by field.
+/// Machine-local merge bases, keyed first by native UUID and then by field.
+/// Habit fields are namespaced separately from the legacy Action fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlansSyncStore {
     pub version: u32,

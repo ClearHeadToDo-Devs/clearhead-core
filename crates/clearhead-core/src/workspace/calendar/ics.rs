@@ -191,7 +191,7 @@ pub fn parse_ics(content: &str, logical_path: &Path) -> Result<Vec<ICSPlan>, Wor
     Ok(plans)
 }
 
-fn validate_plan_component_identities(
+pub(super) fn validate_plan_component_identities(
     calendar: &Calendar,
     logical_path: &Path,
 ) -> Result<(), WorkspaceError> {

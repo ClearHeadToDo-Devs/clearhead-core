@@ -81,6 +81,30 @@ occurrence tree as one-off Plans. `fast_forward_habit` tests targeting, preview,
 retry, preserving live/history bytes and leaving the next slot unmaterialized
 until it is due.
 
+## Native Habit calendar sync
+
+`sync calendar` creates one VEVENT master per open Habit with a written UUID,
+under the owning charter's plans collection. It keeps all-day and floating
+values as written; a nonzero fixed offset uses a constant `VTIMEZONE` so the
+RRULE still runs in the original wall time. Text catch-up exclusions are
+exported with the master. The configurable legacy Plan codec does not apply to
+native Habits.
+
+A known UID takes precedence over the resource filename. Native series stay out
+of legacy sync and stamping. The series name and recurrence rule use the
+existing calendar three-way merge, with the first export recording the base
+in the same batch. Only the changed fields are patched; template steps,
+calendar overrides, and out-of-scope data stay untouched. Divergent edits to
+one field require `--conflict action|calendar` (optionally `--action <id>`)
+and do not block safe changes to the other field.
+
+The timestamp reader recognizes IANA zones and verifies ClearHead's own
+constant-offset definition. Other custom TZIDs warn and hold only that
+resource. Series description, time and exception reconciliation, occurrence
+edits, UID replacement, deletion, and closing a series are not implemented
+here. `habit_calendar_roundtrip` exercises export, no-write preview, repeat
+sync, concurrent edits, and conflict resolution.
+
 ## Guard and evidence
 
 `python3 scripts/habit-reader-gate.py` compares source-match counts with

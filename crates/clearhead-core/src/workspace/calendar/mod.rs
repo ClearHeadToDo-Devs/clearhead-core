@@ -11,6 +11,9 @@
 //! - [`reconcile`] — the three-way (action / merge-base / `.ics`) sync decision.
 
 pub mod expand;
+pub mod habit_projection;
+pub mod habit_series;
+mod habit_time;
 pub mod ics;
 pub mod plans;
 pub mod reconcile;

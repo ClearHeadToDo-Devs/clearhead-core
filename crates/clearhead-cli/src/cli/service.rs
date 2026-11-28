@@ -196,6 +196,20 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
     for entry in &report.entries {
         println!("{}", render_sync_entry(entry));
     }
+    for id in &report.habit_exports {
+        println!("push habit → calendar series created: #{id}");
+    }
+    for entry in &report.habit_series {
+        let mut changes = Vec::new();
+        render_merge_field("habit", "title", &entry.title, &mut changes);
+        render_merge_field("habit", "recurrence", &entry.recurrence, &mut changes);
+        println!(
+            "{}: Habit {} #{}",
+            changes.join(", "),
+            entry.name,
+            entry.habit_id
+        );
+    }
     for lifecycle in &report.lifecycle {
         match lifecycle.kind {
             clearhead_core::SyncLifecycleKind::CalendarDeleted => println!(
@@ -243,13 +257,22 @@ fn render_sync_entry(entry: &SyncEntry) -> String {
 }
 
 fn render_field<T: std::fmt::Debug>(name: &str, outcome: &Reconcile<T>, output: &mut Vec<String>) {
+    render_merge_field("action", name, outcome, output);
+}
+
+fn render_merge_field<T: std::fmt::Debug>(
+    native: &str,
+    name: &str,
+    outcome: &Reconcile<T>,
+    output: &mut Vec<String>,
+) {
     let text = match outcome {
         Reconcile::NoOp => return,
-        Reconcile::TakeAction(_) => format!("push action → calendar {name}"),
-        Reconcile::TakeCalendar(_) => format!("pull calendar → action {name}"),
+        Reconcile::TakeAction(_) => format!("push {native} → calendar {name}"),
+        Reconcile::TakeCalendar(_) => format!("pull calendar → {native} {name}"),
         Reconcile::Converged(_) => format!("converged {name}"),
         Reconcile::Conflict { action, calendar } => {
-            format!("conflict {name} action={action:?} calendar={calendar:?}")
+            format!("conflict {name} {native}={action:?} calendar={calendar:?}")
         }
     };
     output.push(text);

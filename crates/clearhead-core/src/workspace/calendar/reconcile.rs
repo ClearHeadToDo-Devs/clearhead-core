@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::expand::{next_active_slot, render_occurrence};
+use super::habit_series::{HabitSeriesEntry, HabitSeriesInput};
 use super::ics::{
     ICSPlan, OccurrenceActionFields, OccurrenceOp, PlanActionProjection, action_to_vtodo,
     canonical_occurrence_key, parse_ics, plan_id_from_ics_uid, render_master_rollforward,
@@ -26,7 +27,7 @@ use super::sync_store::{
 };
 use crate::config::PlanComponentKind;
 use crate::domain::{Action, ActionState, DomainModel, Plan};
-use crate::reference::{ReferenceEntity, ReferenceSelection, select_reference_where};
+use crate::reference::{ReferenceEntity, ReferenceSelection, select_reference};
 use crate::workspace::actions::format::require_actions_formatting;
 use crate::workspace::charter::MarkdownCharter;
 use crate::workspace::resource::{
@@ -61,11 +62,21 @@ pub fn reconcile<T: PartialEq + Clone>(
     base: Option<&T>,
     calendar: Option<&T>,
 ) -> Reconcile<T> {
+    reconcile_by(action, base, calendar, PartialEq::eq)
+}
+
+/// Some fields have more than one wire spelling for the same value.
+pub(super) fn reconcile_by<T: Clone>(
+    action: &T,
+    base: Option<&T>,
+    calendar: Option<&T>,
+    same: impl Fn(&T, &T) -> bool,
+) -> Reconcile<T> {
     let Some(calendar) = calendar else {
         return Reconcile::TakeAction(action.clone());
     };
     let Some(base) = base else {
-        return if action == calendar {
+        return if same(action, calendar) {
             Reconcile::Converged(action.clone())
         } else {
             Reconcile::Conflict {
@@ -75,11 +86,11 @@ pub fn reconcile<T: PartialEq + Clone>(
         };
     };
 
-    match (action != base, calendar != base) {
+    match (!same(action, base), !same(calendar, base)) {
         (false, false) => Reconcile::NoOp,
         (true, false) => Reconcile::TakeAction(action.clone()),
         (false, true) => Reconcile::TakeCalendar(calendar.clone()),
-        (true, true) if action == calendar => Reconcile::Converged(action.clone()),
+        (true, true) if same(action, calendar) => Reconcile::Converged(action.clone()),
         (true, true) => Reconcile::Conflict {
             action: action.clone(),
             calendar: calendar.clone(),
@@ -157,7 +168,7 @@ fn resolve_one<T: Clone>(outcome: &mut Reconcile<T>, choice: SyncConflictResolut
     };
 }
 
-fn kind<T>(outcome: &Reconcile<T>) -> OutcomeKind {
+pub(super) fn kind<T>(outcome: &Reconcile<T>) -> OutcomeKind {
     match outcome {
         Reconcile::NoOp => OutcomeKind::NoOp,
         Reconcile::TakeAction(_) => OutcomeKind::TakeAction,
@@ -202,6 +213,8 @@ pub struct SyncReport {
     pub entries: Vec<SyncEntry>,
     pub imports: Vec<SyncImport>,
     pub lifecycle: Vec<SyncLifecycleEntry>,
+    pub habit_exports: Vec<Uuid>,
+    pub habit_series: Vec<HabitSeriesEntry>,
     pub warnings: Vec<String>,
 }
 
@@ -236,6 +249,8 @@ impl SyncReport {
         self.entries.is_empty()
             && self.imports.is_empty()
             && self.lifecycle.is_empty()
+            && self.habit_exports.is_empty()
+            && self.habit_series.is_empty()
             && self.warnings.is_empty()
     }
 
@@ -265,26 +280,43 @@ impl SyncReport {
             resolve_one(&mut entry.priority, prefer);
             resolve_one(&mut entry.contexts, prefer);
         }
+        for entry in &mut self.habit_series {
+            if scope.is_none_or(|id| id == entry.habit_id) {
+                resolve_one(&mut entry.title, prefer);
+                resolve_one(&mut entry.recurrence, prefer);
+            }
+        }
         Ok(self)
     }
 
-    /// The one still-conflicting action `query` references.
+    /// The one still-conflicting Action or Habit `query` references.
     fn conflicting_action(&self, query: &str) -> Result<Uuid, WorkspaceError> {
-        let in_conflict = |entry: &SyncEntry| {
-            entry
-                .outcomes()
-                .iter()
-                .any(|(_, kind)| *kind == OutcomeKind::Conflict)
-        };
-        match select_reference_where(&self.entries, query, in_conflict) {
-            ReferenceSelection::Unique { index, .. } => Ok(self.entries[index].action_id),
+        let conflicts: Vec<&dyn ReferenceEntity> = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry
+                    .outcomes()
+                    .iter()
+                    .any(|(_, kind)| *kind == OutcomeKind::Conflict)
+            })
+            .map(|entry| entry as &dyn ReferenceEntity)
+            .chain(
+                self.habit_series
+                    .iter()
+                    .filter(|entry| entry.outcomes().contains(&OutcomeKind::Conflict))
+                    .map(|entry| entry as &dyn ReferenceEntity),
+            )
+            .collect();
+        match select_reference(&conflicts, query) {
+            ReferenceSelection::Unique { index, .. } => Ok(conflicts[index].reference_id()),
             ReferenceSelection::NotFound => Err(WorkspaceError::Actions(format!(
                 "no unresolved calendar conflict matches '{query}'"
             ))),
             ReferenceSelection::Ambiguous { indices, .. } => {
                 let candidates = indices
                     .iter()
-                    .map(|&index| self.entries[index].action_id.to_string())
+                    .map(|&index| conflicts[index].reference_id().to_string())
                     .collect::<Vec<_>>()
                     .join(", ");
                 Err(WorkspaceError::Actions(format!(
@@ -296,6 +328,7 @@ impl SyncReport {
 
     pub fn tally(&self) -> SyncTally {
         let mut tally = SyncTally {
+            take_action: self.habit_exports.len(),
             take_calendar: self.imports.len(),
             ..SyncTally::default()
         };
@@ -306,33 +339,26 @@ impl SyncReport {
             }
         }
         for entry in &self.entries {
-            let outcomes = entry.outcomes();
-            tally.take_action += usize::from(
-                outcomes
-                    .iter()
-                    .any(|(_, value)| *value == OutcomeKind::TakeAction),
-            );
-            tally.take_calendar += usize::from(
-                outcomes
-                    .iter()
-                    .any(|(_, value)| *value == OutcomeKind::TakeCalendar),
-            );
-            let has_conflict = outcomes
-                .iter()
-                .any(|(_, value)| *value == OutcomeKind::Conflict);
-            let has_transfer = outcomes.iter().any(|(_, value)| {
-                matches!(value, OutcomeKind::TakeAction | OutcomeKind::TakeCalendar)
-            });
-            tally.converged += usize::from(
-                !has_transfer
-                    && !has_conflict
-                    && outcomes
-                        .iter()
-                        .any(|(_, value)| *value == OutcomeKind::Converged),
-            );
-            tally.conflict += usize::from(has_conflict);
+            tally.record(entry.outcomes().map(|(_, kind)| kind));
+        }
+        for entry in &self.habit_series {
+            tally.record(entry.outcomes());
         }
         tally
+    }
+}
+
+impl SyncTally {
+    fn record(&mut self, outcomes: impl AsRef<[OutcomeKind]>) {
+        let outcomes = outcomes.as_ref();
+        let push = outcomes.contains(&OutcomeKind::TakeAction);
+        let pull = outcomes.contains(&OutcomeKind::TakeCalendar);
+        let conflict = outcomes.contains(&OutcomeKind::Conflict);
+        self.take_action += usize::from(push);
+        self.take_calendar += usize::from(pull);
+        self.conflict += usize::from(conflict);
+        self.converged +=
+            usize::from(!push && !pull && !conflict && outcomes.contains(&OutcomeKind::Converged));
     }
 }
 
@@ -910,6 +936,8 @@ pub struct CalendarSyncPreparationInput {
     pub plan_unlinks: Vec<SyncPlanUnlink>,
     pub mirror_resources: Vec<SyncMirrorResourceState>,
     pub calendar_writes: Vec<SyncCalendarWrite>,
+    pub habit_writes: Vec<SyncCalendarWrite>,
+    pub habit_series: HabitSeriesInput,
     pub codec_migrations: Vec<SyncCodecMigration>,
     pub templates: Vec<SyncPlanTemplate>,
     pub observed_resources: Vec<ResourcePrecondition>,
@@ -959,6 +987,8 @@ pub fn prepare_sync(
         plan_unlinks,
         mirror_resources,
         calendar_writes,
+        habit_writes,
+        habit_series,
         codec_migrations,
         templates,
         observed_resources,
@@ -1377,6 +1407,11 @@ pub fn prepare_sync(
                 bytes: content.into_bytes(),
             }),
     );
+    effects.extend(habit_series.prepare(&report.habit_series, &mut store)?);
+    effects.extend(habit_writes.into_iter().map(|write| Effect::Write {
+        path: write.location,
+        bytes: write.content.into_bytes(),
+    }));
     effects.extend(
         plan_unlinks
             .into_iter()
@@ -1960,6 +1995,21 @@ fn stamp_projection(
     Ok(())
 }
 
+/// Only agreed values advance a merge base; unresolved conflicts retain it.
+pub(super) fn stamp_agreed<T: serde::Serialize>(
+    store: &mut PlansSyncStore,
+    id: Uuid,
+    field: &str,
+    outcome: &Reconcile<T>,
+) -> Result<(), WorkspaceError> {
+    match outcome {
+        Reconcile::TakeAction(value)
+        | Reconcile::TakeCalendar(value)
+        | Reconcile::Converged(value) => store.stamp(id, field, value),
+        Reconcile::NoOp | Reconcile::Conflict { .. } => Ok(()),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_value_outcome<T: Clone + serde::Serialize>(
     outcome: &Reconcile<T>,
@@ -1971,22 +2021,18 @@ fn apply_value_outcome<T: Clone + serde::Serialize>(
     store: &mut PlansSyncStore,
     applied: &mut AppliedSync,
 ) -> Result<(), WorkspaceError> {
+    stamp_agreed(store, id, field_name, outcome)?;
     match outcome {
         Reconcile::NoOp => {}
-        Reconcile::TakeAction(value) => {
+        Reconcile::TakeAction(_) => {
             pushes.push(field);
-            store.stamp(id, field_name, value)?;
             applied.take_action += 1;
         }
         Reconcile::TakeCalendar(value) => {
             *target = value.clone();
-            store.stamp(id, field_name, value)?;
             applied.take_calendar += 1;
         }
-        Reconcile::Converged(value) => {
-            store.stamp(id, field_name, value)?;
-            applied.converged += 1;
-        }
+        Reconcile::Converged(_) => applied.converged += 1,
         Reconcile::Conflict { .. } => applied.conflict += 1,
     }
     Ok(())
@@ -2498,6 +2544,8 @@ mod tests {
             plan_unlinks: vec![],
             mirror_resources: vec![],
             calendar_writes: vec![],
+            habit_writes: vec![],
+            habit_series: HabitSeriesInput::default(),
             codec_migrations: vec![],
             templates: vec![],
             observed_resources: vec![],
@@ -2609,6 +2657,8 @@ mod tests {
                 component_kind: PlanComponentKind::VEvent,
             }],
             calendar_writes: vec![],
+            habit_writes: vec![],
+            habit_series: HabitSeriesInput::default(),
             codec_migrations: vec![],
             templates: vec![],
             observed_resources: vec![],

@@ -1,6 +1,6 @@
 //! Native plans-vdir discovery, immutable reads, and sync-store persistence.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
@@ -9,6 +9,7 @@ use uuid::Uuid;
 use clearhead_core::PlanComponentKind;
 use clearhead_core::domain::{ActionState, DomainModel};
 use clearhead_core::workspace::OccurrenceOp;
+use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
     ICSPlan, PlanActionProjection, parse_ics, render_occurrence_deviation,
     render_plan_resource_with_component,
@@ -195,7 +196,8 @@ fn prepare_calendar_sync(
     mounts: NativeWorkspaceMounts,
 ) -> Result<PreparedCalendarSync, WorkspaceError> {
     let inventory = mounts.inventory()?;
-    let workspace = crate::filesystem::mounts::load_workspace_model(workspace_root)?;
+    let mut observed_resources = sync_read_preconditions(&mounts, &inventory)?;
+    let mut workspace = crate::filesystem::mounts::load_workspace_model(workspace_root)?;
     let mut observation = observe_calendar_resources(workspace_root)?;
     if observation.inventory != inventory.workspace {
         return Err(WorkspaceError::Actions(
@@ -209,6 +211,29 @@ fn prepare_calendar_sync(
     let store_location = ResourceLocation::workspace(store_path);
     let store_expected = expected_resource(&mounts, &store_location)?;
     let store = read_plans_sync_store(workspace_root, &plans_root)?;
+    let now = Local::now();
+    let metadata = habit_sync_metadata(&workspace, &mounts)?;
+    let habit_exports = plan_habit_exports(
+        &workspace,
+        &plan_resource_states(&observation.resources)?,
+        &metadata,
+        now.to_utc(),
+    )?;
+    // Native Habit resources are not inputs to the legacy one-token planner,
+    // one-off import, roll-forward, or configured codec migration.
+    observation
+        .resources
+        .retain(|resource| !habit_exports.existing.contains(&resource.location));
+    for charter in &mut workspace.charters {
+        charter.plans.retain(|plan| {
+            let path = Path::new("plans").join(&plan.path);
+            !logical_path(&path).is_ok_and(|p| {
+                habit_exports
+                    .existing
+                    .contains(&ResourceLocation::workspace(p))
+            })
+        });
+    }
     let plan_resources = plan_resource_states(&observation.resources)?;
     let rollforwards = prepare_master_rollforward_changes(store, &plan_resources)?;
     for write in &rollforwards.calendar_writes {
@@ -226,6 +251,12 @@ fn prepare_calendar_sync(
     }
     let rolled_forward = rollforwards.recorded;
     let calendar_writes = rollforwards.calendar_writes;
+    let (habit_export_ids, habit_writes): (Vec<_>, Vec<_>) =
+        habit_exports.creations.into_iter().unzip();
+    observed_resources.extend(habit_writes.iter().map(|write| ResourcePrecondition {
+        path: write.location.clone(),
+        expected: ExpectedResource::Missing,
+    }));
     let store = rollforwards.store;
     let model = DomainModel {
         objectives: Vec::new(),
@@ -353,6 +384,9 @@ fn prepare_calendar_sync(
     report.warnings.extend(recurring_report.warnings);
     report.imports.extend(lifecycle_imports);
     report.lifecycle = lifecycle;
+    report.habit_exports = habit_export_ids;
+    report.habit_series = habit_exports.series.plan(&store)?;
+    report.warnings.extend(habit_exports.warnings);
     let mut mirror_resources = linked_mirrors;
     mirror_resources.extend(sync_recurring_mirror_resources(
         &observation.resources,
@@ -467,7 +501,17 @@ fn prepare_calendar_sync(
 
     let action_resources = sync_action_resources(&workspace, &report, &mounts)?;
     let templates = sync_plan_templates(&workspace, &mounts.workspace)?;
-    let observed_resources = sync_read_preconditions(&mounts, &inventory)?;
+    let mut habit_series = habit_exports.series;
+    habit_series.texts = habit_series
+        .pull_paths(&report.habit_series)
+        .into_iter()
+        .map(|path| {
+            let location =
+                ResourceLocation::workspace(logical_path(&Path::new("charters").join(path))?);
+            let source = std::fs::read_to_string(mounts.physical_path(&location)?)?;
+            Ok::<_, WorkspaceError>((path.to_path_buf(), (location, source)))
+        })
+        .collect::<Result<_, _>>()?;
     let prepared = prepare_sync(
         CalendarSyncPreparationInput {
             workspace,
@@ -477,10 +521,12 @@ fn prepare_calendar_sync(
             plan_unlinks,
             mirror_resources,
             calendar_writes,
+            habit_writes,
+            habit_series,
             codec_migrations,
             templates,
             observed_resources,
-            now: Local::now(),
+            now,
             store_location,
             store_expected,
         },
@@ -627,6 +673,30 @@ fn materialized_occurrence_archive(
         }));
     }
     Ok(None)
+}
+
+fn habit_sync_metadata(
+    workspace: &clearhead_core::workspace::Workspace,
+    mounts: &NativeWorkspaceMounts,
+) -> Result<BTreeMap<PathBuf, serde_json::Value>, WorkspaceError> {
+    let mut metadata = BTreeMap::new();
+    for charter in workspace
+        .charters
+        .iter()
+        .filter(|charter| !charter.habits.is_empty())
+    {
+        let Some(anchor) = &charter.actions_file else {
+            continue;
+        };
+        let sidecar = mounts.workspace.join("charters").join(sidecar_path(anchor));
+        if let Some(facts) = super::sidecar::read_sidecar(&sidecar)?
+            .extra
+            .remove("habits")
+        {
+            metadata.insert(charter.plans_dir.clone(), facts);
+        }
+    }
+    Ok(metadata)
 }
 
 fn plan_resource_states(
