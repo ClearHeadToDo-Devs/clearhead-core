@@ -9,12 +9,12 @@ use uuid::Uuid;
 
 use crate::domain::Habit;
 use crate::domain::time::{Bound, Precision};
-use crate::workspace::habit_stamp::text_exclusions;
 use crate::workspace::resource::{ResourceLocation, WorkspacePath};
 use crate::workspace::{Workspace, WorkspaceError};
 
+use super::habit_fields::{SeriesBlock, SeriesExceptions, description, facts};
 use super::habit_series::HabitSeriesInput;
-use super::habit_time::{fixed_timezone, fixed_tzid, read_bound};
+use super::habit_time::fixed_timezone;
 use super::reconcile::{PlanResourceState, SyncCalendarWrite};
 
 #[derive(Default)]
@@ -100,32 +100,17 @@ pub fn plan_habit_exports(
             )));
         }
         exports.existing.insert(resource.location.clone());
-        if let Some(error) = calendar
-            .components
-            .iter()
-            .filter_map(CalendarComponent::as_event)
-            .flat_map(|event| {
-                ["DTSTART", "DTEND", "RECURRENCE-ID"]
-                    .into_iter()
-                    .filter_map(|key| event.properties().get(key))
-            })
-            .find_map(|property| read_bound(&calendar, property).err())
-        {
-            exports.warnings.push(format!(
-                "Habit UID {uid} held at {}: {error}",
-                resource.location
-            ));
-            continue;
-        }
-        let (charter, habit, _) = habits[uid];
+        let (charter, habit, metadata) = habits[uid];
         if !habit.definition.state.is_terminal()
-            && let Some(path) = &charter.habits_file
+            && charter.habits_file.is_some()
             && let Some(event) = calendar
                 .components
                 .iter()
                 .filter_map(CalendarComponent::as_event)
                 .find(|event| event.property_value("RECURRENCE-ID").is_none())
-            && let Err(error) = exports.series.observe(habit, path, resource, event)
+            && let Err(error) = exports
+                .series
+                .observe(habit, charter, resource, &calendar, event, metadata)
         {
             exports.warnings.push(format!(
                 "Habit UID {uid} held at {}: {error}",
@@ -133,6 +118,8 @@ pub fn plan_habit_exports(
             ));
         }
     }
+
+    exports.warnings.append(&mut exports.series.warnings);
 
     for (uid, (charter, habit, metadata)) in habits {
         let id = habit.definition.id;
@@ -171,7 +158,10 @@ pub fn plan_habit_exports(
                 "cannot export Habit #{id}: {location} already has a different UID"
             )));
         }
-        exports.series.create(habit);
+        exports
+            .series
+            .create(habit, charter, metadata)
+            .map_err(WorkspaceError::Parse)?;
         exports
             .creations
             .push((id, SyncCalendarWrite { location, content }));
@@ -200,44 +190,31 @@ fn render_habit_master(
         .summary(&root.name)
         .timestamp(now)
         .add_property("RRULE", habit.recurrence_rule.to_ascii_uppercase());
-    match (
-        habit
-            .template
-            .as_deref()
-            .filter(|_| habit.children.is_empty()),
-        root.description.as_deref(),
-    ) {
-        (Some(template), Some(body)) => {
-            event.description(&format!("template: {template}\n\n{body}"));
-        }
-        (Some(template), None) => {
-            event.description(&format!("template: {template}"));
-        }
-        (None, Some(body)) => {
-            event.description(body);
-        }
-        (None, None) => {}
+    if let Some(body) = description(habit) {
+        event.description(&body);
     }
-
-    let fixed = block.start.offset.filter(|o| o.local_minus_utc() != 0);
-    let tzid = fixed.map(fixed_tzid);
-    event.append_property(bound_property(
-        "DTSTART",
-        block.start,
-        tzid.as_deref(),
-        false,
-    )?);
-    if let Some(end) = block.end {
-        if (end.precision == Precision::Day) != (block.start.precision == Precision::Day)
-            || end.offset.is_some() != block.start.offset.is_some()
-        {
-            return Err("DTEND must use the same time frame as DTSTART".into());
-        }
-        let end_zone = tzid.as_deref().filter(|_| end.offset == block.start.offset);
-        event.append_property(bound_property("DTEND", end, end_zone, true)?);
+    let facts = facts(metadata, root.id)?;
+    if facts
+        .and_then(|facts| facts.get("pending_overrides"))
+        .is_some_and(|overrides| {
+            overrides
+                .as_object()
+                .is_none_or(|overrides| !overrides.is_empty())
+        })
+    {
+        return Err("cannot recreate a Habit resource with pending occurrence overrides".into());
     }
-
-    append_exclusions(&mut event, block.start, metadata, root.id)?;
+    let series_block = SeriesBlock::local(habit, facts);
+    for property in series_block.properties()? {
+        event.append_property(property);
+    }
+    for property in SeriesExceptions::local(facts)?.properties()? {
+        event.append_multi_property(property);
+    }
+    let fixed = block
+        .start
+        .offset
+        .filter(|o| o.local_minus_utc() != 0 && series_block.frame.starts_with("ClearHead-UTC"));
 
     let mut calendar = Calendar::new();
     calendar.push(event);
@@ -250,33 +227,7 @@ fn render_habit_master(
     Ok(content)
 }
 
-fn append_exclusions(
-    event: &mut Event,
-    anchor: Bound,
-    metadata: Option<&serde_json::Value>,
-    habit_id: Uuid,
-) -> Result<(), String> {
-    // Fast-forward already records exclusions. Do not publish a recurrence
-    // that brings them back, or drop richer facts not yet understood here.
-    let exclusions = text_exclusions(anchor, metadata, habit_id)?;
-    let mut exclusions: Vec<_> = exclusions.iter().map(|slot| slot.as_str()).collect();
-    exclusions.sort_unstable();
-    for slot in exclusions {
-        let (kind, value) = slot.split_once(':').expect("canonical slot prefix");
-        if value.contains('.') {
-            return Err("iCalendar EXDATE cannot represent a fractional second".into());
-        }
-        let mut property = Property::new("EXDATE", value.replace(['-', ':'], ""));
-        if kind == "D" {
-            property.add_parameter("VALUE", "DATE");
-        }
-        event.append_multi_property(property);
-    }
-
-    Ok(())
-}
-
-fn bound_property(
+pub(super) fn bound_property(
     name: &str,
     bound: Bound,
     tzid: Option<&str>,

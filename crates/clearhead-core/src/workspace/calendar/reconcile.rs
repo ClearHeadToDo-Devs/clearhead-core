@@ -215,6 +215,7 @@ pub struct SyncReport {
     pub lifecycle: Vec<SyncLifecycleEntry>,
     pub habit_exports: Vec<Uuid>,
     pub habit_series: Vec<HabitSeriesEntry>,
+    pub habit_pending: Vec<Uuid>,
     pub warnings: Vec<String>,
 }
 
@@ -251,6 +252,7 @@ impl SyncReport {
             && self.lifecycle.is_empty()
             && self.habit_exports.is_empty()
             && self.habit_series.is_empty()
+            && self.habit_pending.is_empty()
             && self.warnings.is_empty()
     }
 
@@ -281,9 +283,12 @@ impl SyncReport {
             resolve_one(&mut entry.contexts, prefer);
         }
         for entry in &mut self.habit_series {
-            if scope.is_none_or(|id| id == entry.habit_id) {
+            if scope.is_none_or(|id| id == entry.target_id()) {
                 resolve_one(&mut entry.title, prefer);
                 resolve_one(&mut entry.recurrence, prefer);
+                resolve_one(&mut entry.description, prefer);
+                resolve_one(&mut entry.block, prefer);
+                resolve_one(&mut entry.exceptions, prefer);
             }
         }
         Ok(self)
@@ -1252,6 +1257,11 @@ pub fn prepare_sync(
         });
     }
 
+    dirty_sidecars.extend(habit_series.apply_sidecars(
+        &report.habit_series,
+        &workspace,
+        &mut action_resources,
+    )?);
     for actions_file in dirty_sidecars {
         let resource = action_resources
             .iter()
@@ -1407,7 +1417,7 @@ pub fn prepare_sync(
                 bytes: content.into_bytes(),
             }),
     );
-    effects.extend(habit_series.prepare(&report.habit_series, &mut store)?);
+    habit_series.prepare(&report.habit_series, &mut store, &mut effects)?;
     effects.extend(habit_writes.into_iter().map(|write| Effect::Write {
         path: write.location,
         bytes: write.content.into_bytes(),

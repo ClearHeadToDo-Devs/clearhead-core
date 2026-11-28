@@ -91,19 +91,49 @@ exported with the master. The configurable legacy Plan codec does not apply to
 native Habits.
 
 A known UID takes precedence over the resource filename. Native series stay out
-of legacy sync and stamping. The series name and recurrence rule use the
-existing calendar three-way merge, with the first export recording the base
-in the same batch. Only the changed fields are patched; template steps,
-calendar overrides, and out-of-scope data stay untouched. Divergent edits to
-one field require `--conflict action|calendar` (optionally `--action <id>`)
-and do not block safe changes to the other field.
+of legacy sync and stamping. Series name, whole description (including the
+leading template binding), planned block, recurrence rule and exception set
+use the existing calendar three-way merge, with the first export recording
+all bases in the same batch. Only the changed fields are patched; template
+steps, calendar overrides, and out-of-scope data stay untouched. Divergent
+edits to one field require `--conflict action|calendar` (optionally
+`--action <id>`) and do not block safe changes to other fields.
+
+The series adapter reads only root syntax spans from the owning Habit file;
+it never lowers template steps to executable Actions. EXDATE/RDATE properties
+and the block's frame live under the Habit's UUID in the ordinary anchor's
+shared sidecar, preserving unrelated sidecar facts. Calendar delivery loads
+that sidecar once for both projection and transaction preparation. The
+2026-11-28 caller inventory changes cover shared-sidecar lookup/reuse, not
+new file discovery. `habit_calendar_roundtrip` covers separate exception pulls,
+date/floating/UTC/fixed-offset/IANA block pulls, whole-description edits,
+local pushes, independent conflicts, dry-run immutability and repeat sync.
 
 The timestamp reader recognizes IANA zones and verifies ClearHead's own
 constant-offset definition. Other custom TZIDs warn and hold only that
-resource. Series description, time and exception reconciliation, occurrence
-edits, UID replacement, deletion, and closing a series are not implemented
-here. `habit_calendar_roundtrip` exercises export, no-write preview, repeat
-sync, concurrent edits, and conflict resolution.
+resource. UID replacement, deletion, and closing a series are not implemented
+here. Pending occurrence overrides prevent recreating a missing calendar
+resource, rather than silently discarding them.
+
+Single-occurrence VEVENT edits use the same native field merge for the
+materialized Action's name, description and block. The canonical native key
+comes from RECURRENCE-ID, never the moved DTSTART; only the root is patched,
+not its template steps, window or workflow fields. Catch-up records initial
+merge bases with the generated rows, so an override received before the next
+calendar sync still has a three-way baseline. Multiple series/occurrence pushes
+compose into one resource write; occurrence pulls compose with other Action
+changes in the same text file.
+
+Overrides for unmaterialized slots are retained under the Habit's UUID in
+`pending_overrides`, as calendar text including its time-zone definitions.
+Catch-up applies those sidecar facts when the original slot arrives, without
+reading the calendar or moving the arrival cutoff to the new DTSTART. Repeated
+sync does not rewrite unchanged pending facts. The added reader inventory
+matches are owning ordinary-Action file lookups and reuse of already hydrated
+native lineage, not discovery or lowering of Habit/template rows. Additional
+`habit_calendar_roundtrip` regressions cover name/description pulls, original-slot
+identity through DATE/floating/UTC moves, retained future edits, Action-UUID
+conflict resolution, dry runs and stable replay.
 
 ## Guard and evidence
 

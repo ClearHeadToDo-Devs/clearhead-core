@@ -84,6 +84,23 @@ fn identifier() -> impl Strategy<Value = String> {
     proptest::string::string_regex("[a-z][a-z0-9-]{0,11}").expect("valid identifier regex")
 }
 
+// Predecessors name aliases/paths or UUIDs, not action titles. In particular,
+// wiki links belong in names/descriptions, not in reference tokens (specification
+// reference_syntax.md, Matching Rules).
+fn predecessor_reference() -> impl Strategy<Value = String> {
+    prop_oneof![
+        identifier(),
+        prop::collection::vec(identifier(), 2..4).prop_map(|parts| parts.join("/")),
+        (
+            prop::sample::select(vec!["a", "c"]),
+            prop::collection::vec(identifier(), 1..4),
+        )
+            .prop_map(|(kind, parts)| format!("{kind}:{}", parts.join("/"))),
+        any::<u128>().prop_map(|id| Uuid::from_u128(id).to_string()),
+        proptest::string::string_regex("[0-9a-f]{8,32}").expect("valid UUID prefix regex"),
+    ]
+}
+
 fn action_state() -> impl Strategy<Value = ActionState> {
     prop_oneof![
         Just(ActionState::NotStarted),
@@ -99,7 +116,7 @@ fn action_seed() -> impl Strategy<Value = ActionSeed> {
         (
             any::<usize>(),
             any::<Option<usize>>(),
-            prop::option::of(dsl_text()),
+            prop::option::of(predecessor_reference()),
             action_state(),
             dsl_text(),
             prop::option::of(dsl_text()),
@@ -196,8 +213,8 @@ fn generated_actions() -> impl Strategy<Value = Vec<Action>> {
             }
             if let Some(raw_ref) = seed.unresolved_predecessor {
                 predecessors.push(PredecessorRef {
+                    resolved_uuid: Uuid::parse_str(&raw_ref).ok(),
                     raw_ref,
-                    resolved_uuid: None,
                 });
             }
             let created_at = generated_datetime(seed.created_day, 0);
@@ -273,8 +290,60 @@ fn reachable_ids(actions: &[Action], root_id: Uuid) -> HashSet<Uuid> {
     }
 }
 
+#[test]
+fn wiki_links_with_valid_predecessors_round_trip() {
+    // The saved failure used `aaaaaaaa [[a|a]] a` as a predecessor. Keep the
+    // hex reference, but put linked prose in the fields that admit it.
+    for raw_ref in [
+        "aaaaaaaa",
+        "missing",
+        "home/missing",
+        "a:home/missing",
+        "c:home/missing",
+        "00000000000000000000000000000002",
+        "00000000-0000-0000-0000-000000000002",
+    ] {
+        let actions = vec![Action {
+            id: Uuid::from_u128(1),
+            name: "aaaaaaaa [[a|a]] a".to_string(),
+            description: Some(r"budget $5; [[a]] literal [brackets] and \path".to_string()),
+            predecessors: Some(vec![PredecessorRef {
+                raw_ref: raw_ref.to_string(),
+                resolved_uuid: Uuid::parse_str(raw_ref).ok(),
+            }]),
+            ..Action::default()
+        }];
+        let once = format(&actions, OutputFormat::Actions, None, None).unwrap();
+        let reparsed = parse_actions(&once).unwrap();
+        assert_eq!(reparsed, actions, "reference {raw_ref:?}");
+        assert_eq!(
+            format(&reparsed, OutputFormat::Actions, None, None).unwrap(),
+            once,
+            "reference {raw_ref:?}"
+        );
+    }
+}
+
 proptest! {
     #![proptest_config(property_config())]
+
+    #[test]
+    fn generated_predecessors_are_references_not_prose(actions in generated_actions()) {
+        // Independently check the supported reference shapes, including resolved
+        // predecessors, so switching back to dsl_text() cannot pass unnoticed.
+        let reference = regex::Regex::new(concat!(
+            r"\A(?:",
+            r"(?:[ac]:)?[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)*",
+            r"|[0-9a-f]{8,32}",
+            r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            r")\z",
+        )).unwrap();
+        for action in actions {
+            for predecessor in action.predecessors.into_iter().flatten() {
+                prop_assert!(reference.is_match(&predecessor.raw_ref), "{:?}", predecessor.raw_ref);
+            }
+        }
+    }
 
     #[test]
     fn actions_round_trip_preserves_generated_semantics(actions in generated_actions()) {

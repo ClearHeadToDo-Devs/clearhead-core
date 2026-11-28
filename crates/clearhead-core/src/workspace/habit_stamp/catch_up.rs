@@ -97,8 +97,6 @@ pub fn text_exclusions(
         exdate: Vec<String>,
         #[serde(default)]
         rdate: Vec<String>,
-        #[serde(default)]
-        pending_overrides: std::collections::BTreeMap<String, String>,
     }
     let Some(habits) = habits else {
         return Ok(HashSet::new());
@@ -118,12 +116,13 @@ pub fn text_exclusions(
         (_, Some(_)) => (SlotFrame::UtcOffset, "UTC", "VALUE=DATE-TIME"),
     };
     if !facts.rdate.is_empty()
-        || !facts.pending_overrides.is_empty()
         || facts
             .frame
             .is_some_and(|name| !name.eq_ignore_ascii_case(frame_name))
     {
-        return Err("calendar-backed Habit dates, overrides or time frame are not supported by text catch-up".into());
+        return Err(
+            "calendar-backed Habit dates or time frame are not supported by text catch-up".into(),
+        );
     }
     let mut excluded = HashSet::new();
     for line in facts.exdate {
