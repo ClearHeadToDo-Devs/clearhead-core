@@ -203,6 +203,9 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
         let mut changes = Vec::new();
         render_merge_field("habit", "title", &entry.title, &mut changes);
         render_merge_field("habit", "recurrence", &entry.recurrence, &mut changes);
+        render_merge_field("habit", "description", &entry.description, &mut changes);
+        render_merge_field("habit", "block", &entry.block, &mut changes);
+        render_merge_field("habit", "exceptions", &entry.exceptions, &mut changes);
         println!(
             "{}: Habit {} #{}",
             changes.join(", "),

@@ -212,7 +212,9 @@ fn prepare_calendar_sync(
     let store_expected = expected_resource(&mounts, &store_location)?;
     let store = read_plans_sync_store(workspace_root, &plans_root)?;
     let now = Local::now();
-    let metadata = habit_sync_metadata(&workspace, &mounts)?;
+    let action_resources =
+        sync_action_resources(&workspace, &SyncReport::default(), &mounts, Vec::new())?;
+    let metadata = habit_sync_metadata(&workspace, &action_resources);
     let habit_exports = plan_habit_exports(
         &workspace,
         &plan_resource_states(&observation.resources)?,
@@ -499,7 +501,7 @@ fn prepare_calendar_sync(
         });
     }
 
-    let action_resources = sync_action_resources(&workspace, &report, &mounts)?;
+    let action_resources = sync_action_resources(&workspace, &report, &mounts, action_resources)?;
     let templates = sync_plan_templates(&workspace, &mounts.workspace)?;
     let mut habit_series = habit_exports.series;
     habit_series.texts = habit_series
@@ -601,7 +603,8 @@ pub(super) fn occurrence_transaction_input(
     let store_expected = expected_resource(&mounts, &store_location)?;
     let store = read_plans_sync_store(workspace_root, &plans_root)?;
     let plan_resources = plan_resource_states(&observation.resources)?;
-    let action_resources = sync_action_resources(&workspace, &SyncReport::default(), &mounts)?;
+    let action_resources =
+        sync_action_resources(&workspace, &SyncReport::default(), &mounts, Vec::new())?;
     let templates = sync_plan_templates(&workspace, &mounts.workspace)?;
     let observed_resources = sync_read_preconditions(&mounts, &inventory)?;
     Ok((
@@ -677,8 +680,8 @@ fn materialized_occurrence_archive(
 
 fn habit_sync_metadata(
     workspace: &clearhead_core::workspace::Workspace,
-    mounts: &NativeWorkspaceMounts,
-) -> Result<BTreeMap<PathBuf, serde_json::Value>, WorkspaceError> {
+    resources: &[SyncActionResourceState],
+) -> BTreeMap<PathBuf, serde_json::Value> {
     let mut metadata = BTreeMap::new();
     for charter in workspace
         .charters
@@ -688,15 +691,15 @@ fn habit_sync_metadata(
         let Some(anchor) = &charter.actions_file else {
             continue;
         };
-        let sidecar = mounts.workspace.join("charters").join(sidecar_path(anchor));
-        if let Some(facts) = super::sidecar::read_sidecar(&sidecar)?
-            .extra
-            .remove("habits")
+        if let Some(facts) = resources
+            .iter()
+            .find(|resource| &resource.actions_file == anchor)
+            .and_then(|resource| resource.sidecar.extra.get("habits"))
         {
-            metadata.insert(charter.plans_dir.clone(), facts);
+            metadata.insert(charter.plans_dir.clone(), facts.clone());
         }
     }
-    Ok(metadata)
+    metadata
 }
 
 fn plan_resource_states(
@@ -898,6 +901,7 @@ fn sync_action_resources(
     workspace: &clearhead_core::workspace::Workspace,
     report: &SyncReport,
     mounts: &NativeWorkspaceMounts,
+    mut resources: Vec<SyncActionResourceState>,
 ) -> Result<Vec<SyncActionResourceState>, WorkspaceError> {
     let mut actions_files = workspace
         .charters
@@ -920,8 +924,13 @@ fn sync_action_resources(
     actions_files.sort();
     actions_files.dedup();
 
-    let mut resources = Vec::new();
     for actions_file in actions_files {
+        if resources
+            .iter()
+            .any(|resource| resource.actions_file == actions_file)
+        {
+            continue;
+        }
         let path = logical_path(&Path::new("charters").join(&actions_file))?;
         let location = ResourceLocation::workspace(path);
         let expected = expected_resource(mounts, &location)?;

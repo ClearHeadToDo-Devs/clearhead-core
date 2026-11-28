@@ -284,6 +284,9 @@ impl SyncReport {
             if scope.is_none_or(|id| id == entry.habit_id) {
                 resolve_one(&mut entry.title, prefer);
                 resolve_one(&mut entry.recurrence, prefer);
+                resolve_one(&mut entry.description, prefer);
+                resolve_one(&mut entry.block, prefer);
+                resolve_one(&mut entry.exceptions, prefer);
             }
         }
         Ok(self)
@@ -1252,6 +1255,11 @@ pub fn prepare_sync(
         });
     }
 
+    dirty_sidecars.extend(habit_series.apply_sidecars(
+        &report.habit_series,
+        &workspace,
+        &mut action_resources,
+    )?);
     for actions_file in dirty_sidecars {
         let resource = action_resources
             .iter()
