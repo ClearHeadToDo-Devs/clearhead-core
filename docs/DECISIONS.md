@@ -7,6 +7,23 @@ alternatives rejected, and the trade-off accepted.
 
 ---
 
+## Decision 9: Calendar Writes Keep Meaning, Not Bytes
+
+Decided by Darrion on 2026-11-28. When sync edits a calendar resource it may
+re-serialize it through `icalendar`: properties, parameters, components and
+values must keep their meaning, but folding, property order and other
+spelling may change. A server that needs byte-for-byte stability to stay
+consistent is a bad server, and we do not contort the writer for it.
+
+**Alternative rejected:** patching `.ics` text by byte range to keep
+untouched lines identical, as the first Habit series merge did (cbe81cb).
+
+**Trade-off:** a re-serialized resource differs from what the calendar
+client wrote, so a resource is written only when sync changes its meaning;
+unchanged resources stay untouched.
+
+---
+
 ## Decision 8: Expose Habit Catch-Up Separately from Calendar Sync
 
 `clearhead apply habits` materializes due native Habit trees without needing a
