@@ -88,10 +88,10 @@ pub struct Objective {
 
 impl Objective {
     /// Whether `reference` (an entry of a charter's `objectives`) names this
-    /// objective: its alias, full UUID, or a short prefix of at least four hex
-    /// digits, per the reference-syntax spec. Titles are never matched.
+    /// objective: its alias, complete bare UUID, or `#` UUID reference (including
+    /// prefixes of at least four hex digits). Titles are never matched.
     pub fn is_named_by(&self, reference: &str) -> bool {
-        crate::reference::match_entity_reference(self.id, self.alias.as_deref(), reference)
+        crate::reference::match_frontmatter_reference(self.id, self.alias.as_deref(), reference)
             .is_some()
     }
 }
@@ -548,7 +548,7 @@ pub struct Charter {
     /// per the reference-syntax spec. Usually derived from directory placement
     /// at workspace load time. `None` or empty means this is a root charter.
     pub parent: Option<String>,
-    /// Titles of associated [`Objective`]s. Resolved at workspace load time.
+    /// Aliases or UUID references of associated [`Objective`]s.
     pub objectives: Option<Vec<String>>,
     /// Lifecycle state of this charter. `None` is treated as [`CharterState::New`].
     /// Set to [`CharterState::Closed`] before archiving.
@@ -587,14 +587,18 @@ impl Charter {
     /// Whether this charter is a direct child of `parent`.
     ///
     /// Resolves this charter's `parent` reference against the candidate's
-    /// alias, full UUID, or short prefix of at least four hex digits, per the
-    /// reference-syntax spec. Titles are never matched. Combine with a filter
+    /// alias, complete bare UUID, or `#` UUID reference (including prefixes of
+    /// at least four hex digits). Titles are never matched. Combine with a filter
     /// to collect a parent's children:
     /// `model.charters.iter().filter(|c| c.is_child_of(parent))`.
     pub fn is_child_of(&self, parent: &Charter) -> bool {
         self.parent.as_deref().is_some_and(|parent_ref| {
-            crate::reference::match_entity_reference(parent.id, parent.alias.as_deref(), parent_ref)
-                .is_some()
+            crate::reference::match_frontmatter_reference(
+                parent.id,
+                parent.alias.as_deref(),
+                parent_ref,
+            )
+            .is_some()
         })
     }
 }

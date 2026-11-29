@@ -354,7 +354,7 @@ fn charter_ancestors<'a>(
 
     while let Some(parent_ref) = current.parent.as_deref() {
         let Some(parent) = charters.iter().find(|candidate| {
-            crate::reference::match_entity_reference(
+            crate::reference::match_frontmatter_reference(
                 candidate.id,
                 candidate.alias.as_deref(),
                 parent_ref,

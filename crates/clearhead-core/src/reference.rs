@@ -16,6 +16,8 @@
 //! bare references match aliases only. Neither falls back to the other. UUID
 //! references stand alone, never as path segments. Multiple matches are
 //! ambiguous, regardless of entity type or collection order. Plans have no alias.
+//! Frontmatter fields have a separate rule: charter parents and objective
+//! references also accept a complete bare UUID, not a bare UUID prefix.
 
 #[doc(hidden)]
 pub mod legacy;
@@ -149,12 +151,29 @@ pub fn select_reference_where<T: ReferenceEntity>(
     input: &str,
     predicate: impl Fn(&T) -> bool,
 ) -> ReferenceSelection {
+    select_reference_by(items, input, predicate, match_entity_reference)
+}
+
+/// Select a frontmatter field's target, also accepting a complete bare UUID.
+pub(crate) fn select_frontmatter_reference<T: ReferenceEntity>(
+    items: &[T],
+    input: &str,
+) -> ReferenceSelection {
+    select_reference_by(items, input, |_| true, match_frontmatter_reference)
+}
+
+fn select_reference_by<T: ReferenceEntity>(
+    items: &[T],
+    input: &str,
+    predicate: impl Fn(&T) -> bool,
+    matcher: impl Fn(Uuid, Option<&str>, &str) -> Option<ReferenceMatch>,
+) -> ReferenceSelection {
     let matches: Vec<(usize, ReferenceMatch)> = items
         .iter()
         .enumerate()
         .filter(|(_, item)| predicate(item))
         .filter_map(|(index, item)| {
-            match_entity_reference(item.reference_id(), item.reference_alias(), input)
+            matcher(item.reference_id(), item.reference_alias(), input)
                 .map(|matched_by| (index, matched_by))
         })
         .collect();
@@ -195,7 +214,7 @@ pub fn match_uuid_reference(id: Uuid, input: &str) -> Option<ReferenceMatch> {
 /// Return the value of a syntactically valid, sigil-marked UUID reference.
 pub(crate) fn uuid_reference_value(input: &str) -> Option<&str> {
     let value = input.strip_prefix('#')?;
-    (Uuid::parse_str(value).is_ok()
+    ((value.len() == 36 && Uuid::parse_str(value).is_ok())
         || ((4..=32).contains(&value.len()) && value.bytes().all(|c| c.is_ascii_hexdigit())))
     .then_some(value)
 }
@@ -218,6 +237,23 @@ pub fn match_entity_reference(
     alias
         .filter(|candidate| candidate.eq_ignore_ascii_case(input))
         .map(|_| ReferenceMatch::Alias)
+}
+
+/// Match a charter parent or objective field using its frontmatter rules.
+///
+/// Unlike `.actions`, path and CLI references, these fields may name an entity
+/// by its complete bare UUID (hyphenated or compact), as well as by alias or
+/// `#` reference. Bare prefixes remain aliases, and titles are never matched.
+pub(crate) fn match_frontmatter_reference(
+    id: Uuid,
+    alias: Option<&str>,
+    input: &str,
+) -> Option<ReferenceMatch> {
+    let input = input.trim();
+    if matches!(input.len(), 32 | 36) && Uuid::parse_str(input).ok() == Some(id) {
+        return Some(ReferenceMatch::FullUuid);
+    }
+    match_entity_reference(id, alias, input)
 }
 
 /// Options controlling reference resolution behaviour.

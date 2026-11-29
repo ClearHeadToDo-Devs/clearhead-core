@@ -67,7 +67,7 @@ pub fn archive_charter_name(charter: &MarkdownCharter) -> String {
 /// has only a derived identity, so it resolves to `None` rather than
 /// crystallizing an id that nothing persists.
 pub fn resolve_archive_parent_uuid(parent: &str, all_charters: &[MarkdownCharter]) -> Option<Uuid> {
-    match crate::reference::select_reference(all_charters, parent) {
+    match crate::reference::select_frontmatter_reference(all_charters, parent) {
         crate::reference::ReferenceSelection::Unique { index, .. } => {
             let charter = &all_charters[index];
             (charter.md_file.is_some() || charter.actions_file.is_some()).then_some(charter.id)

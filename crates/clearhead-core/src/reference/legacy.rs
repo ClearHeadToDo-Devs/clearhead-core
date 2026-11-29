@@ -11,8 +11,10 @@ fn uuid_input(input: &str) -> Option<String> {
     if input.starts_with('#') {
         return Some(input.to_string());
     }
-    if Uuid::parse_str(input).is_ok() {
-        return Some(format!("#{input}"));
+    if let Ok(id) = Uuid::parse_str(input) {
+        // CLI compatibility accepts exported URNs; normalize them before
+        // passing through the stricter authored-reference grammar.
+        return Some(format!("#{id}"));
     }
     if !input.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
         return None;

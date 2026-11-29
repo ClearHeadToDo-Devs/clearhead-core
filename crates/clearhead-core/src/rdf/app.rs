@@ -21,7 +21,7 @@ use crate::domain::time::Bound;
 use crate::domain::{
     Action, ActionState, Charter, CharterBase, CharterState, DomainModel, Habit, Objective,
 };
-use crate::reference::match_entity_reference;
+use crate::reference::match_frontmatter_reference;
 use crate::workspace::store::Workspace;
 
 pub const APP_NS: &str = "https://clearhead.dev/vocab/app/v1#";
@@ -244,7 +244,7 @@ fn parent_charter<'a>(model: &'a DomainModel, charter: &Charter) -> Option<&'a C
     model
         .charters
         .iter()
-        .find(|c| match_entity_reference(c.id, c.alias.as_deref(), reference).is_some())
+        .find(|c| match_frontmatter_reference(c.id, c.alias.as_deref(), reference).is_some())
 }
 
 /// The `base` of the charter and of every charter above it, nearest first
