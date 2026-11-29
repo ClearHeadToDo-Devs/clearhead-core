@@ -1,0 +1,5 @@
+#!/bin/sh
+# This repo's landing gate, the same checks as CI and the pre-push hook.
+# agent-land runs it on a candidate merge in the sandbox image, after
+# sourcing .sandbox/setup, and advances no branch unless it exits 0.
+exec sh scripts/gate.sh
