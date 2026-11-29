@@ -89,7 +89,7 @@ mod cases {
     #[test]
     fn test_parse_with_predecessors_uuid() {
         let pred_uuid = "01951111-cfa6-718d-b303-d7107f4005b3";
-        let source = format!("[ ] Task B < {}", pred_uuid);
+        let source = format!("[ ] Task B < #{}", pred_uuid);
         let actions = parse_actions(&source);
 
         assert_eq!(actions.len(), 1);
@@ -97,7 +97,7 @@ mod cases {
         assert!(actions[0].predecessors.is_some());
         let preds = actions[0].predecessors.as_ref().unwrap();
         assert_eq!(preds.len(), 1);
-        assert_eq!(preds[0].raw_ref, pred_uuid);
+        assert_eq!(preds[0].raw_ref, format!("#{pred_uuid}"));
         assert_eq!(preds[0].resolved_uuid.unwrap().to_string(), pred_uuid);
     }
 
@@ -105,13 +105,40 @@ mod cases {
     fn test_parse_with_multiple_predecessors() {
         let uuid1 = "01951111-cfa6-718d-b303-d7107f4005b3";
         let uuid2 = "02961111-cfa6-718d-b303-d7107f4005b3";
-        let source = format!("[ ] Deploy < {} < {}", uuid1, uuid2);
+        let source = format!("[ ] Deploy < #{} < #{}", uuid1, uuid2);
         let actions = parse_actions(&source);
 
         assert_eq!(actions.len(), 1);
         assert!(actions[0].predecessors.is_some());
         let preds = actions[0].predecessors.as_ref().unwrap();
         assert_eq!(preds.len(), 2);
+    }
+
+    #[test]
+    fn bare_uuid_predecessor_is_an_alias_not_an_identity() {
+        let source = "[ ] Wait <deadbeef-0000-0000-0000-000000000005";
+        let actions = parse_actions(source);
+        let predecessor = &actions[0].predecessors.as_ref().unwrap()[0];
+        assert_eq!(predecessor.raw_ref, "deadbeef-0000-0000-0000-000000000005");
+        assert_eq!(predecessor.resolved_uuid, None);
+    }
+
+    #[test]
+    fn uuid_predecessors_preserve_sigil_on_format_round_trip() {
+        for reference in [
+            "#deadbeef",
+            "#DEADBEEF0000",
+            "#deadbeef-0000-0000-0000-000000000005",
+        ] {
+            let source = format!("[ ] Wait <{reference}");
+            let actions = parse_actions(&source);
+            let predecessor = &actions[0].predecessors.as_ref().unwrap()[0];
+            assert_eq!(predecessor.raw_ref, reference);
+            let text = actions[0].to_string();
+            assert!(text.contains(&format!("<{reference}")), "{text}");
+            let reparsed = parse_actions(&text);
+            assert_eq!(reparsed[0].predecessors, actions[0].predecessors);
+        }
     }
 
     #[test]
@@ -136,7 +163,7 @@ mod cases {
     fn test_format_with_predecessors() {
         let pred_uuid = Uuid::parse_str("01951111-cfa6-718d-b303-d7107f4005b3").unwrap();
         let pred_ref = PredecessorRef {
-            raw_ref: pred_uuid.to_string(),
+            raw_ref: format!("#{pred_uuid}"),
             resolved_uuid: Some(pred_uuid),
         };
         let action = Action {

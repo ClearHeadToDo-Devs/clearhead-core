@@ -19,7 +19,7 @@ expression: actions
     created_at: None,
     predecessors: None,
     charter: Some("Workflow"),
-    alias: None,
+    alias: Some("first"),
     is_sequential: None,
     plan_id: None,
     external_occurrence_key: None,
@@ -29,7 +29,7 @@ expression: actions
     parent_id: "[uuid]",
     state: not_started,
     name: "Second task depends on first via short UUID",
-    description: Some("Using 8-character short UUID reference"),
+    description: Some("A short UUID reference: # and at least 4 hex characters"),
     priority: Some(2),
     contexts: Some([
       "Work",
@@ -41,6 +41,7 @@ expression: actions
     predecessors: Some([
       PredecessorRef(
         raw_ref: "[predecessor_ref]",
+        resolved_uuid: "[uuid]",
       ),
     ]),
     charter: Some("Workflow"),
@@ -70,7 +71,7 @@ expression: actions
       ),
     ]),
     charter: Some("Workflow"),
-    alias: None,
+    alias: Some("third"),
     is_sequential: None,
     plan_id: None,
     external_occurrence_key: None,
@@ -79,8 +80,8 @@ expression: actions
     id: "[uuid]",
     parent_id: "[uuid]",
     state: not_started,
-    name: "Task referencing by name",
-    description: Some("Name-based references still work"),
+    name: "Task referencing by alias",
+    description: Some("Names are not references; an alias is"),
     priority: Some(3),
     contexts: Some([
       "Work",
@@ -92,6 +93,7 @@ expression: actions
     predecessors: Some([
       PredecessorRef(
         raw_ref: "[predecessor_ref]",
+        resolved_uuid: "[uuid]",
       ),
     ]),
     charter: Some("Workflow"),
@@ -105,7 +107,7 @@ expression: actions
     parent_id: "[uuid]",
     state: not_started,
     name: "Task with multiple reference styles",
-    description: Some("Combining short UUID and name references"),
+    description: Some("Combining short UUID and alias references"),
     priority: Some(2),
     contexts: Some([
       "Work",
@@ -117,9 +119,11 @@ expression: actions
     predecessors: Some([
       PredecessorRef(
         raw_ref: "[predecessor_ref]",
+        resolved_uuid: "[uuid]",
       ),
       PredecessorRef(
         raw_ref: "[predecessor_ref]",
+        resolved_uuid: "[uuid]",
       ),
     ]),
     charter: Some("Workflow"),

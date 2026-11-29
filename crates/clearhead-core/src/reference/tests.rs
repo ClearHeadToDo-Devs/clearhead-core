@@ -92,45 +92,52 @@ mod cases {
     }
 
     #[test]
-    fn resolves_plan_path_by_uuid() {
+    fn resolves_plan_by_uuid() {
         let model = sample_model();
         let plan_id = Uuid::parse_str("11223344-0000-0000-0000-000000000003").unwrap();
         let short = &plan_id.to_string()[..8];
-        let path = format!("build/{}", short);
+        let path = format!("#{}", short);
         let target = resolve_reference(&model, &path, &ReferenceOptions::default()).unwrap();
         assert_eq!(target, ReferenceTarget::Plan(plan_id));
     }
 
     #[test]
-    fn path_selection_applies_uuid_precedence_across_entity_types() {
+    fn path_segments_are_aliases_even_when_all_hex() {
         let mut model = sample_model();
         model.charters[1].alias = Some("1122".to_string());
-        let plan_id = model.charters[0].plans[0].id;
-
         let target = resolve_reference(&model, "build/1122", &ReferenceOptions::default()).unwrap();
-        assert_eq!(target, ReferenceTarget::Plan(plan_id));
+        assert_eq!(target, ReferenceTarget::Charter(model.charters[1].id));
     }
 
     #[test]
-    fn unscoped_selection_applies_uuid_precedence_across_entity_types() {
+    fn sigil_selects_uuid_and_bare_text_selects_alias() {
         let mut model = sample_model();
         model.charters[0].alias = Some("dead".to_string());
         let action_id = model.charters[0].actions[0].id;
 
-        let target = resolve_reference(&model, "dead", &ReferenceOptions::default()).unwrap();
+        let target = resolve_reference(&model, "#dead", &ReferenceOptions::default()).unwrap();
         assert_eq!(target, ReferenceTarget::Action(action_id));
+        let target = resolve_reference(&model, "dead", &ReferenceOptions::default()).unwrap();
+        assert_eq!(target, ReferenceTarget::Charter(model.charters[0].id));
     }
 
     #[test]
-    fn resolves_act_in_plan_path() {
+    fn uuid_references_cannot_be_path_segments() {
         let model = sample_model();
         let plan_id = Uuid::parse_str("11223344-0000-0000-0000-000000000003").unwrap();
         let action_id = Uuid::parse_str("deadbeef-0000-0000-0000-000000000005").unwrap();
         let plan_short = &plan_id.to_string()[..8];
         let action_short = &action_id.to_string()[..8];
-        let path = format!("build/{}/{}", plan_short, action_short);
-        let target = resolve_reference(&model, &path, &ReferenceOptions::default()).unwrap();
-        assert_eq!(target, ReferenceTarget::Action(action_id));
+        for path in [
+            format!("build/#{}/{}", plan_short, action_short),
+            "#1234/obs".to_string(),
+            "build/#dead".to_string(),
+            "#1234/".to_string(),
+            "/#1234".to_string(),
+        ] {
+            let error = resolve_reference(&model, &path, &ReferenceOptions::default()).unwrap_err();
+            assert_eq!(error.kind(), ReferenceErrorKind::InvalidSyntax, "{path}");
+        }
     }
 
     #[test]
@@ -138,7 +145,7 @@ mod cases {
         let model = sample_model();
         let plan_id = Uuid::parse_str("11223344-0000-0000-0000-000000000003").unwrap();
         let short = &plan_id.to_string()[..8];
-        let input = format!("p:{}", short);
+        let input = format!("p:#{}", short);
         let target = resolve_reference(&model, &input, &ReferenceOptions::default()).unwrap();
         assert_eq!(target, ReferenceTarget::Plan(plan_id));
     }
@@ -226,31 +233,29 @@ mod cases {
                 .unwrap_err();
         assert_eq!(invalid.kind(), ReferenceErrorKind::InvalidSyntax);
 
-        let model = sample_model();
+        let mut model = sample_model();
+        model.charters[0].actions[0].alias = Some("dead".to_string());
         let workspaces = [("primary", &model)];
         let mismatch = resolve_reference_in_workspaces(
             &workspaces,
-            "p:build/dead",
+            "c:build/dead",
             &ReferenceOptions::default(),
         )
         .unwrap_err();
         assert_eq!(mismatch.kind(), ReferenceErrorKind::TypeMismatch);
 
         let mut valid = sample_model();
-        let plan_id = Uuid::parse_str("deadbeef-0000-0000-0000-000000000005").unwrap();
-        valid.charters[0].actions.clear();
-        valid.charters[0]
-            .plans
-            .push(make_plan(plan_id, "matching-plan"));
+        valid.charters[1].alias = Some("dead".to_string());
+        let charter_id = valid.charters[1].id;
         let workspaces = [("mismatch", &model), ("valid", &valid)];
         let (workspace, target) = resolve_reference_in_workspaces(
             &workspaces,
-            "p:build/dead",
+            "c:build/dead",
             &ReferenceOptions::default(),
         )
         .unwrap();
         assert_eq!(workspace, "valid");
-        assert_eq!(target, ReferenceTarget::Plan(plan_id));
+        assert_eq!(target, ReferenceTarget::Charter(charter_id));
     }
 
     #[test]
@@ -288,7 +293,7 @@ mod cases {
         let long_prefix = &action_id.to_string().replace('-', "")[..12];
         let target = resolve_reference(
             &model,
-            &format!("a:{}", long_prefix),
+            &format!("a:#{}", long_prefix),
             &ReferenceOptions::default(),
         )
         .unwrap();
@@ -296,17 +301,23 @@ mod cases {
     }
 
     #[test]
-    fn canonical_uuid_matching_accepts_four_or_more_hex_digits_and_hyphens() {
+    fn canonical_uuid_matching_requires_sigil_and_four_or_more_hex_digits() {
         let id = Uuid::parse_str("deadbeef-1234-5678-9abc-000000000005").unwrap();
         assert_eq!(
-            match_uuid_reference(id, "dead"),
+            match_uuid_reference(id, "#dead"),
             Some(ReferenceMatch::ShortUuid)
         );
         assert_eq!(
-            match_uuid_reference(id, "DEADBEEF-1234"),
+            match_uuid_reference(id, "#DEADBEEF1234"),
             Some(ReferenceMatch::ShortUuid)
         );
-        assert_eq!(match_uuid_reference(id, "dea"), None);
+        assert_eq!(match_uuid_reference(id, "#dea"), None);
+        assert_eq!(match_uuid_reference(id, "dead"), None);
+        assert_eq!(match_uuid_reference(id, "#deadbeef-1234"), None);
+        assert_eq!(
+            match_uuid_reference(id, &format!("#{id}")),
+            Some(ReferenceMatch::FullUuid)
+        );
     }
 
     #[test]
@@ -332,7 +343,7 @@ mod cases {
             },
         ];
         assert_eq!(
-            select_reference(&actions, "dead"),
+            select_reference(&actions, "#dead"),
             ReferenceSelection::Ambiguous {
                 indices: vec![0, 1],
                 matched_by: ReferenceMatch::ShortUuid,
@@ -341,7 +352,7 @@ mod cases {
     }
 
     #[test]
-    fn selection_applies_identity_before_alias_across_the_collection() {
+    fn selection_has_no_fallback_between_uuid_and_alias() {
         let identity = Uuid::parse_str("deadbeef-0000-0000-0000-000000000001").unwrap();
         let actions = vec![
             Action {
@@ -356,10 +367,94 @@ mod cases {
         assert_eq!(
             select_reference(&actions, "deadbeef"),
             ReferenceSelection::Unique {
+                index: 0,
+                matched_by: ReferenceMatch::Alias,
+            }
+        );
+        assert_eq!(
+            select_reference(&actions, "#deadbeef"),
+            ReferenceSelection::Unique {
                 index: 1,
                 matched_by: ReferenceMatch::ShortUuid,
             }
         );
+    }
+
+    #[test]
+    fn bare_uuid_prefixes_and_names_do_not_resolve() {
+        let model = sample_model();
+        for input in [
+            "deadbeef",
+            "deadbeef-0000-0000-0000-000000000005",
+            "core",
+            "Observability",
+            "action",
+        ] {
+            let error = resolve_reference(&model, input, &ReferenceOptions::default()).unwrap_err();
+            assert_eq!(error.kind(), ReferenceErrorKind::NotFound, "{input}");
+        }
+    }
+
+    #[test]
+    fn hex_alias_can_head_a_path_without_matching_a_uuid() {
+        let mut model = sample_model();
+        model.charters[0].alias = Some("deadbeef".to_string());
+        model.charters[0].actions[0].alias = Some("sub".to_string());
+        let target =
+            resolve_reference(&model, "deadbeef/sub", &ReferenceOptions::default()).unwrap();
+        assert_eq!(
+            target,
+            ReferenceTarget::Action(model.charters[0].actions[0].id)
+        );
+    }
+
+    #[test]
+    fn malformed_uuid_references_are_invalid_even_without_candidates() {
+        for input in [
+            "#",
+            "#dea",
+            "#ship",
+            "#deadZ",
+            "# dead",
+            "#dead-beef",
+            "#deadbeef0000000000000000000000000",
+            "a:#xyz",
+        ] {
+            let error = resolve_reference(&DomainModel::new(), input, &ReferenceOptions::default())
+                .unwrap_err();
+            assert_eq!(error.kind(), ReferenceErrorKind::InvalidSyntax, "{input}");
+            let error = resolve_reference_in_workspaces(&[], input, &ReferenceOptions::default())
+                .unwrap_err();
+            assert_eq!(error.kind(), ReferenceErrorKind::InvalidSyntax, "{input}");
+        }
+    }
+
+    #[test]
+    fn uuid_syntax_never_falls_back_to_alias() {
+        let mut model = sample_model();
+        model.charters[0].alias = Some("#face".to_string());
+        let error = resolve_reference(&model, "#face", &ReferenceOptions::default()).unwrap_err();
+        assert_eq!(error.kind(), ReferenceErrorKind::NotFound);
+        model.charters[0].alias = Some(model.charters[0].actions[0].id.to_string());
+        let target = resolve_reference(
+            &model,
+            &model.charters[0].actions[0].id.to_string(),
+            &ReferenceOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(target, ReferenceTarget::Charter(model.charters[0].id));
+    }
+
+    #[test]
+    fn uuid_ambiguity_is_independent_of_entity_type_and_collection_order() {
+        let mut model = sample_model();
+        model.charters[0].plans[0].id = model.charters[0].actions[0].id;
+        for _ in 0..2 {
+            let error =
+                resolve_reference(&model, "#DEAD", &ReferenceOptions::default()).unwrap_err();
+            assert_eq!(error.kind(), ReferenceErrorKind::Ambiguous);
+            model.charters.reverse();
+        }
     }
 
     #[test]

@@ -156,11 +156,11 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
 
         let (input, expected) = match shape {
             0 => (
-                root_id.to_string(),
+                format!("#{root_id}"),
                 ExpectedResolution::Resolved(ReferenceTarget::Charter(root_id)),
             ),
             1 => (
-                plan_id.to_string()[..8].to_string(),
+                format!("#{}", &plan_id.to_string()[..8]),
                 ExpectedResolution::Resolved(ReferenceTarget::Plan(plan_id)),
             ),
             2 => (
@@ -172,7 +172,7 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
                 ExpectedResolution::Resolved(ReferenceTarget::Charter(child_charter_id)),
             ),
             4 => (
-                format!("p:{root_alias}/{}", &plan_id.to_string()[..8]),
+                format!("p:#{}", &plan_id.to_string()[..8]),
                 ExpectedResolution::Resolved(ReferenceTarget::Plan(plan_id)),
             ),
             5 => (
@@ -183,10 +183,13 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
                 format!("{root_alias}/{root_action_alias}/{child_action_alias}"),
                 ExpectedResolution::Resolved(ReferenceTarget::Action(child_action_id)),
             ),
-            7 => (
-                format!("{root_alias}/{}", &plan_id.to_string()[..8]),
-                ExpectedResolution::Resolved(ReferenceTarget::Plan(plan_id)),
-            ),
+            7 => {
+                root.actions[0].alias = Some("deadbeef".to_string());
+                (
+                    format!("{root_alias}/deadbeef"),
+                    ExpectedResolution::Resolved(ReferenceTarget::Action(root_action_id)),
+                )
+            }
             8 => {
                 let shared = format!("shared-{seed}");
                 root.alias = Some(shared.clone());
@@ -198,7 +201,7 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
                 root.alias = Some(plan_id.to_string());
                 (
                     plan_id.to_string(),
-                    ExpectedResolution::Resolved(ReferenceTarget::Plan(plan_id)),
+                    ExpectedResolution::Resolved(ReferenceTarget::Charter(root_id)),
                 )
             }
             11 => {
@@ -213,7 +216,7 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
                     format!("Ambiguous Plan {seed}"),
                 ));
                 (
-                    format!("p:{}", &plan_id.to_string()[..8]),
+                    format!("p:#{}", &plan_id.to_string()[..8]),
                     ExpectedResolution::Ambiguous,
                 )
             }
@@ -255,11 +258,7 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
                     Some(plan_id),
                 ));
                 (
-                    format!(
-                        "{root_alias}/{}/{}",
-                        &plan_id.to_string()[..8],
-                        planned_action_alias
-                    ),
+                    format!("{root_alias}/{planned_action_alias}"),
                     ExpectedResolution::Ambiguous,
                 )
             }
@@ -280,7 +279,7 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
                 ExpectedResolution::WrongType("non-plan"),
             ),
             19 => (
-                format!("c:{root_alias}/{}", &plan_id.to_string()[..8]),
+                format!("c:{root_alias}/{root_action_alias}"),
                 ExpectedResolution::WrongType("non-charter"),
             ),
             _ => (
@@ -367,7 +366,7 @@ proptest! {
         };
         let input = match prefix_shape {
             0 => format!("c:{charter_alias}"),
-            1 => format!("p:{plan_id}"),
+            1 => format!("p:#{plan_id}"),
             _ => format!("a:{action_alias}"),
         };
         let options = ReferenceOptions {
@@ -386,7 +385,7 @@ proptest! {
 
         let (plain_input, expected) = match prefix_shape {
             0 => (charter_alias, ReferenceTarget::Charter(charter_id)),
-            1 => (plan_id.to_string(), ReferenceTarget::Plan(plan_id)),
+            1 => (format!("#{plan_id}"), ReferenceTarget::Plan(plan_id)),
             _ => (action_alias, ReferenceTarget::Action(action_id)),
         };
         let resolved = resolve_reference(&model, &plain_input, &options)
@@ -599,7 +598,7 @@ proptest! {
     }
 
     #[test]
-    fn generated_selection_scenarios_respect_identity_precedence(
+    fn generated_selection_scenarios_separate_uuid_and_alias_syntax(
         seed in any::<u32>(),
         use_full_uuid in any::<bool>(),
     ) {
@@ -646,6 +645,13 @@ proptest! {
 
         prop_assert_eq!(
             select_reference(&candidates, &input),
+            ReferenceSelection::Unique {
+                index: 0,
+                matched_by: ReferenceMatch::Alias,
+            },
+        );
+        prop_assert_eq!(
+            select_reference(&candidates, &format!("#{input}")),
             ReferenceSelection::Unique {
                 index: 1,
                 matched_by: expected_match,
