@@ -39,7 +39,8 @@
 3 crates/clearhead-core/src/lib.rs
 1 crates/clearhead-core/src/rdf/anonymize.rs
 5 crates/clearhead-core/src/rdf/app.rs
-18 crates/clearhead-core/src/reference.rs
+11 crates/clearhead-core/src/reference.rs
+7 crates/clearhead-core/src/reference/tests.rs
 35 crates/clearhead-core/src/workspace/action_files.rs
 18 crates/clearhead-core/src/workspace/action_lifecycle.rs
 7 crates/clearhead-core/src/workspace/actions/convert.rs
@@ -47,7 +48,8 @@
 9 crates/clearhead-core/src/workspace/actions/lint.rs
 14 crates/clearhead-core/src/workspace/actions/merge.rs
 4 crates/clearhead-core/src/workspace/actions/mod.rs
-19 crates/clearhead-core/src/workspace/actions/parser.rs
+1 crates/clearhead-core/src/workspace/actions/parser.rs
+18 crates/clearhead-core/src/workspace/actions/parser/tests.rs
 1 crates/clearhead-core/src/workspace/actions/repository.rs
 9 crates/clearhead-core/src/workspace/actions/source.rs
 1 crates/clearhead-core/src/workspace/archive_charter.rs
