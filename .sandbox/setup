@@ -6,5 +6,14 @@
 export CARGO_HOME=/srv/cache/cargo CARGO_TARGET_DIR=/srv/cache/target
 cargo build -q -p clearhead
 export PATH="$CARGO_TARGET_DIR/debug:$PATH"
+# The tests read the specification release clearhead_core declares, checked
+# out as CI does; one shallow clone per release is kept in the cache.
+spec=$(sed -n 's/^specification = "\(.*\)"$/\1/p' crates/clearhead-core/Cargo.toml)
+export CLEARHEAD_SPEC_DIR="/srv/cache/specifications-$spec"
+if [ ! -d "$CLEARHEAD_SPEC_DIR" ]; then
+  git clone -q --depth 1 --branch "$spec" \
+    https://github.com/ClearHeadToDo-Devs/specifications "$CLEARHEAD_SPEC_DIR.$$" &&
+    mv -T "$CLEARHEAD_SPEC_DIR.$$" "$CLEARHEAD_SPEC_DIR"
+fi
 # Notes a worker jots are signed by its harness, never the sandbox's login.
 export CLEARHEAD_NAME="${CLEARHEAD_NAME:-agent:$AGENT_HARNESS}"
