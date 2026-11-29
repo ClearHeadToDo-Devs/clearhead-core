@@ -124,7 +124,7 @@ fn repeated_stamps_keep_aliases_without_guessing_which_step_a_wait_names() {
     assert_eq!(wait.raw_ref, "first");
     assert_eq!(wait.resolved_uuid, None);
 
-    let explicit = stamp(&FIRST.to_string(), "2026-10-26", &scope);
+    let explicit = stamp(&format!("#{FIRST}"), "2026-10-26", &scope);
     assert_eq!(
         explicit.actions()[2].depends_on(),
         [explicit.actions()[1].id]
@@ -141,7 +141,7 @@ fn refuses_every_bad_line_before_returning_a_tree() {
     let template = parse_document(&format!(
         "[ ] Parent #{FIRST}\n\
          >[ ] Child @2026-10-25 R:FREQ=DAILY <habit\n\
-         >[ ] Other <{FIRST} #{SECOND}\n"
+         >[ ] Other <#{FIRST} #{SECOND}\n"
     ))
     .unwrap();
     let error = stamp_occurrence(
@@ -215,7 +215,7 @@ fn named_template_keeps_workspace_waits_but_rebases_template_waits() {
     ))
     .unwrap();
     let template = parse_document(&format!(
-        "[ ] First <global #{FIRST}\n[ ] Second <{FIRST} #{SECOND}\n"
+        "[ ] First <global #{FIRST}\n[ ] Second <#{FIRST} #{SECOND}\n"
     ))
     .unwrap();
     let mut external = Action::new("External prerequisite");

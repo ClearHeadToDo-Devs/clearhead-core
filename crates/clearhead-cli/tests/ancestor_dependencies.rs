@@ -22,12 +22,12 @@ fn ancestor_lint_uses_workspace_identity_and_paths_not_display_names() {
         "next.actions",
         "[ ] Plan the trip =trip #0195aa11-0000-7000-8000-000000000000\n\
            >[ ] Choose dates =dates\n\
-           >>[ ] By UUID <0195aa11-0000-7000-8000-000000000000\n\
-           >>[ ] By short UUID <0195aa11\n\
+           >>[ ] By UUID <#0195aa11-0000-7000-8000-000000000000\n\
+           >>[ ] By short UUID <#0195aa11\n\
            >>[ ] By path <work/trip/dates\n\
            >>[ ] By typed alias <a:dates\n\
            >>[ ] Ambiguous alias <trip\n\
-           >>[ ] Ambiguous prefix <0195aa\n\
+           >>[ ] Ambiguous prefix <#0195aa\n\
            >>[ ] Display name <Plan the trip\n\
            >>[ ] Wrong type <c:dates\n",
     );

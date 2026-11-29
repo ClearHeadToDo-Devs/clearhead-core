@@ -1310,7 +1310,7 @@ mod tests {
                          [ ] Shared alias <groceries\n\
                          [ ] Charter prefix <c:groceries\n\
                          [ ] Action prefix <a:groceries\n\
-                         [ ] Short uuid <01a0fb10\n"
+                         [ ] Short uuid <#01a0fb10\n"
                     ),
                 ),
             ],

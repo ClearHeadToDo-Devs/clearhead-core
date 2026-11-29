@@ -96,8 +96,8 @@ fn predecessor_reference() -> impl Strategy<Value = String> {
             prop::collection::vec(identifier(), 1..4),
         )
             .prop_map(|(kind, parts)| format!("{kind}:{}", parts.join("/"))),
-        any::<u128>().prop_map(|id| Uuid::from_u128(id).to_string()),
-        proptest::string::string_regex("[0-9a-f]{8,32}").expect("valid UUID prefix regex"),
+        any::<u128>().prop_map(|id| format!("#{}", Uuid::from_u128(id))),
+        proptest::string::string_regex("#[0-9a-f]{4,32}").expect("valid UUID prefix regex"),
     ]
 }
 
@@ -207,13 +207,15 @@ fn generated_actions() -> impl Strategy<Value = Vec<Action>> {
             {
                 let id = ids[key % index];
                 predecessors.push(PredecessorRef {
-                    raw_ref: id.to_string(),
+                    raw_ref: format!("#{id}"),
                     resolved_uuid: Some(id),
                 });
             }
             if let Some(raw_ref) = seed.unresolved_predecessor {
                 predecessors.push(PredecessorRef {
-                    resolved_uuid: Uuid::parse_str(&raw_ref).ok(),
+                    resolved_uuid: raw_ref
+                        .strip_prefix('#')
+                        .and_then(|value| Uuid::parse_str(value).ok()),
                     raw_ref,
                 });
             }
@@ -300,6 +302,9 @@ fn wiki_links_with_valid_predecessors_round_trip() {
         "home/missing",
         "a:home/missing",
         "c:home/missing",
+        "#aaaaaaaa",
+        "#00000000000000000000000000000002",
+        "#00000000-0000-0000-0000-000000000002",
         "00000000000000000000000000000002",
         "00000000-0000-0000-0000-000000000002",
     ] {
@@ -309,7 +314,9 @@ fn wiki_links_with_valid_predecessors_round_trip() {
             description: Some(r"budget $5; [[a]] literal [brackets] and \path".to_string()),
             predecessors: Some(vec![PredecessorRef {
                 raw_ref: raw_ref.to_string(),
-                resolved_uuid: Uuid::parse_str(raw_ref).ok(),
+                resolved_uuid: raw_ref
+                    .strip_prefix('#')
+                    .and_then(|value| Uuid::parse_str(value).ok()),
             }]),
             ..Action::default()
         }];

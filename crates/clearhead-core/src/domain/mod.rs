@@ -919,8 +919,9 @@ mod tests {
             hex[..8].into(),
             hex[..12].into(),
         ] {
-            let child = charter_with(None, Some(&candidate));
-            assert!(child.is_child_of(&parent), "should match ref {candidate}");
+            let child = charter_with(None, Some(&format!("#{candidate}")));
+            assert!(child.is_child_of(&parent), "should match ref #{candidate}");
+            assert!(!charter_with(None, Some(&candidate)).is_child_of(&parent));
         }
         // Below the floor does not match.
         assert!(!charter_with(None, Some(&hex[..3])).is_child_of(&parent));
