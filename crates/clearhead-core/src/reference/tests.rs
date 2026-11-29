@@ -414,6 +414,8 @@ mod cases {
             "#",
             "#dea",
             "#ship",
+            "#é",
+            "#💥",
             "#deadZ",
             "# dead",
             "#dead-beef",

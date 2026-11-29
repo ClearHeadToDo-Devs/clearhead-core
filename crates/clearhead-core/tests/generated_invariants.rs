@@ -341,8 +341,8 @@ proptest! {
         let reference = regex::Regex::new(concat!(
             r"\A(?:",
             r"(?:[ac]:)?[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)*",
-            r"|[0-9a-f]{8,32}",
-            r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            r"|#[0-9a-f]{4,32}",
+            r"|#[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
             r")\z",
         )).unwrap();
         for action in actions {
