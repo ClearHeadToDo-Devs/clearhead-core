@@ -125,3 +125,278 @@ fn parser_formatter_avoids_augmentation_but_does_not_reescape_text() {
         }
     }
 }
+
+// --- Measurement: Core escapes TEXT, `parser::Calendar` writes -------------------
+//
+// The parser decodes TEXT while reading (`determin_value_type`), so the parsed
+// tree holds decoded values and its writer emits them verbatim. This section
+// measures whether a Core-owned pass that re-escapes exactly the properties the
+// parser decoded lets that writer keep the resource's meaning.
+
+mod escape_writer {
+    use super::RESOURCE;
+    use icalendar::parser::{self, Component, Property};
+    use icalendar::{Calendar, Component as _, ValueType};
+    use std::str::FromStr;
+
+    /// RFC 5545 3.3.11, the inverse of the parser's `unescape_text` (which also
+    /// accepts `\:` and `\N`, leniencies that decode to the same value).
+    fn escape_text(value: &str) -> String {
+        let mut out = String::with_capacity(value.len());
+        for c in value.chars() {
+            match c {
+                '\\' => out.push_str(r"\\"),
+                ',' => out.push_str(r"\,"),
+                ';' => out.push_str(r"\;"),
+                '\n' => out.push_str(r"\n"),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// Names the library decodes as TEXT, copied from icalendar 0.17.13
+    /// `ValueType::by_name` (crate-private); every other name is not decoded.
+    const TEXT_NAMES: &[&str] = &[
+        "CALSCALE",
+        "METHOD",
+        "PRODID",
+        "VERSION",
+        "CATEGORIES",
+        "CLASS",
+        "COMMENT",
+        "DESCRIPTION",
+        "LOCATION",
+        "RESOURCES",
+        "STATUS",
+        "SUMMARY",
+        "TRANSP",
+        "TZID",
+        "TZNAME",
+        "CONTACT",
+        "RELATED-TO",
+        "UID",
+        "ACTION",
+        "REQUEST-STATUS",
+    ];
+
+    /// Mirrors `determin_value_type`: a parseable `VALUE=` parameter wins, else
+    /// the name decides (lowercase names are never typed; `X-` names are TEXT).
+    fn is_text(property: &Property) -> bool {
+        let declared = property
+            .params
+            .iter()
+            .find(|param| param.key.as_str() == "VALUE")
+            .and_then(|param| param.val.as_ref())
+            .and_then(|value| ValueType::from_str(value.as_str()).ok());
+        match declared {
+            Some(kind) => kind == ValueType::Text,
+            None => {
+                let name = property.name.as_str();
+                !name.chars().any(char::is_lowercase)
+                    && (TEXT_NAMES.contains(&name) || name.starts_with("X-"))
+            }
+        }
+    }
+
+    /// Measured: the parser strips a parameter's DQUOTEs on read and its writer
+    /// does not restore them, so `CN="Ann: B;C"` is written bare and reparses as
+    /// `CN=Ann` plus a changed value. RFC 5545 3.2 requires quotes around `:;,`.
+    fn quote_parameter(value: &str) -> String {
+        if value.contains([':', ';', ',']) {
+            format!("\"{value}\"")
+        } else {
+            value.to_owned()
+        }
+    }
+
+    fn escape_properties(properties: &mut [Property<'static>]) {
+        for property in properties.iter_mut() {
+            for param in property.params.iter_mut() {
+                param.val = param.val.take().map(|v| quote_parameter(v.as_str()).into());
+            }
+            if is_text(property) {
+                property.val = escape_text(property.val.as_str()).into();
+            }
+        }
+    }
+
+    fn escape_component(component: &mut Component<'static>) {
+        escape_properties(&mut component.properties);
+        component.components.iter_mut().for_each(escape_component);
+    }
+
+    /// The candidate production function: typed calendar -> escaped parser tree.
+    fn write(calendar: Calendar) -> String {
+        let mut parsed = parser::Calendar::from(calendar);
+        escape_properties(&mut parsed.properties);
+        parsed.components.iter_mut().for_each(escape_component);
+        parsed.to_string()
+    }
+
+    fn component_lines(path: &str, component: &Component, out: &mut Vec<String>) {
+        let path = format!("{path}/{}", component.name.as_str());
+        // The typed model keeps properties in a map and reorders them on the way
+        // out (measured), so order within a component is not part of the meaning.
+        let start = out.len();
+        for property in &component.properties {
+            let params: Vec<_> = property
+                .params
+                .iter()
+                .map(|param| {
+                    format!(
+                        "{}={:?}",
+                        param.key.as_str(),
+                        param.val.as_ref().map(|v| v.as_str())
+                    )
+                })
+                .collect();
+            out.push(format!(
+                "{path} {} {params:?} {:?}",
+                property.name.as_str(),
+                property.val.as_str()
+            ));
+        }
+        out[start..].sort();
+        for child in &component.components {
+            component_lines(&path, child, out);
+        }
+    }
+
+    /// Every component, property, parameter and decoded value, in order.
+    fn meaning(text: &str) -> Vec<String> {
+        let unfolded = parser::unfold(text);
+        let calendar = parser::read_calendar(&unfolded).unwrap();
+        let mut lines: Vec<_> = calendar
+            .properties
+            .iter()
+            .map(|p| format!("{} {:?}", p.name.as_str(), p.val.as_str()))
+            .collect();
+        for component in &calendar.components {
+            component_lines("", component, &mut lines);
+        }
+        lines
+    }
+
+    fn round_trip(source: &str) -> String {
+        let written = write(source.parse().unwrap());
+        assert_eq!(meaning(source), meaning(&written), "{written}");
+        // Same parsed calendar twice, and write -> read -> write, are stable.
+        assert_eq!(written, write(source.parse().unwrap()));
+        assert_eq!(written, write(written.parse().unwrap()), "{written}");
+        written
+    }
+
+    #[test]
+    fn untouched_resource_keeps_meaning_without_augmentation() {
+        let written = round_trip(RESOURCE);
+        assert_eq!(written.matches("DTSTAMP:").count(), 2, "{written}");
+        assert_eq!(written.matches("UID:").count(), 2, "{written}");
+        assert_eq!(
+            written.matches("EXDATE;TZID=ClearHead-UTC+0530:").count(),
+            2
+        );
+        assert!(written.contains("X-PEER;X-SOURCE=phone:keep-this\r\n"));
+        assert!(written.contains("RECURRENCE-ID;TZID=ClearHead-UTC+0530:20261106T090000\r\n"));
+        let reparsed: Calendar = written.parse().unwrap();
+        let zone = reparsed.components.iter().find_map(|c| match c {
+            icalendar::CalendarComponent::Other(o) if o.component_kind() == "VTIMEZONE" => Some(o),
+            _ => None,
+        });
+        let zone = zone.unwrap();
+        assert!(zone.property_value("DTSTAMP").is_none() && zone.property_value("UID").is_none());
+        let standard = &zone.components()[0];
+        assert!(
+            standard.property_value("DTSTAMP").is_none()
+                && standard.property_value("UID").is_none()
+        );
+    }
+
+    #[test]
+    fn text_values_reparse_to_themselves() {
+        let long = format!("{} ünï {}", "word ".repeat(30), "tail,".repeat(20));
+        for value in [
+            "comma,semicolon;end",
+            r"C:\next\node",
+            "First line\nSecond line",
+            r"literal \n and \\ and \,",
+            "trailing backslash\\",
+            "colon: kept",
+            long.as_str(),
+        ] {
+            let property: String = icalendar::Property::new("DESCRIPTION", value)
+                .try_into()
+                .unwrap();
+            let note: String = icalendar::Property::new("X-NOTE", value)
+                .try_into()
+                .unwrap();
+            let source = RESOURCE.replacen("SUMMARY:Review\r\n", &format!("{property}{note}"), 1);
+            let written = round_trip(&source);
+            let reparsed: Calendar = written.parse().unwrap();
+            let master = reparsed
+                .events()
+                .find(|event| event.property_value("RECURRENCE-ID").is_none())
+                .unwrap();
+            assert_eq!(master.get_description(), Some(value), "{written}");
+            assert_eq!(master.property_value("X-NOTE"), Some(value), "{written}");
+        }
+    }
+
+    #[test]
+    fn value_parameter_decides_which_properties_are_text() {
+        // VALUE=TEXT on a non-TEXT name is decoded by the parser, so it is escaped;
+        // VALUE=URI on a TEXT name is not decoded, so it must stay verbatim.
+        let source = RESOURCE.replacen(
+            "SUMMARY:Review\r\n",
+            "URL;VALUE=TEXT:a\\,b\\;c\r\nLOCATION;VALUE=URI:raw\\path,here\r\nx-lower:a\\,b\r\n",
+            1,
+        );
+        let written = round_trip(&source);
+        assert!(
+            written.contains("URL;VALUE=TEXT:a\\,b\\;c\r\n"),
+            "{written}"
+        );
+        assert!(
+            written.contains("LOCATION;VALUE=URI:raw\\path,here\r\n"),
+            "{written}"
+        );
+        assert!(written.contains("x-lower:a\\,b\r\n"), "{written}");
+    }
+
+    #[test]
+    fn quoted_parameters_and_property_order() {
+        let source = RESOURCE.replacen(
+            "SUMMARY:Review\r\n",
+            "ATTENDEE;CN=\"Ann: B;C\";X-N=plain:mailto:ann@example.com\r\nSUMMARY:Review\r\n",
+            1,
+        );
+        let written = round_trip(&source);
+        assert!(
+            written.contains("ATTENDEE;CN=\"Ann: B;C\";X-N=plain:mailto:ann@example.com\r\n"),
+            "{written}"
+        );
+        // Measured: property order inside a component is not preserved (the typed
+        // model sorts them), which `meaning` deliberately ignores.
+        assert_ne!(written.find("UID:"), source.find("UID:"));
+    }
+
+    #[test]
+    fn edited_series_keeps_everything_else() {
+        let mut calendar: Calendar = RESOURCE.parse().unwrap();
+        calendar
+            .events_mut()
+            .find(|event| event.property_value("RECURRENCE-ID").is_none())
+            .unwrap()
+            .summary("Weekly, review; C:\\x")
+            .add_property("RRULE", "FREQ=WEEKLY;COUNT=4");
+        let written = write(calendar);
+        let reparsed: Calendar = written.parse().unwrap();
+        let master = reparsed
+            .events()
+            .find(|event| event.property_value("RECURRENCE-ID").is_none())
+            .unwrap();
+        assert_eq!(master.get_summary(), Some("Weekly, review; C:\\x"));
+        assert_eq!(written.matches("DTSTAMP:").count(), 2, "{written}");
+        assert_eq!(written.matches("EXDATE").count(), 2, "{written}");
+    }
+}
