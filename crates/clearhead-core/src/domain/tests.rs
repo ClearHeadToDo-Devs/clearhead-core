@@ -49,7 +49,11 @@ mod cases {
         ] {
             let child = charter_with(None, Some(&format!("#{candidate}")));
             assert!(child.is_child_of(&parent), "should match ref #{candidate}");
-            assert!(!charter_with(None, Some(&candidate)).is_child_of(&parent));
+            assert_eq!(
+                charter_with(None, Some(&candidate)).is_child_of(&parent),
+                candidate == parent.id.to_string(),
+                "frontmatter accepts a bare full UUID, not a bare prefix"
+            );
         }
         // Below the floor does not match.
         assert!(!charter_with(None, Some(&hex[..3])).is_child_of(&parent));
