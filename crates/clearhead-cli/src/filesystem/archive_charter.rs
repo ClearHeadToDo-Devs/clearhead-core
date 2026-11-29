@@ -731,7 +731,7 @@ fn select_archive_charter<'a>(
     charters: &'a [MarkdownCharter],
     query: &str,
 ) -> Result<Option<&'a MarkdownCharter>, ArchiveCharterError> {
-    match clearhead_core::reference::select_reference(charters, query) {
+    match clearhead_core::reference::legacy::select_reference(charters, query) {
         clearhead_core::reference::ReferenceSelection::Unique { index, .. } => {
             Ok(Some(&charters[index]))
         }

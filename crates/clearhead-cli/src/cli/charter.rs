@@ -386,7 +386,7 @@ where
     T: std::borrow::Borrow<Charter> + clearhead_core::ReferenceEntity,
 {
     let query = query.trim_start_matches('/');
-    match clearhead_core::select_reference(charters, query) {
+    match clearhead_core::reference::legacy::select_reference(charters, query) {
         clearhead_core::ReferenceSelection::Unique { index, .. } => {
             Ok(Some(charters[index].borrow()))
         }

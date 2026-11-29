@@ -49,7 +49,7 @@ impl ActionFilter {
 
         if let Some(plan_ref) = &self.plan_ref {
             let matched = action.plan_id.is_some_and(|plan_id| {
-                crate::reference::match_uuid_reference(plan_id, plan_ref).is_some()
+                crate::reference::legacy::match_uuid_reference(plan_id, plan_ref).is_some()
             });
             if !matched {
                 return false;

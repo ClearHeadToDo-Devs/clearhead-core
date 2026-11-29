@@ -27,7 +27,8 @@ use super::sync_store::{
 };
 use crate::config::PlanComponentKind;
 use crate::domain::{Action, ActionState, DomainModel, Plan};
-use crate::reference::{ReferenceEntity, ReferenceSelection, select_reference};
+use crate::reference::legacy::select_reference;
+use crate::reference::{ReferenceEntity, ReferenceSelection};
 use crate::workspace::actions::format::require_actions_formatting;
 use crate::workspace::charter::MarkdownCharter;
 use crate::workspace::resource::{

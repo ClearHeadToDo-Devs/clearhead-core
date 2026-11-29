@@ -252,7 +252,7 @@ impl PreparedStamp<'_> {
                     match self.scope.resolve_with_local(&predecessor.raw_ref, local) {
                         Ok(ReferenceTarget::Action(id)) => Some(match id_map.get(&id) {
                             Some(stamped_id) => {
-                                predecessor.raw_ref = stamped_id.to_string();
+                                predecessor.raw_ref = format!("#{stamped_id}");
                                 *stamped_id
                             }
                             None => id,

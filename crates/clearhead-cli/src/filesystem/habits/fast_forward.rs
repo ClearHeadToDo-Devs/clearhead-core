@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use chrono::{DateTime, FixedOffset};
+use clearhead_core::ReferenceSelection;
+use clearhead_core::reference::legacy::select_reference;
 use clearhead_core::workspace::habit_stamp::{FastForward, StampSource, fast_forward_text_habit};
-use clearhead_core::{ReferenceSelection, select_reference};
 
 use super::{
     EffectBatch, NativeWorkspaceMounts, ObservedFiles, WorkspaceError, actions_anchor, deliver,

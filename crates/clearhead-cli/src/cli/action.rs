@@ -1316,7 +1316,7 @@ where
     T: std::borrow::Borrow<Action> + clearhead_core::ReferenceEntity,
 {
     let query = query.trim_start_matches('/');
-    match clearhead_core::select_reference_where(actions, query, |candidate| {
+    match clearhead_core::reference::legacy::select_reference_where(actions, query, |candidate| {
         filter(candidate.borrow())
     }) {
         clearhead_core::ReferenceSelection::Unique { index, .. } => Ok(Some(index)),
@@ -1382,7 +1382,7 @@ pub(super) fn resolve_markdown_charter<'a>(
     charters: &'a [clearhead_core::MarkdownCharter],
     query: &str,
 ) -> anyhow::Result<Option<&'a clearhead_core::MarkdownCharter>> {
-    match clearhead_core::select_reference(charters, query) {
+    match clearhead_core::reference::legacy::select_reference(charters, query) {
         clearhead_core::ReferenceSelection::Unique { index, .. } => Ok(Some(&charters[index])),
         clearhead_core::ReferenceSelection::Ambiguous { indices, .. } => {
             let candidates = indices

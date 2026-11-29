@@ -100,9 +100,8 @@ fn escape_reference(s: &str) -> String {
     escape_field(s, NAME_ESCAPE, false)
 }
 
-/// Escape a predecessor reference, except a typed one (`c:` or `a:`, a
-/// letter, then alias or path characters), which the grammar reads as one
-/// token and an escaped colon would only obscure.
+/// Preserve structured UUID and typed references; escape literal alias text.
+/// Escaping a UUID's `#` would turn it into an alias on the next read.
 fn escape_predecessor(s: &str) -> String {
     let mut chars = s.chars();
     let typed = matches!(chars.next(), Some('a' | 'c'))
@@ -111,7 +110,7 @@ fn escape_predecessor(s: &str) -> String {
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || "_/.-".contains(c));
-    if typed {
+    if typed || crate::reference::uuid_reference_value(s).is_some() {
         s.to_string()
     } else {
         escape_reference(s)
@@ -343,7 +342,9 @@ pub fn parse_action_recursive(
                 if let Some(pred_val) = get_prefixed_text(&meta, &node.source, '<') {
                     let pred_val = unescape_field(&pred_val);
                     predecessors.push(PredecessorRef {
-                        resolved_uuid: Uuid::parse_str(&pred_val).ok(),
+                        resolved_uuid: pred_val
+                            .strip_prefix('#')
+                            .and_then(|value| Uuid::parse_str(value).ok()),
                         raw_ref: pred_val,
                     });
                 }

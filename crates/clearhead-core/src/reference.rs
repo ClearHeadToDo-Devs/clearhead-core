@@ -1,21 +1,24 @@
 //! Cross-domain reference resolution.
 //!
-//! Resolves human-readable reference strings — aliases, short UUID prefixes, full
-//! UUIDs, and path-style `charter/plan` notation — to typed [`ReferenceTarget`]s.
+//! Resolves aliases, `#`-marked UUIDs, and alias paths to typed [`ReferenceTarget`]s.
 //!
 //! # Reference Syntax
 //!
 //! | Form | Example | Resolves to |
 //! |------|---------|-------------|
-//! | Full UUID | `019de698-0eb4-7ed1-b763-999f7a22282a` | Any target type |
-//! | Short prefix (≥4 hex chars) | `019de698` | Any target type |
-//! | Alias | `staging-deploy` | Charter or Action |
-//! | Path | `work/feature` | Charter → sub-entity |
-//! | Prefixed | `c:work`, `p:11223344`, `a:019de698` | Scoped to type |
+//! | Full UUID | `#019de698-0eb4-7ed1-b763-999f7a22282a` | Any target type |
+//! | Short prefix (≥4 hex chars) | `#019de698` | Any target type |
+//! | Alias | `staging-deploy`, `deadbeef` | Charter or Action |
+//! | Path | `work/feature` | Aliases of nested entities |
+//! | Prefixed | `c:work`, `p:#11223344`, `a:#019de698` | Scoped to type |
 //!
-//! Unscoped references apply identity precedence across all entity types:
-//! full UUID, then short UUID, then alias. Type prefixes restrict the candidate
-//! set when the strongest tier remains ambiguous. Plans have no alias.
+//! Syntax chooses the identity namespace: `#` references match UUIDs only;
+//! bare references match aliases only. Neither falls back to the other. UUID
+//! references stand alone, never as path segments. Multiple matches are
+//! ambiguous, regardless of entity type or collection order. Plans have no alias.
+
+#[doc(hidden)]
+pub mod legacy;
 
 use crate::domain::{Action, Charter, DomainModel, Plan};
 use crate::workspace::MarkdownCharter;
@@ -45,7 +48,7 @@ pub enum MatchMode {
 
 /// The canonical way an entity matched a reference string.
 ///
-/// Ordering is semantic: UUID identity is stronger than a human-readable alias.
+/// The input syntax selects UUID identity or alias matching, never both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReferenceMatch {
     /// The input parsed as the entity's complete UUID.
@@ -119,34 +122,34 @@ impl<T: ReferenceEntity + ?Sized> ReferenceEntity for &T {
 pub enum ReferenceSelection {
     /// No candidate matched UUID or alias syntax.
     NotFound,
-    /// Exactly one candidate matched at the strongest available tier.
+    /// Exactly one candidate matched the syntax-selected namespace.
     Unique {
         index: usize,
         matched_by: ReferenceMatch,
     },
-    /// Multiple candidates matched at the strongest available tier.
+    /// Multiple candidates matched the syntax-selected namespace.
     Ambiguous {
         indices: Vec<usize>,
         matched_by: ReferenceMatch,
     },
 }
 
-/// Select one entity using canonical UUID/alias precedence and ambiguity rules.
+/// Select one entity using syntax-selected UUID/alias matching and ambiguity rules.
 pub fn select_reference<T: ReferenceEntity>(items: &[T], input: &str) -> ReferenceSelection {
     select_reference_where(items, input, |_| true)
 }
 
 /// Select one entity among candidates accepted by `predicate`.
 ///
-/// Full UUID beats short UUID, which beats alias. Multiple matches at the
-/// strongest tier are returned as [`ReferenceSelection::Ambiguous`] rather than
-/// silently choosing collection order.
+/// `#` references match UUIDs only, while bare references match aliases only.
+/// Multiple matches are returned as [`ReferenceSelection::Ambiguous`] rather
+/// than silently choosing collection order.
 pub fn select_reference_where<T: ReferenceEntity>(
     items: &[T],
     input: &str,
     predicate: impl Fn(&T) -> bool,
 ) -> ReferenceSelection {
-    let mut matches: Vec<(usize, ReferenceMatch)> = items
+    let matches: Vec<(usize, ReferenceMatch)> = items
         .iter()
         .enumerate()
         .filter(|(_, item)| predicate(item))
@@ -156,54 +159,51 @@ pub fn select_reference_where<T: ReferenceEntity>(
         })
         .collect();
 
-    let Some(strongest) = matches.iter().map(|(_, matched_by)| *matched_by).min() else {
+    let Some(&(_, matched_by)) = matches.first() else {
         return ReferenceSelection::NotFound;
     };
-    matches.retain(|(_, matched_by)| *matched_by == strongest);
 
     if matches.len() == 1 {
         ReferenceSelection::Unique {
             index: matches[0].0,
-            matched_by: strongest,
+            matched_by,
         }
     } else {
         ReferenceSelection::Ambiguous {
             indices: matches.into_iter().map(|(index, _)| index).collect(),
-            matched_by: strongest,
+            matched_by,
         }
     }
 }
 
 /// Classify a UUID reference according to the workspace reference syntax.
 ///
-/// Full UUIDs (including forms accepted by [`Uuid::parse_str`]) and short UUID
-/// prefixes are supported. Prefixes contain at least four hexadecimal digits;
-/// hyphens are ignored so a prefix copied from a canonical UUID remains valid
-/// beyond the first group.
+/// A `#` sigil is required for both full UUIDs and prefixes of 4–32 contiguous
+/// hex digits. Matching ignores ASCII case; bare UUID-shaped aliases do not match.
 pub fn match_uuid_reference(id: Uuid, input: &str) -> Option<ReferenceMatch> {
-    let input = input.trim();
+    let input = uuid_reference_value(input.trim())?;
     if let Ok(parsed) = Uuid::parse_str(input) {
         return (parsed == id).then_some(ReferenceMatch::FullUuid);
     }
 
-    if !input.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return None;
-    }
-    let compact: String = input.chars().filter(|c| *c != '-').collect();
-    if compact.len() < 4 {
-        return None;
-    }
-
     id.simple()
         .to_string()
-        .starts_with(&compact.to_ascii_lowercase())
+        .starts_with(&input.to_ascii_lowercase())
         .then_some(ReferenceMatch::ShortUuid)
+}
+
+/// Return the value of a syntactically valid, sigil-marked UUID reference.
+pub(crate) fn uuid_reference_value(input: &str) -> Option<&str> {
+    let value = input.strip_prefix('#')?;
+    (Uuid::parse_str(value).is_ok()
+        || ((4..=32).contains(&value.len()) && value.bytes().all(|c| c.is_ascii_hexdigit())))
+    .then_some(value)
 }
 
 /// Classify a reference against an entity UUID and optional alias.
 ///
-/// A UUID-shaped input is identity-only: if it does not identify `id`, it does
-/// not fall through and accidentally match an alias. Aliases are exact and
+/// The `#` sigil selects UUID matching, with no alias fallback. Bare references
+/// match aliases only, even when UUID-shaped. Aliases are exact and ASCII
 /// case-insensitive; names and titles are deliberately outside reference syntax.
 pub fn match_entity_reference(
     id: Uuid,
@@ -211,11 +211,8 @@ pub fn match_entity_reference(
     input: &str,
 ) -> Option<ReferenceMatch> {
     let input = input.trim();
-    if let Some(kind) = match_uuid_reference(id, input) {
-        return Some(kind);
-    }
-    if Uuid::parse_str(input).is_ok() {
-        return None;
+    if input.starts_with('#') {
+        return match_uuid_reference(id, input);
     }
 
     alias
@@ -252,7 +249,7 @@ pub enum ReferenceErrorKind {
     InvalidSyntax,
     /// No entity matched the syntactically valid reference.
     NotFound,
-    /// More than one entity matched at the strongest reference tier.
+    /// More than one entity matched the syntax-selected namespace.
     Ambiguous,
     /// A type-prefixed path resolved to a different entity type.
     TypeMismatch,
@@ -298,7 +295,7 @@ impl ReferenceError {
         self.kind
     }
 
-    /// Whether more than one entity matched at the strongest tier.
+    /// Whether more than one entity matched the syntax-selected namespace.
     pub const fn is_ambiguous(&self) -> bool {
         matches!(self.kind, ReferenceErrorKind::Ambiguous)
     }
@@ -368,9 +365,9 @@ impl<'a> LocalActions<'a> {
 
 /// Resolve a reference string to a typed [`ReferenceTarget`] within `model`.
 ///
-/// Accepts full UUIDs, short prefixes of at least four hex digits, aliases, and path-style
-/// `charter/plan` strings. Use `options` to control prefix handling and
-/// match mode.
+/// Accepts `#`-marked full UUIDs or prefixes of at least four hex digits, bare
+/// aliases, and alias paths. UUID references cannot be path segments. Use
+/// `options` to control type-prefix handling and match mode.
 ///
 /// # Errors
 ///
@@ -566,11 +563,11 @@ pub(crate) fn parse_prefix(
         return Ok((None, input));
     }
 
-    if input.len() < 2 {
+    let Some(head) = input.get(..2) else {
         return Ok((None, input));
-    }
+    };
 
-    let prefix = match &input[..2].to_ascii_lowercase()[..] {
+    let prefix = match head.to_ascii_lowercase().as_str() {
         "c:" => Some(Prefix::Charter),
         "p:" => Some(Prefix::Plan),
         "a:" => Some(Prefix::Action),
@@ -594,6 +591,20 @@ fn split_segments(path: &str) -> Result<Vec<&str>, ReferenceError> {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     if segments.is_empty() {
         return Err(ReferenceError::invalid_syntax("Reference path is empty"));
+    }
+    for segment in &segments {
+        if segment.starts_with('#') {
+            if path.contains('/') {
+                return Err(ReferenceError::invalid_syntax(
+                    "A UUID reference must stand alone, not in a path",
+                ));
+            }
+            if uuid_reference_value(segment).is_none() {
+                return Err(ReferenceError::invalid_syntax(
+                    "UUID reference requires # followed by a full UUID or at least four hex digits",
+                ));
+            }
+        }
     }
     Ok(segments)
 }

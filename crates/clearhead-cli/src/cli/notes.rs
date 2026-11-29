@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use anyhow::Context;
+use clearhead_core::reference::legacy::select_reference;
 use clearhead_core::workspace::sidecar::{Note, notes_across};
 use clearhead_core::workspace::{CharterMetadata, WorkspaceRead};
-use clearhead_core::{ReferenceEntity, ReferenceSelection, select_reference};
+use clearhead_core::{ReferenceEntity, ReferenceSelection};
 use uuid::Uuid;
 
 use super::CommandContext;
