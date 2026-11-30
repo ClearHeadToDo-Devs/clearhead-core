@@ -136,12 +136,13 @@ fn action_id_map(model: &DomainModel) -> HashMap<Uuid, String> {
 /// Charters to render at the top of the tree: those that are not a child of
 /// any loaded charter. This surfaces both true roots (no parent) and orphans
 /// (a parent handle that resolves to nothing loaded), so the view never
-/// silently drops a charter. Parent resolution follows [`Charter::is_child_of`].
+/// silently drops a charter. Ambiguous parents are also surfaced as roots.
+/// Parent resolution follows [`Charter::parent_in`].
 fn find_root_charters(model: &DomainModel) -> Vec<&Charter> {
     model
         .charters
         .iter()
-        .filter(|c| !model.charters.iter().any(|p| c.is_child_of(p)))
+        .filter(|c| c.parent_in(&model.charters).is_none())
         .collect()
 }
 
@@ -171,7 +172,10 @@ fn find_charter_children<'a>(charter: &Charter, model: &'a DomainModel) -> Vec<&
     model
         .charters
         .iter()
-        .filter(|c| c.is_child_of(charter))
+        .filter(|c| {
+            c.parent_in(&model.charters)
+                .is_some_and(|p| p.id == charter.id)
+        })
         .collect()
 }
 
@@ -315,6 +319,44 @@ mod tests {
             id: Uuid::now_v7(),
             name: name.to_string(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ambiguous_parent_is_rendered_once_as_a_root() {
+        for reference in ["#0195", "duplicate", "missing"] {
+            for reverse in [false, true] {
+                let mut model = DomainModel {
+                    charters: vec![
+                        Charter {
+                            id: "01951111-0000-7000-8000-000000000001".parse().unwrap(),
+                            alias: Some("duplicate".into()),
+                            title: "First".into(),
+                            ..Default::default()
+                        },
+                        Charter {
+                            id: "01952222-0000-7000-8000-000000000002".parse().unwrap(),
+                            alias: Some("duplicate".into()),
+                            title: "Second".into(),
+                            ..Default::default()
+                        },
+                        Charter {
+                            title: "Child".into(),
+                            parent: Some(reference.into()),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                };
+                if reverse {
+                    model.charters.reverse();
+                }
+                assert_eq!(find_root_charters(&model).len(), 3);
+                for charter in &model.charters {
+                    assert!(find_charter_children(charter, &model).is_empty());
+                }
+                assert_eq!(render_domain_tree(&model).matches("📁 Child").count(), 1);
+            }
         }
     }
 

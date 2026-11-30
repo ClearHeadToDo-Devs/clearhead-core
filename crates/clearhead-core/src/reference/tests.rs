@@ -2,6 +2,43 @@
 mod cases {
     use super::super::*;
 
+    #[test]
+    fn frontmatter_selection_reports_ambiguity_for_archive_candidates() {
+        let mut charters: Vec<_> = [
+            "01951111-0000-7000-8000-000000000001",
+            "01952222-0000-7000-8000-000000000002",
+        ]
+        .into_iter()
+        .map(|id| {
+            MarkdownCharter::from(Charter {
+                id: id.parse().unwrap(),
+                alias: Some("duplicate".into()),
+                ..Default::default()
+            })
+        })
+        .collect();
+        for _ in 0..2 {
+            for (reference, matched_by) in [
+                ("#0195", ReferenceMatch::ShortUuid),
+                ("DUPLICATE", ReferenceMatch::Alias),
+            ] {
+                assert_eq!(
+                    select_frontmatter_reference(&charters, reference),
+                    ReferenceSelection::Ambiguous {
+                        indices: vec![0, 1],
+                        matched_by,
+                    }
+                );
+                assert!(resolve_frontmatter_reference(&charters, reference).is_none());
+            }
+            assert_eq!(
+                select_frontmatter_reference(&charters, "missing"),
+                ReferenceSelection::NotFound
+            );
+            charters.reverse();
+        }
+    }
+
     fn make_plan(id: Uuid, name: &str) -> Plan {
         Plan {
             id,

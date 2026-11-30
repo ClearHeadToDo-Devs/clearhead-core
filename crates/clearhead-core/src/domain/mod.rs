@@ -87,12 +87,13 @@ pub struct Objective {
 }
 
 impl Objective {
-    /// Whether `reference` (an entry of a charter's `objectives`) names this
-    /// objective: its alias, complete bare UUID, or `#` UUID reference (including
-    /// prefixes of at least four hex digits). Titles are never matched.
-    pub fn is_named_by(&self, reference: &str) -> bool {
-        crate::reference::match_frontmatter_reference(self.id, self.alias.as_deref(), reference)
-            .is_some()
+    /// Resolve a frontmatter objective reference against all loaded objectives.
+    ///
+    /// Accepts an alias, complete bare UUID, or `#` UUID reference (including
+    /// prefixes of at least four hex digits). Missing or ambiguous references
+    /// yield no objective; titles are never matched.
+    pub fn resolve_reference<'a>(reference: &str, objectives: &'a [Self]) -> Option<&'a Self> {
+        crate::reference::resolve_frontmatter_reference(objectives, reference)
     }
 }
 
@@ -584,22 +585,14 @@ impl Charter {
         self.parent.as_deref().is_none_or(|p| p.trim().is_empty())
     }
 
-    /// Whether this charter is a direct child of `parent`.
+    /// Resolve this charter's parent against all loaded charters.
     ///
-    /// Resolves this charter's `parent` reference against the candidate's
-    /// alias, complete bare UUID, or `#` UUID reference (including prefixes of
-    /// at least four hex digits). Titles are never matched. Combine with a filter
-    /// to collect a parent's children:
-    /// `model.charters.iter().filter(|c| c.is_child_of(parent))`.
-    pub fn is_child_of(&self, parent: &Charter) -> bool {
-        self.parent.as_deref().is_some_and(|parent_ref| {
-            crate::reference::match_frontmatter_reference(
-                parent.id,
-                parent.alias.as_deref(),
-                parent_ref,
-            )
-            .is_some()
-        })
+    /// Accepts an alias, complete bare UUID, or `#` UUID reference (including
+    /// prefixes of at least four hex digits). Missing or ambiguous references
+    /// yield no parent; titles are never matched. Callers must supply the whole
+    /// collection, not just a prospective parent, so ambiguity is preserved.
+    pub fn parent_in<'a>(&self, charters: &'a [Charter]) -> Option<&'a Charter> {
+        crate::reference::resolve_frontmatter_reference(charters, self.parent.as_deref()?)
     }
 }
 
@@ -822,13 +815,13 @@ impl DomainModel {
     }
 
     /// The objectives `charter` names, in the order it names them. A
-    /// reference that names no objective is skipped (the loader reports it).
+    /// missing or ambiguous reference is skipped (the loader reports it).
     pub fn objectives_of(&self, charter: &Charter) -> Vec<&Objective> {
         charter
             .objectives
             .iter()
             .flatten()
-            .filter_map(|reference| self.objectives.iter().find(|o| o.is_named_by(reference)))
+            .filter_map(|reference| Objective::resolve_reference(reference, &self.objectives))
             .collect()
     }
 

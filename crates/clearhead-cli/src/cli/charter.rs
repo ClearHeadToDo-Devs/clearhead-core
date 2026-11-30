@@ -271,8 +271,7 @@ fn print_charter_table(workspaces: &[(String, Vec<Charter>)], multi_ws: bool) {
     table.load_preset(UTF8_FULL).set_header(headers);
 
     for (ws_name, charters) in workspaces {
-        let refs: Vec<&Charter> = charters.iter().collect();
-        let sorted = sort_charters_hierarchically(&refs);
+        let sorted = sort_charters_hierarchically(charters);
         for charter in sorted {
             let open = open_act_count(charter);
             let mut row = vec![
@@ -299,12 +298,11 @@ fn print_charter_table(workspaces: &[(String, Vec<Charter>)], multi_ws: bool) {
 ///
 /// Roots (charters that are not a child of any other in the set) come first,
 /// each followed by its descendants. Parent resolution follows
-/// [`Charter::is_child_of`] — alias or UUID, never title.
-fn sort_charters_hierarchically<'a>(charters: &[&'a Charter]) -> Vec<&'a Charter> {
+/// [`Charter::parent_in`] — one unambiguous alias or UUID, never title.
+fn sort_charters_hierarchically(charters: &[Charter]) -> Vec<&Charter> {
     let mut roots: Vec<&Charter> = charters
         .iter()
-        .copied()
-        .filter(|c| !charters.iter().any(|p| c.is_child_of(p)))
+        .filter(|c| c.parent_in(charters).is_none())
         .collect();
     roots.sort_by(|a, b| a.title.cmp(&b.title));
 
@@ -317,14 +315,13 @@ fn sort_charters_hierarchically<'a>(charters: &[&'a Charter]) -> Vec<&'a Charter
 
 fn flatten_charter_hierarchy<'a>(
     charter: &'a Charter,
-    all: &[&'a Charter],
+    all: &'a [Charter],
     result: &mut Vec<&'a Charter>,
 ) {
     result.push(charter);
     let mut kids: Vec<&Charter> = all
         .iter()
-        .copied()
-        .filter(|c| c.is_child_of(charter))
+        .filter(|c| c.parent_in(all).is_some_and(|p| p.id == charter.id))
         .collect();
     kids.sort_by(|a, b| a.title.cmp(&b.title));
     for kid in kids {
@@ -786,6 +783,37 @@ pub fn close_charter(
 mod tests {
     use super::*;
     use clearhead_core::MarkdownCharter;
+
+    #[test]
+    fn hierarchical_table_keeps_ambiguous_children_as_roots() {
+        for reference in ["#0195", "duplicate", "missing"] {
+            let mut charters = vec![
+                Charter {
+                    id: "01951111-0000-7000-8000-000000000001".parse().unwrap(),
+                    title: "B parent".into(),
+                    alias: Some("duplicate".into()),
+                    ..Default::default()
+                },
+                Charter {
+                    id: "01952222-0000-7000-8000-000000000002".parse().unwrap(),
+                    title: "C parent".into(),
+                    alias: Some("duplicate".into()),
+                    ..Default::default()
+                },
+                Charter {
+                    title: "A child".into(),
+                    parent: Some(reference.into()),
+                    ..Default::default()
+                },
+            ];
+            for _ in 0..2 {
+                let sorted = sort_charters_hierarchically(&charters);
+                assert_eq!(sorted.len(), 3);
+                assert_eq!(sorted[0].title, "A child", "must sort as a root");
+                charters.reverse();
+            }
+        }
+    }
 
     /// A charter with no `.md` yet, anchored on the given actions file.
     fn charter_needing_md(actions_file: &str) -> MarkdownCharter {

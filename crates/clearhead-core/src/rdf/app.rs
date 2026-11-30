@@ -21,7 +21,6 @@ use crate::domain::time::Bound;
 use crate::domain::{
     Action, ActionState, Charter, CharterBase, CharterState, DomainModel, Habit, Objective,
 };
-use crate::reference::match_frontmatter_reference;
 use crate::workspace::store::Workspace;
 
 pub const APP_NS: &str = "https://clearhead.dev/vocab/app/v1#";
@@ -202,10 +201,8 @@ fn project_charter(out: &mut Graph, charter: &Charter, model: &DomainModel) {
     if let Some(parent) = parent_charter(model, charter) {
         out.node(&subject, app("partOf"), uuid_node(parent.id));
     }
-    for reference in charter.objectives.iter().flatten() {
-        if let Some(objective) = model.objectives.iter().find(|o| o.is_named_by(reference)) {
-            out.node(&subject, app("serves"), uuid_node(objective.id));
-        }
+    for objective in model.objectives_of(charter) {
+        out.node(&subject, app("serves"), uuid_node(objective.id));
     }
     out.location(&subject, charter.id);
 }
@@ -223,7 +220,7 @@ fn project_objective(out: &mut Graph, objective: &Objective, objectives: &[Objec
     let parent = objective
         .parent
         .as_deref()
-        .and_then(|reference| objectives.iter().find(|o| o.is_named_by(reference)));
+        .and_then(|reference| Objective::resolve_reference(reference, objectives));
     if let Some(parent) = parent {
         out.node(&subject, app("partOf"), uuid_node(parent.id));
     }
@@ -240,11 +237,7 @@ fn project_objective(out: &mut Graph, objective: &Objective, objectives: &[Objec
 }
 
 fn parent_charter<'a>(model: &'a DomainModel, charter: &Charter) -> Option<&'a Charter> {
-    let reference = charter.parent.as_deref()?;
-    model
-        .charters
-        .iter()
-        .find(|c| match_frontmatter_reference(c.id, c.alias.as_deref(), reference).is_some())
+    charter.parent_in(&model.charters)
 }
 
 /// The `base` of the charter and of every charter above it, nearest first

@@ -1,7 +1,7 @@
 // Frontmatter contract and approval provenance: docs/reference-resolution.md,
-// "Frontmatter field contract" and "Review decision record (6#1, 6#2)".
+// "Frontmatter field contract" (=frontmatter-uuid-ref, platform b26e705).
 use clearhead_core::{
-    Action, Charter, DomainModel,
+    Action, Charter, DomainModel, Objective,
     rdf::{self, app},
     reference::{
         ReferenceErrorKind, ReferenceOptions, ReferenceTarget, filter_model_for_charter,
@@ -61,7 +61,11 @@ fn frontmatter_parent_forms_preserve_hierarchy_paths_filters_and_rdf() {
     ] {
         let mut child = charter(child_id, &format!("alias: child\nparent: {parent_value}\n"));
         assert!(!child.is_root());
-        assert!(child.is_child_of(&parent), "parent: {parent_value}");
+        assert_eq!(
+            child.parent_in(std::slice::from_ref(&parent)),
+            Some(&parent),
+            "parent: {parent_value}"
+        );
         let action = Action::new("Inherit the parent's prerequisite");
         let action_id = action.id;
         child.actions.push(action);
@@ -112,7 +116,11 @@ fn materialized_parent_survives_parsing_and_resolves_for_the_next_archive() {
             child.parent.as_deref(),
             Some(parent_id.to_string().as_str())
         );
-        assert!(child.is_child_of(&parent.clone().into()));
+        let domain_parent = Charter::from(parent.clone());
+        assert_eq!(
+            child.parent_in(std::slice::from_ref(&domain_parent)),
+            Some(&domain_parent)
+        );
         let charters = vec![parent.clone(), MarkdownCharter::from(child.clone())];
         assert_eq!(
             resolve_archive_parent_uuid(child.parent.as_deref().unwrap(), &charters),
@@ -163,8 +171,11 @@ fn frontmatter_objectives_accept_aliases_and_full_bare_ids() {
         assert_edge(&quads, charter_id, "serves", objective_id);
         assert_edge(&quads, child_objective_id, "partOf", objective_id);
     }
-    assert!(!objective.is_named_by("0000"), "bare prefixes are not IDs");
-    assert!(!objective.is_named_by("Goal title"));
+    assert!(
+        Objective::resolve_reference("0000", std::slice::from_ref(&objective)).is_none(),
+        "bare prefixes are not IDs"
+    );
+    assert!(Objective::resolve_reference("Goal title", std::slice::from_ref(&objective)).is_none());
 }
 
 #[test]
@@ -175,7 +186,10 @@ fn bare_parent_prefixes_match_only_aliases_not_uuid_identity() {
     for length in [4, 8, 12, 31] {
         let prefix = &hex[..length];
         let child = charter(Uuid::from_u128(2), &format!("parent: {prefix}\n"));
-        assert!(!child.is_child_of(&parent), "bare prefix: {prefix}");
+        assert!(
+            child.parent_in(std::slice::from_ref(&parent)).is_none(),
+            "bare prefix: {prefix}"
+        );
         let mut persisted_parent = MarkdownCharter::from(parent.clone());
         persisted_parent.md_file = Some("parent.md".into());
         assert_eq!(
@@ -192,7 +206,10 @@ fn bare_parent_prefixes_match_only_aliases_not_uuid_identity() {
         // whose leading digits happen to be identical.
         let alias_id = Uuid::from_u128(3);
         let alias_parent = charter(alias_id, &format!("alias: {}\n", prefix.to_uppercase()));
-        assert!(child.is_child_of(&alias_parent));
+        assert_eq!(
+            child.parent_in(&[parent.clone(), alias_parent.clone()]),
+            Some(&alias_parent)
+        );
         let mut persisted_alias = MarkdownCharter::from(alias_parent.clone());
         persisted_alias.md_file = Some("alias.md".into());
         assert_eq!(

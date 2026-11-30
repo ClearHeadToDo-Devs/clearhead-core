@@ -9,7 +9,6 @@ use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
-use crate::domain::Charter;
 use crate::workspace::MarkdownCharter;
 
 /// Why a charter cannot participate in an archive operation.
@@ -119,17 +118,21 @@ pub fn materialize_archive_parent(content: &str, parent_uuid: &Uuid) -> Option<S
     }
 }
 
-fn markdown_is_child_of(child: &MarkdownCharter, parent: &MarkdownCharter) -> bool {
-    Charter::from(child.clone()).is_child_of(&Charter::from(parent.clone()))
+fn parent_charter<'a>(
+    child: &MarkdownCharter,
+    charters: &'a [MarkdownCharter],
+) -> Option<&'a MarkdownCharter> {
+    crate::reference::resolve_frontmatter_reference(charters, child.parent.as_deref()?)
 }
 
 fn direct_children<'a>(
     parent: &MarkdownCharter,
     charters: &'a [MarkdownCharter],
 ) -> impl Iterator<Item = &'a MarkdownCharter> {
-    charters
-        .iter()
-        .filter(|candidate| candidate.id != parent.id && markdown_is_child_of(candidate, parent))
+    charters.iter().filter(|candidate| {
+        candidate.id != parent.id
+            && parent_charter(candidate, charters).is_some_and(|p| p.id == parent.id)
+    })
 }
 
 /// Collect one charter and all semantic descendants, parent before children.
@@ -165,10 +168,7 @@ pub fn has_terminal_archive_ancestor(
 ) -> bool {
     let mut parents = HashMap::new();
     for child in charters {
-        if let Some(parent) = charters
-            .iter()
-            .find(|candidate| candidate.id != child.id && markdown_is_child_of(child, candidate))
-        {
+        if let Some(parent) = parent_charter(child, charters).filter(|p| p.id != child.id) {
             parents.insert(child.id, parent.id);
         }
     }

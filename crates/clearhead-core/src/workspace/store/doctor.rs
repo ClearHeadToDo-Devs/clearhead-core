@@ -353,14 +353,8 @@ fn charter_ancestors<'a>(
     let mut current = charter;
 
     while let Some(parent_ref) = current.parent.as_deref() {
-        let Some(parent) = charters.iter().find(|candidate| {
-            crate::reference::match_frontmatter_reference(
-                candidate.id,
-                candidate.alias.as_deref(),
-                parent_ref,
-            )
-            .is_some()
-        }) else {
+        let Some(parent) = crate::reference::resolve_frontmatter_reference(charters, parent_ref)
+        else {
             break;
         };
         if !visited.insert(parent.id) {

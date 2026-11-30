@@ -481,15 +481,12 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
             .unzip();
     for charter in &charters {
         for reference in charter.objectives.iter().flatten() {
-            if !objectives
-                .iter()
-                .any(|objective| objective.is_named_by(reference))
-            {
+            if Objective::resolve_reference(reference, &objectives).is_none() {
                 findings.push(Finding::warning(
                     "unresolvable-objective",
                     charter.md_file.clone().unwrap_or_else(|| PathBuf::from("<unknown>")),
                     format!(
-                        "charter '{}' names objective '{reference}', which no file in objectives/ declares as its alias or id",
+                        "charter '{}' names objective '{reference}', which does not uniquely resolve to an alias or id in objectives/",
                         charter.alias.as_deref().unwrap_or(&charter.title)
                     ),
                 ));
@@ -1266,6 +1263,31 @@ mod tests {
                 .iter()
                 .any(|f| f.code == "unresolvable-objective")
         );
+    }
+
+    #[test]
+    fn a_charter_naming_an_ambiguous_objective_is_a_finding() {
+        for reference in ["#0195", "duplicate"] {
+            let content = format!("---\nalias: home\nobjectives: ['{reference}']\n---\n# Home\n");
+            let read = assemble_workspace(&input(
+                "home",
+                &[
+                    ("charters/README.md", &content),
+                    ("objectives/one.md", "---\nid: 01951111-0000-7000-8000-000000000001\nalias: duplicate\n---\n# One\n"),
+                    ("objectives/two.md", "---\nid: 01952222-0000-7000-8000-000000000002\nalias: duplicate\n---\n# Two\n"),
+                ],
+                None,
+                &[],
+            )).unwrap();
+            let finding = read
+                .findings
+                .iter()
+                .find(|f| f.code == "unresolvable-objective")
+                .expect("ambiguous objective reported");
+            assert!(finding.message.contains(reference));
+            let model = assembled_domain_model(read);
+            assert!(model.objectives_of(&model.charters[0]).is_empty());
+        }
     }
 
     #[test]

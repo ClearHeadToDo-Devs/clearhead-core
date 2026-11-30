@@ -22,7 +22,7 @@
 #[doc(hidden)]
 pub mod legacy;
 
-use crate::domain::{Action, Charter, DomainModel, Plan};
+use crate::domain::{Action, Charter, DomainModel, Objective, Plan};
 use crate::workspace::MarkdownCharter;
 use std::fmt;
 use uuid::Uuid;
@@ -70,6 +70,16 @@ pub trait ReferenceEntity {
 }
 
 impl ReferenceEntity for Charter {
+    fn reference_id(&self) -> Uuid {
+        self.id
+    }
+
+    fn reference_alias(&self) -> Option<&str> {
+        self.alias.as_deref()
+    }
+}
+
+impl ReferenceEntity for Objective {
     fn reference_id(&self) -> Uuid {
         self.id
     }
@@ -162,6 +172,18 @@ pub(crate) fn select_frontmatter_reference<T: ReferenceEntity>(
     select_reference_by(items, input, |_| true, match_frontmatter_reference)
 }
 
+/// Resolve a frontmatter field against its complete candidate collection.
+/// Missing and ambiguous references deliberately produce no semantic link.
+pub(crate) fn resolve_frontmatter_reference<'a, T: ReferenceEntity>(
+    items: &'a [T],
+    input: &str,
+) -> Option<&'a T> {
+    match select_frontmatter_reference(items, input) {
+        ReferenceSelection::Unique { index, .. } => Some(&items[index]),
+        ReferenceSelection::NotFound | ReferenceSelection::Ambiguous { .. } => None,
+    }
+}
+
 fn select_reference_by<T: ReferenceEntity>(
     items: &[T],
     input: &str,
@@ -244,7 +266,7 @@ pub fn match_entity_reference(
 /// Unlike `.actions`, path and CLI references, these fields may name an entity
 /// by its complete bare UUID (hyphenated or compact), as well as by alias or
 /// `#` reference. Bare prefixes remain aliases, and titles are never matched.
-pub(crate) fn match_frontmatter_reference(
+fn match_frontmatter_reference(
     id: Uuid,
     alias: Option<&str>,
     input: &str,
@@ -518,7 +540,10 @@ pub fn filter_model_for_charter(
             continue;
         }
         if let Some(parent) = model.charters.iter().find(|c| c.id == current) {
-            for child in model.charters.iter().filter(|c| c.is_child_of(parent)) {
+            for child in model.charters.iter().filter(|c| {
+                c.parent_in(&model.charters)
+                    .is_some_and(|p| p.id == parent.id)
+            }) {
                 if !keep.contains(&child.id) {
                     to_visit.push(child.id);
                 }
@@ -789,7 +814,11 @@ fn resolve_path(
                 let mut candidates: Vec<ScopedCandidate<'_>> = model
                     .charters
                     .iter()
-                    .filter(|candidate| candidate.is_child_of(charter))
+                    .filter(|candidate| {
+                        candidate
+                            .parent_in(&model.charters)
+                            .is_some_and(|p| p.id == charter.id)
+                    })
                     .map(ScopedCandidate::Charter)
                     .collect();
                 candidates.extend(charter.plans.iter().map(ScopedCandidate::Plan));

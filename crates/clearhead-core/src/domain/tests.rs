@@ -30,14 +30,17 @@ mod cases {
     }
 
     #[test]
-    fn is_child_of_matches_parent_alias_case_insensitively() {
+    fn parent_in_matches_alias_case_insensitively() {
         let parent = charter_with(Some("clearhead-cli"), None);
         let child = charter_with(None, Some("CLEARHEAD-CLI"));
-        assert!(child.is_child_of(&parent));
+        assert_eq!(
+            child.parent_in(std::slice::from_ref(&parent)),
+            Some(&parent)
+        );
     }
 
     #[test]
-    fn is_child_of_matches_parent_uuid_at_variable_prefix_lengths() {
+    fn parent_in_matches_uuid_at_variable_prefix_lengths() {
         let parent = charter_with(Some("root"), None);
         let hex = parent.id.to_string().replace('-', "");
         // Full, and hex prefixes from the 4-char floor up past 8 (disambiguation).
@@ -48,29 +51,43 @@ mod cases {
             hex[..12].into(),
         ] {
             let child = charter_with(None, Some(&format!("#{candidate}")));
-            assert!(child.is_child_of(&parent), "should match ref #{candidate}");
             assert_eq!(
-                charter_with(None, Some(&candidate)).is_child_of(&parent),
+                child.parent_in(std::slice::from_ref(&parent)),
+                Some(&parent),
+                "should match ref #{candidate}"
+            );
+            assert_eq!(
+                charter_with(None, Some(&candidate))
+                    .parent_in(std::slice::from_ref(&parent))
+                    .is_some(),
                 candidate == parent.id.to_string(),
                 "frontmatter accepts a bare full UUID, not a bare prefix"
             );
         }
         // Below the floor does not match.
-        assert!(!charter_with(None, Some(&hex[..3])).is_child_of(&parent));
+        assert!(
+            charter_with(None, Some(&hex[..3]))
+                .parent_in(std::slice::from_ref(&parent))
+                .is_none()
+        );
     }
 
     #[test]
-    fn is_child_of_never_matches_title() {
+    fn parent_in_never_matches_title() {
         // Spec: titles are not used for reference resolution.
         let parent = charter_with(Some("root"), None); // title == "Some Title"
         let child = charter_with(None, Some("Some Title"));
-        assert!(!child.is_child_of(&parent));
+        assert!(child.parent_in(std::slice::from_ref(&parent)).is_none());
     }
 
     #[test]
-    fn is_child_of_is_false_without_parent() {
+    fn parent_in_is_none_without_parent() {
         let parent = charter_with(Some("root"), None);
-        assert!(!charter_with(None, None).is_child_of(&parent));
+        assert!(
+            charter_with(None, None)
+                .parent_in(std::slice::from_ref(&parent))
+                .is_none()
+        );
     }
 
     #[test]

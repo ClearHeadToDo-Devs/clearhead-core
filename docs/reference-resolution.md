@@ -54,16 +54,19 @@ This allowance comes from specification v0.10.0's
 [objective Optional Frontmatter](https://github.com/ClearHeadToDo-Devs/specifications/blob/v0.10.0/objectives.md#optional-frontmatter)
 (objectives are named by alias or id, as charter parents are). The general
 [Writing a UUID reference](https://github.com/ClearHeadToDo-Devs/specifications/blob/v0.10.0/reference_syntax.md#writing-a-uuid-reference)
-rule supplies the quoted `#` form. The explicit decision recorded below resolves
-how these provisions apply together; this is not an agent-selected persisted
-format or a UUID-before-alias fallback in the canonical resolver.
+rule supplies the quoted `#` form. See `=frontmatter-uuid-ref` (platform
+`b26e705`) for the decision retaining both full bare UUID and quoted `#uuid`
+forms without migration; elsewhere bare references mean aliases.
 
-`match_frontmatter_reference` implements this field rule for domain hierarchy
-and objectives, RDF `partOf` and inherited `base` conditions, archive parent
-resolution, and doctor ancestry. It does not change authored `.actions` or
-alias-path reference syntax. CLI argument compatibility remains separate, as
-described below. Full and short sigil references accept only the grammar's
-hyphenated UUID or contiguous hex forms, not braced UUIDs or `urn:uuid:` forms.
+`select_frontmatter_reference` resolves each field against the complete loaded
+candidate collection. Domain hierarchy and objectives, RDF `partOf` and inherited
+`base` conditions, archive traversal, and doctor ancestry use only a unique
+selection. Ambiguous or unresolved references produce no parent/objective link,
+never the first candidate or several links. Tree displays surface these charters
+as roots. This does not change authored `.actions` or alias-path reference syntax.
+CLI argument compatibility remains separate, as described below. Full and short
+sigil references accept only the grammar's hyphenated UUID or contiguous hex
+forms, not braced UUIDs or `urn:uuid:` forms.
 
 There is **no migration** of existing full bare UUID parent fields to `#`.
 They remain valid, and archive materialization continues to write a YAML-safe
@@ -83,35 +86,9 @@ forms across hierarchy, paths, filters, RDF and archival, objective references,
 UUID-sigil grammar boundaries, bare-prefix alias behavior, and preservation of
 existing bare full UUID parents.
 
-### Review decision record (6#1, 6#2)
-
-The following approval provenance was supplied in the human/orchestrator notes
-for review session `20261129-224741/6` and is recorded here to make the contract
-and the historical test commit's rationale auditable:
-
-- **2026-11-29T23:10:48Z, agent-facilitator, iteration 1:** directed the field
-  matcher to retain full bare UUIDs, aliases and `#` references; restore archive
-  writes to bare full UUIDs; and cover hierarchy, objectives, archive round
-  trips and RDF. The supplied instruction explicitly said: "Tests first, in a
-  separate test(...) commit that fails, then the fix as fix(...)." This is the
-  approval referred to by test commit `9fa7f97`, not an independent design
-  decision made by those tests.
-- **2026-11-30T00:50:27Z, agent-facilitator, iteration 2:** relayed Darrion's
-  answer to `=frontmatter-uuid-ref`: **(b)**. Keep full bare UUIDs and quoted
-  `#uuid` in frontmatter; elsewhere bare means alias (subject to the deferred
-  CLI compatibility boundary). Do not migrate full bare UUIDs or add bare
-  short-prefix support to `parent`. Leave unquoted YAML comments out of scope
-  for this step. The same feedback confirmed the split of mixed commit
-  `2cb5047` into a test-extraction refactor, tests-only red commit naming its
-  failing tests, and production fix, and required rejecting braced and
-  `urn:uuid:` forms after `#`.
-
-That split is already present as `ea96b6f` (test extraction), `9fa7f97`
-(tests-only regressions, with failing test names in its message), and `182c734`
-(production fix). The current review adds boundary coverage and this decision
-record, not another syntax change or a rewrite of that historical approval.
-The new boundary tests pass against the existing implementation, and each new
-commit is gated with the full suite.
+`crates/clearhead-core/tests/frontmatter_ambiguity.rs` covers ambiguous UUID
+prefixes and aliases in both collection orders, unresolved references, RDF base
+inheritance, doctor ancestry, archive traversal, and objective links.
 
 ## Deferred consumers
 
