@@ -1,3 +1,5 @@
+// Frontmatter contract and approval provenance: docs/reference-resolution.md,
+// "Frontmatter field contract" and "Review decision record (6#1, 6#2)".
 use clearhead_core::{
     Action, Charter, DomainModel,
     rdf::{self, app},
@@ -163,6 +165,64 @@ fn frontmatter_objectives_accept_aliases_and_full_bare_ids() {
     }
     assert!(!objective.is_named_by("0000"), "bare prefixes are not IDs");
     assert!(!objective.is_named_by("Goal title"));
+}
+
+#[test]
+fn bare_parent_prefixes_match_only_aliases_not_uuid_identity() {
+    let id: Uuid = "deadbeef-0123-4567-89ab-cdef01234567".parse().unwrap();
+    let parent = charter(id, "alias: root\n");
+    let hex = id.simple().to_string();
+    for length in [4, 8, 12, 31] {
+        let prefix = &hex[..length];
+        let child = charter(Uuid::from_u128(2), &format!("parent: {prefix}\n"));
+        assert!(!child.is_child_of(&parent), "bare prefix: {prefix}");
+        let mut persisted_parent = MarkdownCharter::from(parent.clone());
+        persisted_parent.md_file = Some("parent.md".into());
+        assert_eq!(
+            resolve_archive_parent_uuid(prefix, &[persisted_parent]),
+            None
+        );
+        let model = DomainModel {
+            charters: vec![parent.clone(), child.clone()],
+            ..Default::default()
+        };
+        assert_eq!(filter_model_for_charter(&model, id, true).charters.len(), 1);
+
+        // A UUID-shaped alias remains usable, without identifying the UUID
+        // whose leading digits happen to be identical.
+        let alias_id = Uuid::from_u128(3);
+        let alias_parent = charter(alias_id, &format!("alias: {}\n", prefix.to_uppercase()));
+        assert!(child.is_child_of(&alias_parent));
+        let mut persisted_alias = MarkdownCharter::from(alias_parent.clone());
+        persisted_alias.md_file = Some("alias.md".into());
+        assert_eq!(
+            resolve_archive_parent_uuid(
+                prefix,
+                &[MarkdownCharter::from(parent.clone()), persisted_alias]
+            ),
+            Some(alias_id)
+        );
+        assert_edge(
+            &project(&DomainModel {
+                charters: vec![parent.clone(), alias_parent, child.clone()],
+                ..Default::default()
+            }),
+            child.id,
+            "partOf",
+            alias_id,
+        );
+    }
+}
+
+#[test]
+fn existing_full_bare_parent_needs_no_archive_rewrite() {
+    let id: Uuid = "deadbeef-0123-4567-89ab-cdef01234567".parse().unwrap();
+    let content = format!("---\n# Keep this comment\nparent: {id}\nalias: child\n---\n# Child\n");
+    assert!(materialize_archive_parent(&content, &id).is_none());
+    assert_eq!(
+        parse_charter(&content).unwrap().parent,
+        Some(id.to_string())
+    );
 }
 
 #[test]
