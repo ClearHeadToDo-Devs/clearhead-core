@@ -1,6 +1,12 @@
 # Compose ClearHead with Radicale and vdirsyncer
 
-This recipe publishes ClearHead Plans to CalDAV while keeping the integration server-agnostic.
+This recipe connects a ClearHead workspace to CalDAV while keeping the integration server-agnostic.
+
+[Platform Decision 64](https://github.com/ClearHeadToDo-Devs/platform/blob/main/docs/DECISIONS.md#decision-64-habits-and-actions-mirror-calendar-events-plan-goes)
+defines the destination: one-off events mirror Actions, recurring series mirror Habits, and calendar-side
+title and schedule edits return to their native owner. Some releases still expose the legacy `Plan` commands
+and schedule-only VEVENT reconciliation described below. The executable rehearsal distinguishes those
+remaining implementation gaps from a working deployment; do not enable the timer just because transport works.
 
 - ClearHead owns `.actions` files and reads/writes the workspace's iCalendar vdir.
 - vdirsyncer transports vdir resources through CalDAV.
@@ -48,6 +54,81 @@ Use a client that explicitly supports VTODO only when selecting the `vtodo` prof
 
 Back up the ClearHead plans vdir and the dedicated Radicale collections before changing an existing deployment.
 
+## Rehearse on localhost first
+
+Use a platform checkout with its pinned submodules initialized. The executable scenarios live in
+[`scripts/calendar-e2e/`](https://github.com/ClearHeadToDo-Devs/platform/tree/main/scripts/calendar-e2e),
+not in a second cookbook. They need Rust/Cargo to build the binary under test, `curl`, Python 3.9 or newer,
+and Radicale, vdirsyncer and Python `icalendar`. The scenario-only Python requirements are declared in
+[`requirements.txt`](https://github.com/ClearHeadToDo-Devs/platform/blob/main/scripts/calendar-e2e/requirements.txt);
+`icalendar` parses and writes phone edits without inventing another iCalendar format handler. These are
+not ClearHead runtime dependencies.
+
+From the **platform checkout root**, with [uv](https://docs.astral.sh/uv/) installed, run this exact host command:
+
+```sh
+cargo build --locked --manifest-path clearhead-core/Cargo.toml --bin clearhead --target-dir /tmp/clearhead-calendar-e2e-target &&
+uv run --no-project --with-requirements scripts/calendar-e2e/requirements.txt python scripts/calendar-e2e/run.py --clearhead /tmp/clearhead-calendar-e2e-target/debug/clearhead
+```
+
+The explicit target directory makes the binary path independent of a host's Cargo cache configuration.
+`uv` provisions the Python tools; that dependency-installation step may download packages. The scenarios
+themselves communicate only with a throwaway Radicale bound to `127.0.0.1` on an automatically selected port.
+They accept no real account, remote endpoint or existing workspace. Nothing contacts Google or a real calendar.
+If using an existing virtualenv instead, install the same requirements there and invoke `python` with the same
+runner and `--clearhead` arguments. Do not substitute an old installed ClearHead for the freshly built binary.
+
+For each named scenario the runner:
+
+1. makes a private temporary directory, separate HOME/XDG directories, and an explicit VEVENT ClearHead config;
+2. removes inherited `CLEARHEAD_*` overrides and runs outside the checkout, so a project `.clearhead` cannot
+   shadow the disposable user workspace (including when `--config` is supplied);
+3. renders the shared config templates, starts Radicale, creates the test principal/calendar over CalDAV,
+   and initializes a fresh user workspace and `rehearsal` charter;
+4. discovers the existing matching collections with vdirsyncer;
+5. runs each cycle as **vdirsyncer sync → clearhead sync calendar → vdirsyncer sync**, stopping at a failed step;
+6. uses `curl` GET/PUT with ETags and `If-Match` for phone-style edits, never Radicale's private files;
+7. stops and waits for Radicale, even if a check fails, while retaining configs, workspace, command output,
+   exit codes and server logs under the printed artifact directory.
+
+The only account is `e2e` with the deliberately public password `throwaway-local-only`. Plaintext htpasswd
+and HTTP are acceptable **only** in this disposable loopback example. They are not production security advice.
+Each run uses fresh storage and vdirsyncer status; it never resets your existing pair.
+
+| Named check | Contract |
+| --- | --- |
+| `01_one_off_stays_one_action_after_three_cycles` | One scheduled Action, one non-recurring event, still the original single Action after three cycles; regression for `=one-off-dup`. |
+| `02_habit_becomes_one_recurring_series` | Decision 64 `add habit --rrule` creates one native Habit and one recurring event series. |
+| `03_caldav_retitle_and_move_land_on_action` | A CalDAV retitle and move update the original Action and remain stable on another cycle. |
+| `04_caldav_series_edit_lands_on_habit` | A phone-created series becomes a Habit; a later series retitle and move update that Habit without duplicating the remote series. |
+| `05_same_field_conflict_is_held_with_exit_2` | Divergent schedule edits retain both values, stop at ClearHead with exit 2, and remain unresolved on dry-run. |
+| `06_empty_or_moved_vdir_deletes_nothing` | Moving away the plans vdir, then presenting an empty one, must not delete remote resources. A safety refusal or a safe restore is acceptable. |
+
+The Habit checks **run**, but their not-yet-landed Plan-to-Habit assertions are marked `XFAIL`, not skipped.
+An unexpected pass (`XPASS`) is red: remove the marker in a test commit once the contract lands. A setup,
+transport or process error is `ERROR`, never an expected failure. Ordinary regressions are `FAIL`; in particular,
+the known one-off duplication is not hidden by an expected-failure marker. Exit 0 means only PASS/XFAIL,
+exit 1 means FAIL/XPASS/ERROR, and exit 2 means missing prerequisites (no scenarios ran).
+
+List the checks, or run only one after provisioning the tools:
+
+```sh
+python scripts/calendar-e2e/run.py --list
+uv run --no-project --with-requirements scripts/calendar-e2e/requirements.txt python scripts/calendar-e2e/run.py --clearhead /tmp/clearhead-calendar-e2e-target/debug/clearhead --scenario 05_same_field_conflict_is_held_with_exit_2
+```
+
+`--scenario` is repeatable. Artifacts default to `/tmp/clearhead-calendar-e2e/` (or the system temporary directory);
+`--artifacts /some/private/scratch` changes their parent. It must not be inside any project `.clearhead` workspace.
+Inspect `commands.log` and `radicale.log` in each printed scenario directory. After inspection, remove only those
+throwaway directories; do not point cleanup at a live workspace or Radicale store. Runner safety checks need no services:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/calendar-e2e -v
+```
+
+The live scenarios are an explicit host/deployment check, not silently part of Core's Rust gate. A sandbox
+without Radicale and vdirsyncer cannot validate the chain; a missing-prerequisite result is not a passing rehearsal.
+
 ## Choose the filesystem boundary
 
 The default user-workspace vdir is:
@@ -76,35 +157,36 @@ clearhead debug
 
 ## Configure vdirsyncer
 
-The following is a starting point, not a substitute for the vdirsyncer and Radicale documentation. Put it in the vdirsyncer configuration file for the service account running the synchronization.
+The rehearsal's configuration **is this guide's example**, not a separately maintained INI block:
 
-```ini
-[general]
-status_path = "~/.local/share/vdirsyncer/status/"
+- [`vdirsyncer.conf.in`](https://github.com/ClearHeadToDo-Devs/platform/blob/main/scripts/calendar-e2e/vdirsyncer.conf.in)
+  defines pair `clearhead`, the `.ics` filesystem storage, CalDAV storage, an explicit `rehearsal` collection,
+  and a separate vdirsyncer status directory.
+- [`radicale.conf.in`](https://github.com/ClearHeadToDo-Devs/platform/blob/main/scripts/calendar-e2e/radicale.conf.in)
+  defines the loopback listener, test-user authentication, owner-only rights and private server storage.
 
-[pair clearhead]
-a = "clearhead_local"
-b = "clearhead_radicale"
-collections = ["from a", "from b"]
-metadata = ["displayname"]
+The runner substitutes `$ROOT` with the fresh scenario directory and `$PORT` with its selected loopback port.
+The resulting `vdirsyncer.conf`, `radicale.conf`, `clearhead.json` and mode-0600 `users` file are retained together
+in that directory, so you can inspect the exact configuration that produced a result. For a manual replay while
+a test server is running, pass the rendered configuration explicitly: `vdirsyncer --config /path/to/vdirsyncer.conf sync clearhead`.
+The runner stops its server before returning; a later replay requires starting Radicale with that rendered config.
 
-[storage clearhead_local]
-type = "filesystem"
-path = "~/.local/share/clearhead/plans/"
-fileext = ".ics"
+For a real service, adapt these templates rather than copying the throwaway credentials unchanged:
 
-[storage clearhead_radicale]
-type = "caldav"
-url = "https://calendar.example.test/USERNAME/"
-username = "USERNAME"
-password.fetch = ["command", "pass", "radicale/USERNAME"]
-```
+1. Set the filesystem `path` to the resolved live workspace's `plans/`, and `status_path` to a persistent,
+   private directory belonging to the service account. Keep it out of the plans vdir and back it up with the pair.
+2. Set an explicit collection list matching your charter anchors and dedicated remote collections. Begin with
+   one collection; do not discover and import unrelated calendars by default.
+3. Replace the CalDAV URL with your actual account's HTTPS URL and use real credentials. Replace the test
+   `password` line with a secret-manager lookup, for example `password.fetch = ["command", "pass", "radicale/USERNAME"]`.
+   Initialize that entry with `pass insert radicale/USERNAME` before discovery. Do not keep both password settings.
+4. Configure production Radicale authentication and TLS (directly or through your trusted reverse proxy),
+   and protect its private storage. Never expose the test plaintext htpasswd listener on a public interface.
+5. Install the adapted vdirsyncer config for the service account, then discover and inspect the mapping before
+   enabling any sync job. The localhost template by itself deliberately cannot connect to your real account.
 
-This example uses `pass`; initialize its password store and insert the matching Radicale credential before discovery:
-
-```sh
-pass insert radicale/USERNAME
-```
+Consult the vdirsyncer and Radicale documentation for deployment-specific settings. Do not add an automatic
+conflict winner or automate `--force-delete` to make an empty collection synchronize.
 
 Use a dedicated Radicale account or collection namespace for ClearHead during the initial deployment. Do not reset an account that also contains unrelated calendars.
 
@@ -158,7 +240,7 @@ Do not automate the composition until both directions work manually.
    clearhead sync calendar
    ```
 
-6. Confirm that a new scheduled root Action appears in the charter selected by the resource's collection directory. VEVENT seeds display text at adoption but subsequently reconciles schedule only; VTODO continues to reconcile supported task fields.
+6. Confirm that a new scheduled root Action appears in the charter selected by the resource's collection directory. Legacy VEVENT reconciliation seeds display text at adoption but subsequently reconciles schedule only; VTODO continues to reconcile supported task fields. Decision 64 requires VEVENT title edits to return too: the retitle scenario tests that destination, rather than treating legacy schedule-only behavior as success.
 
 ### ClearHead to calendar
 
@@ -200,7 +282,7 @@ clearhead sync calendar
 vdirsyncer sync clearhead
 ```
 
-The first transport pass pulls client edits. ClearHead then reconciles the local vdir with Actions. The second transport pass pushes ClearHead changes.
+The first transport pass pulls client edits. ClearHead then reconciles the local vdir with Actions. The second transport pass pushes ClearHead changes. In a shell, use `&&` between these commands (or a script with fail-fast handling); pasting three unconditional commands can push after an unresolved conflict. ClearHead exit 2 means a conflict remains, not a successful sync with a warning.
 
 Do not run multiple copies of this cycle concurrently. ClearHead uses a workspace writer lock, while vdirsyncer maintains its own synchronization state; neither tool can make the combined three-command transaction atomic.
 
@@ -277,6 +359,16 @@ clearhead doctor
 ```
 
 Deleting an established Plan resource unschedules its Action; it does not cancel or delete the Action. Use `clearhead cancel action` for a local lifecycle change, or VTODO `STATUS:CANCELLED` when using the task-client profile.
+
+## Missing or empty vdir: stop, do not force deletion
+
+A missing mount, moved `plans/` directory or unexpectedly empty charter collection is not evidence that you
+intended to delete your calendars. Stop the timer and inspect `clearhead debug`, the filesystem boundary,
+transport logs and collection mapping. Keep the vdirsyncer status database: deleting it destroys the baseline
+that distinguishes an absent resource from a new one. Do not use `--force-delete`, remove an empty-storage
+protection, or reset the pair to make the next run green. Restore the correct local directory/mount, preview
+reconciliation, and confirm the remote resources still exist before restarting the timer. Scenario 06 probes
+both missing and empty local storage through the actual three-command service order.
 
 ## Reset and reseed
 
