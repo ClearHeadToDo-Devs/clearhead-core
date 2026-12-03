@@ -99,12 +99,17 @@ Each run uses fresh storage and vdirsyncer status; it never resets your existing
 | --- | --- |
 | `01_one_off_stays_one_action_after_three_cycles` | One scheduled Action, one non-recurring event, still the original single Action after three cycles; regression for `=one-off-dup`. |
 | `02_habit_becomes_one_recurring_series` | Decision 64 `add habit --rrule` creates one native Habit and one recurring event series. |
-| `03_caldav_retitle_and_move_land_on_action` | A CalDAV retitle and move update the original Action and remain stable on another cycle. |
+| `03a_caldav_move_lands_on_action` | A CalDAV move updates the original Action schedule, retains its title and remains stable on another cycle (expected PASS). |
+| `03b_caldav_retitle_lands_on_action` | A CalDAV retitle updates the original Action title, retains its schedule and remains stable on another cycle (Decision 64 XFAIL). |
 | `04_caldav_series_edit_lands_on_habit` | A phone-created series becomes a Habit; a later series retitle and move update that Habit without duplicating the remote series. |
 | `05_same_field_conflict_is_held_with_exit_2` | Divergent schedule edits retain both values, stop at ClearHead with exit 2, and remain unresolved on dry-run. |
-| `06_empty_or_moved_vdir_deletes_nothing` | Moving away the plans vdir, then presenting an empty one, must not delete remote resources. A safety refusal or a safe restore is acceptable. |
+| `06_empty_or_moved_vdir_deletes_nothing` | Probe moved and empty plans vdirs through the service chain, then run ClearHead directly against an empty vdir. Preserve remote hrefs, ETags and content, and the original Action schedule. A safety refusal or a safe restore is acceptable. |
 
-The Habit checks **run**, but their not-yet-landed Plan-to-Habit assertions are marked `XFAIL`, not skipped.
+The Habit checks and one-off retitle check **run**, not skip. Only assertions whose messages start with
+`Decision 64:` can be `XFAIL`; any other assertion in those checks is `FAIL`.
+Core currently pins VEVENT title reconciliation as `NoOp` in `workspace/calendar/reconcile.rs:2894`
+(`one_off_vevent_reconciles_schedule_only`); the 2026-12-03 host run exposed this in the former combined 03.
+Move and retitle now run independently so this known title gap cannot hide a schedule regression.
 An unexpected pass (`XPASS`) is red: remove the marker in a test commit once the contract lands. A setup,
 transport or process error is `ERROR`, never an expected failure. Ordinary regressions are `FAIL`; in particular,
 the known one-off duplication is not hidden by an expected-failure marker. Exit 0 means only PASS/XFAIL,
@@ -117,9 +122,13 @@ python scripts/calendar-e2e/run.py --list
 uv run --no-project --with-requirements scripts/calendar-e2e/requirements.txt python scripts/calendar-e2e/run.py --clearhead /tmp/clearhead-calendar-e2e-target/debug/clearhead --scenario 05_same_field_conflict_is_held_with_exit_2
 ```
 
-`--scenario` is repeatable. Artifacts default to `/tmp/clearhead-calendar-e2e/` (or the system temporary directory);
-`--artifacts /some/private/scratch` changes their parent. It must not be inside any project `.clearhead` workspace.
-Inspect `commands.log` and `radicale.log` in each printed scenario directory. After inspection, remove only those
+`--scenario` is repeatable. Artifacts default to a fresh, mode-0700 `clearhead-calendar-e2e-*` parent in the
+system temporary directory; `--artifacts /some/private/scratch` supplies your own private parent instead.
+It must not be inside any project `.clearhead` workspace.
+Inspect `commands.log` and `radicale.log` in each printed scenario directory. Scenario 06 also writes
+`safety-probes.jsonl`: each probe's state, stopping step (`pull`, `clearhead` or `push`), exit code and complete
+before/after resource maps (href, ETag and byte-exact content encoded as hex), including on assertion failure.
+After inspection, remove only those
 throwaway directories; do not point cleanup at a live workspace or Radicale store. Runner safety checks need no services:
 
 ```sh
@@ -368,7 +377,9 @@ transport logs and collection mapping. Keep the vdirsyncer status database: dele
 that distinguishes an absent resource from a new one. Do not use `--force-delete`, remove an empty-storage
 protection, or reset the pair to make the next run green. Restore the correct local directory/mount, preview
 reconciliation, and confirm the remote resources still exist before restarting the timer. Scenario 06 probes
-both missing and empty local storage through the actual three-command service order.
+both missing and empty local storage through the actual three-command service order, records where it
+stops, and separately invokes `clearhead sync calendar` directly against an empty vdir without a preceding
+pull. This last probe tests ClearHead's behaviour even when vdirsyncer's guard stops the service chain.
 
 ## Reset and reseed
 
