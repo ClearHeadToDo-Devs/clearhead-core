@@ -459,7 +459,7 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
                 .cloned()
                 .collect();
             for diagnostic in scope.lint_local(&actions, Some(charter.id), |id| {
-                charter.habit_sources.get(&id).map(|source| source.root)
+                charter.habit_sources.get(&id).map(Into::into)
             }) {
                 findings.push(finding_from_lint_diagnostic(path, diagnostic));
             }

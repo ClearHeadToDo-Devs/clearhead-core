@@ -962,7 +962,7 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
             } => file::format_file(ctx, path, *write, style, indent_style, indent_width),
         },
         Verb::Lint { target } => match target {
-            argparser::LintTarget::File { path } => file::lint_file(ctx, path),
+            argparser::LintTarget::File { path, fix } => file::lint_file(ctx, path, *fix),
         },
         Verb::Normalize { target } => match target {
             argparser::NormalizeTarget::File {

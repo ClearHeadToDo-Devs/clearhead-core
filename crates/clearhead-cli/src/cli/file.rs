@@ -46,9 +46,16 @@ pub fn format_file(
     Ok(())
 }
 
-pub fn lint_file(ctx: &CommandContext, path: &Option<std::path::PathBuf>) -> anyhow::Result<()> {
+pub fn lint_file(
+    ctx: &CommandContext,
+    path: &Option<std::path::PathBuf>,
+    fix: bool,
+) -> anyhow::Result<()> {
     let input_file = path.as_ref();
-    debug!(input_file = ?input_file, "Executing Lint File");
+    debug!(input_file = ?input_file, fix, "Executing Lint File");
+    if fix && input_file.is_none() {
+        anyhow::bail!("--fix rewrites a file in place; name the file to lint");
+    }
     let content = read_input(input_file)?;
 
     let parsed = clearhead_cli::get_parsed_document(&content)
@@ -60,10 +67,27 @@ pub fn lint_file(ctx: &CommandContext, path: &Option<std::path::PathBuf>) -> any
         .unwrap_or_else(|| std::path::Path::new("stdin.actions"));
     let root = ctx.workspace_for_file(path);
     let role = crate::filesystem::action_files::role_path(&root, path);
-    results
-        .errors
-        .extend(lint_ancestors(&parsed, &root, &role)?);
-    for diagnostic in clearhead_core::workspace::habit_files::lint_action_file(&parsed, &role) {
+    let workspace = lint_ancestors(&parsed, &root, &role)?;
+    if let Some(file) = input_file.filter(|_| fix) {
+        let fixed =
+            clearhead_core::workspace::predecessors::fix_bare_uuid_references(&content, &workspace);
+        if fixed != content {
+            let source = source_label(input_file);
+            // Never write a fix the parser would have to recover from.
+            parse_content_for_rewrite(&fixed, &source, "lint file --fix")?;
+            crate::filesystem::durability::atomic_write(file, fixed.as_bytes())
+                .with_context(|| format!("Failed to write {source}"))?;
+            // Report against the rewritten file, in the same scope.
+            return lint_file(ctx, &Some(file.clone()), false);
+        }
+    }
+    for diagnostic in
+        workspace
+            .into_iter()
+            .chain(clearhead_core::workspace::habit_files::lint_action_file(
+                &parsed, &role,
+            ))
+    {
         match diagnostic.severity {
             clearhead_cli::LintSeverity::Error => results.errors.push(diagnostic),
             _ => results.warnings.push(diagnostic),
@@ -109,7 +133,10 @@ fn lint_ancestors(
     root: &std::path::Path,
     role: &std::path::Path,
 ) -> anyhow::Result<Vec<clearhead_core::workspace::actions::LintDiagnostic>> {
-    use clearhead_core::workspace::{actions::LintDiagnostic, predecessors::PredecessorScope};
+    use clearhead_core::workspace::{
+        actions::LintDiagnostic,
+        predecessors::{PredecessorScope, REFERENCE_CODES},
+    };
 
     if !doc.syntax_errors.is_empty() {
         return Ok(Vec::new());
@@ -118,13 +145,16 @@ fn lint_ancestors(
         return Ok(crate::filesystem::read_workspace(root)?
             .findings
             .into_iter()
-            .filter(|finding| finding.code == "E009" && finding.path == relative)
+            .filter(|finding| {
+                REFERENCE_CODES.contains(&finding.code.as_str()) && finding.path == relative
+            })
             .filter_map(|finding| {
-                Some(LintDiagnostic::error(
-                    "E009",
-                    finding.message,
-                    finding.range?,
-                ))
+                let range = finding.range?;
+                Some(if finding.code.starts_with('E') {
+                    LintDiagnostic::error(&finding.code, finding.message, range)
+                } else {
+                    LintDiagnostic::warning(&finding.code, finding.message, range)
+                })
             })
             .collect());
     }

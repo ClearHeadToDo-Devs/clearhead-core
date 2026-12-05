@@ -987,6 +987,11 @@ pub enum LintTarget {
     File {
         /// File to lint. If not provided, reads from stdin
         path: Option<PathBuf>,
+
+        /// Rewrite fixable findings in the file (W018: a bare UUID reference
+        /// gains its `#`), then report what remains. Needs a file path.
+        #[arg(long)]
+        fix: bool,
     },
 }
 

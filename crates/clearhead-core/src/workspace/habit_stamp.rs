@@ -21,7 +21,7 @@ use crate::reference::{LocalActions, ReferenceTarget};
 use super::WorkspaceError;
 use super::actions::{ActionList, LintDiagnostic, ParsedDocument, SourceRange};
 use super::habit_files::{habit_from_root, template_step_recurrence};
-use super::predecessors::PredecessorScope;
+use super::predecessors::{PredecessorScope, Source};
 use schedule::SlotShift;
 
 #[derive(Clone, Copy)]
@@ -69,6 +69,16 @@ impl<'a> StampSource<'a> {
             .source_map
             .get(&id)
             .is_some_and(|source| !source.is_id_generated)
+    }
+
+    fn source(self, id: Uuid) -> Source<'a> {
+        self.doc.source_map.get(&id).map_or(
+            Source {
+                root: SourceRange::default(),
+                predecessors: &[],
+            },
+            Source::from,
+        )
     }
 
     fn range(self, id: Uuid) -> SourceRange {
@@ -306,7 +316,7 @@ fn validate_tree<'a>(
     let mut issues: Vec<_> = tree[1..]
         .iter()
         .filter_map(|step| template_step_recurrence(step_source.doc, step, named))
-        .chain(scope.lint_local(tree, charter_id, |id| Some(step_source.range(id))))
+        .chain(scope.lint_local(tree, charter_id, |id| Some(step_source.source(id))))
         .map(|diagnostic| step_source.diagnostic(&diagnostic))
         .collect();
     let mut ids = HashSet::new();

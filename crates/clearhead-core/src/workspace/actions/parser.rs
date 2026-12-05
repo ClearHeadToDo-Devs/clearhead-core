@@ -1,5 +1,6 @@
 use super::source::{
-    NodeWrapper, SourceMetadata, SourceRange, create_node_wrapper, get_node_text, get_prefixed_text,
+    NodeWrapper, SourceMetadata, SourceRange, create_node_wrapper, get_node_text,
+    get_prefixed_text, prefixed_value_range,
 };
 use crate::domain::time::{Bound, Due, Planned};
 use crate::domain::{Action, ActionState, PredecessorRef};
@@ -255,6 +256,7 @@ pub fn parse_action_recursive(
     let mut completed_date_time = None;
     let mut created_date_time = None;
     let mut predecessors = Vec::new();
+    let mut predecessor_ranges = Vec::new();
     let mut alias = None;
     let mut is_sequential = None;
 
@@ -341,6 +343,7 @@ pub fn parse_action_recursive(
             "predecessor" => {
                 if let Some(pred_val) = get_prefixed_text(&meta, &node.source, '<') {
                     let pred_val = unescape_field(&pred_val);
+                    predecessor_ranges.push(prefixed_value_range(&meta, &node.source, '<'));
                     predecessors.push(PredecessorRef {
                         resolved_uuid: pred_val
                             .strip_prefix('#')
@@ -381,6 +384,7 @@ pub fn parse_action_recursive(
             created_date: created_date_range,
             is_id_generated,
             raw_id,
+            predecessors: predecessor_ranges,
         },
     );
 
