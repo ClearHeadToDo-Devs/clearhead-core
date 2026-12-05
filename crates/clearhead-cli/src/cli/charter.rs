@@ -382,7 +382,16 @@ pub fn resolve_charter<'a, T>(charters: &'a [T], query: &str) -> anyhow::Result<
 where
     T: std::borrow::Borrow<Charter> + clearhead_core::ReferenceEntity,
 {
-    let query = query.trim_start_matches('/');
+    let query = super::resolver::charter_reference_argument(
+        || {
+            charters
+                .iter()
+                .map(|charter| charter.borrow().clone())
+                .collect()
+        },
+        query.trim_start_matches('/'),
+    )?;
+    let query: &str = &query;
     match clearhead_core::select_argument_reference(charters, query)? {
         clearhead_core::ReferenceSelection::Unique { index, .. } => {
             Ok(Some(charters[index].borrow()))
@@ -596,10 +605,10 @@ pub fn archive_charter(
             .clone()
             .unwrap_or_else(|| mc_full.title.clone())
     } else {
-        query
+        let query = query
             .as_deref()
-            .context("Provide a charter name/alias/UUID, --file <path>, or --closed")?
-            .to_string()
+            .context("Provide a charter name/alias/UUID, --file <path>, or --closed")?;
+        super::resolver::reference_argument(ctx, query)?.into_owned()
     };
 
     for (_, ws_dir) in ctx.workspace_dirs() {

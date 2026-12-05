@@ -1031,3 +1031,106 @@ fn plan_filter_requires_a_uuid_reference() {
         .failure()
         .stderr(predicate::str::contains("'#01951111'"));
 }
+
+/// Under the root charter `life`, two charters that each hold an action
+/// aliased `task`, and a charter `sub` under `work`: only an alias path tells
+/// the `task`s apart. A path starts at a root charter, as in `.actions` files.
+fn alias_path_workspace() -> TestEnv {
+    let env = TestEnv::new();
+    env.write_text(
+        "charters/README.md",
+        "---\nid: 01a0b456-0000-7000-8000-000000000a00\nalias: life\n---\n# Life\n",
+    );
+    env.write_text(
+        "charters/work/README.md",
+        "---\nid: 01a0b456-0000-7000-8000-000000000a01\nalias: work\n---\n# Work\n",
+    );
+    env.write_text(
+        "charters/work/next.actions",
+        "[ ] Work task =task #01953333-0000-7000-8000-000000000003\n",
+    );
+    env.write_text(
+        "charters/home/README.md",
+        "---\nid: 01a0b456-0000-7000-8000-000000000a02\nalias: home\n---\n# Home\n",
+    );
+    env.write_text(
+        "charters/home/next.actions",
+        "[ ] Home task =task #01954444-0000-7000-8000-000000000004\n",
+    );
+    env.write_text(
+        "charters/sub/README.md",
+        "---\nid: 01a0b456-0000-7000-8000-000000000a03\nalias: sub\nparent: work\n---\n# Work subcharter\n",
+    );
+    env
+}
+
+#[test]
+fn alias_path_arguments_resolve_through_the_charter_hierarchy() {
+    let env = alias_path_workspace();
+    for (reference, name, other) in [
+        ("life/work/task", "Work task", "Home task"),
+        ("/life/work/task", "Work task", "Home task"),
+        ("life/home/task", "Home task", "Work task"),
+        ("a:life/home/task", "Home task", "Work task"),
+    ] {
+        env.command()
+            .args(["show", "action", reference])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(name))
+            .stdout(predicate::str::contains(other).not());
+    }
+    env.command()
+        .args([
+            "update",
+            "action",
+            "life/home/task",
+            "--name",
+            "Renamed",
+            "--dry-run",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "01954444-0000-7000-8000-000000000004",
+        ));
+    env.command()
+        .args(["show", "charter", "life/work/sub"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Work subcharter"));
+    env.command()
+        .args([
+            "complete",
+            "action",
+            "task",
+            "--charter",
+            "life/home",
+            "--dry-run",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "01954444-0000-7000-8000-000000000004",
+        ));
+    env.command()
+        .args(["show", "notes", "life/work/task"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "01953333-0000-7000-8000-000000000003",
+        ));
+    // A bare alias shared across scopes stays ambiguous; the path is the cure.
+    env.command()
+        .args(["show", "action", "task"])
+        .assert()
+        .failure();
+    // A path that does not start at a root, or whose segment names nothing,
+    // is not found, never some other action.
+    for reference in ["work/task", "life/work/missing"] {
+        env.command()
+            .args(["show", "action", reference])
+            .assert()
+            .failure();
+    }
+}

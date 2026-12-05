@@ -1,9 +1,64 @@
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+use std::borrow::Cow;
+
 use clearhead_core::ReferenceTarget;
 
 use crate::cli::CommandContext;
+
+/// Read a command's reference argument, resolving an alias path to its UUID.
+///
+/// An alias path such as `work/task` is resolved across every workspace by
+/// [`clearhead_core::resolve_argument_path`], and becomes its target's
+/// `urn:uuid:` form, which every argument selector matches by identity. Any
+/// other argument, and a path that names nothing, is returned as written,
+/// with no workspace read for a non-path.
+pub(crate) fn reference_argument<'q>(
+    ctx: &CommandContext,
+    query: &'q str,
+) -> anyhow::Result<Cow<'q, str>> {
+    path_argument(query, || ctx.all_domain_models())
+}
+
+/// [`reference_argument`] for a charter selector, over the charters it
+/// already holds: a charter path needs only the charter hierarchy.
+pub(crate) fn charter_reference_argument<'q>(
+    charters: impl FnOnce() -> Vec<clearhead_core::Charter>,
+    query: &'q str,
+) -> anyhow::Result<Cow<'q, str>> {
+    path_argument(query, || {
+        let model = clearhead_core::DomainModel {
+            objectives: vec![],
+            charters: charters(),
+        };
+        Ok(vec![(String::new(), model)])
+    })
+}
+
+fn path_argument<'q>(
+    query: &'q str,
+    models: impl FnOnce() -> anyhow::Result<Vec<(String, clearhead_core::DomainModel)>>,
+) -> anyhow::Result<Cow<'q, str>> {
+    if !clearhead_core::is_argument_path(query) {
+        return Ok(Cow::Borrowed(query));
+    }
+    let models = models()?;
+    let workspaces: Vec<(&str, &clearhead_core::DomainModel)> = models
+        .iter()
+        .map(|(name, model)| (name.as_str(), model))
+        .collect();
+    Ok(
+        match clearhead_core::resolve_argument_path(&workspaces, query)? {
+            Some(
+                ReferenceTarget::Charter(id)
+                | ReferenceTarget::Plan(id)
+                | ReferenceTarget::Action(id),
+            ) => Cow::Owned(format!("urn:uuid:{id}")),
+            None => Cow::Borrowed(query),
+        },
+    )
+}
 
 pub enum ResolvedScope {
     Charter { file_path: PathBuf },

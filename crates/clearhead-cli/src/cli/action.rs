@@ -49,6 +49,8 @@ pub fn add_action(
     let parent_selector = parent
         .as_deref()
         .map(|query| {
+            let query = super::resolver::reference_argument(ctx, query)?;
+            let query: &str = &query;
             find_best_match(&list, query, is_open_action)?
                 .map(clearhead_core::ActionSelector::from)
                 .ok_or_else(|| anyhow::anyhow!("No action found matching parent '{}'", query))
@@ -185,6 +187,8 @@ pub fn complete_action(
     cascade: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     close_action_in_place(
         ctx,
         query,
@@ -417,6 +421,8 @@ pub fn update_action(
     file: &Option<PathBuf>,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     let new_planned = parse_planned(scheduled_at)?;
 
     let Some((actions_path, mut open_actions)) =
@@ -510,6 +516,8 @@ pub fn delete_action(
     file: &Option<PathBuf>,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     // Try open actions first, then completed.
     let action_files: Vec<PathBuf> = if let Some(path) = file {
         vec![path.clone()]
@@ -598,6 +606,8 @@ pub fn cancel_action(
     cascade: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     close_action_in_place(
         ctx,
         query,
@@ -619,6 +629,8 @@ pub fn reopen_action(
     cascade: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     if let Some((path, actions)) =
         find_and_load_actions(ctx, file, charter, query, is_closed_action, false)?
         && let Some(action) = find_source_state_match(&actions, query, is_closed_action)?
@@ -662,6 +674,8 @@ pub fn move_action(
     mode: clearhead_core::workspace::action_lifecycle::MoveMode,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     let mut found = if mode.unarchive {
         find_and_load_completed_actions(ctx, file, charter, query)?
     } else {
@@ -1060,6 +1074,8 @@ pub fn show_action(
     file: &Option<PathBuf>,
     json: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     let actions: Vec<Action> =
         if file.is_none() && !ctx.workspace_config().additional_workspaces.is_empty() {
             collect_workspace_actions(ctx, false)?
@@ -1301,6 +1317,8 @@ fn verb_target_error(ctx: &CommandContext, query: &str) -> anyhow::Result<VerbEr
 /// adapter, which binds a canonical IRI to `?TARGET_ACTION` rather than a name.
 #[cfg(feature = "sparql")]
 pub(crate) fn resolve_action_id(ctx: &CommandContext, query: &str) -> anyhow::Result<uuid::Uuid> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     let actions = collect_all_actions(ctx, &None, true)?;
     let action = find_best_match(&actions, query, |_| true)?
         .ok_or_else(|| anyhow::anyhow!("No open action found matching '{}'", query))?;
@@ -1385,6 +1403,17 @@ pub(super) fn resolve_markdown_charter<'a>(
     charters: &'a [clearhead_core::MarkdownCharter],
     query: &str,
 ) -> anyhow::Result<Option<&'a clearhead_core::MarkdownCharter>> {
+    let query = super::resolver::charter_reference_argument(
+        || {
+            charters
+                .iter()
+                .cloned()
+                .map(clearhead_core::Charter::from)
+                .collect()
+        },
+        query,
+    )?;
+    let query: &str = &query;
     match clearhead_core::select_argument_reference(charters, query)? {
         clearhead_core::ReferenceSelection::Unique { index, .. } => Ok(Some(&charters[index])),
         clearhead_core::ReferenceSelection::Ambiguous { indices, .. } => {

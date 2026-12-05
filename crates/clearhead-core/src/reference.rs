@@ -1106,5 +1106,34 @@ pub fn resolve_reference_in_workspaces(
     )))
 }
 
+/// Whether a command argument is written as an alias path: a `/` between
+/// segments, as in `work/task`. A leading or trailing `/` alone is not a path.
+pub fn is_argument_path(input: &str) -> bool {
+    input.trim().trim_matches('/').contains('/')
+}
+
+/// Resolve a command argument written as an alias path, such as `work/task`.
+///
+/// Returns `Ok(None)` for an argument that is not a path (no `/` between
+/// segments), which [`select_argument_reference_where`] reads, and for a path
+/// that matches nothing, so a caller may still run a search that is not
+/// reference resolution. A path is resolved by
+/// [`resolve_reference_in_workspaces`], through the charter hierarchy;
+/// ambiguity and malformed syntax are errors. Map the target to its
+/// `urn:uuid:` form to select it among a command's candidates.
+pub fn resolve_argument_path(
+    workspaces: &[(&str, &DomainModel)],
+    input: &str,
+) -> Result<Option<ReferenceTarget>, ReferenceError> {
+    if !is_argument_path(input) {
+        return Ok(None);
+    }
+    match resolve_reference_in_workspaces(workspaces, input, &ReferenceOptions::default()) {
+        Ok((_, target)) => Ok(Some(target)),
+        Err(error) if error.kind() == ReferenceErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests;

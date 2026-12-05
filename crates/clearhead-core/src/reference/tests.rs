@@ -286,6 +286,42 @@ mod cases {
     }
 
     #[test]
+    fn argument_paths_resolve_through_the_hierarchy() {
+        let mut model = sample_model();
+        let task = Uuid::now_v7();
+        model.charters[1] = Charter {
+            actions: vec![Action {
+                id: task,
+                alias: Some("task".into()),
+                ..Default::default()
+            }],
+            ..model.charters[1].clone()
+        };
+        let workspaces = [("primary", &model)];
+        for path in ["build/obs/task", "/build/obs/task", "a:build/obs/task"] {
+            assert_eq!(
+                resolve_argument_path(&workspaces, path).unwrap(),
+                Some(ReferenceTarget::Action(task)),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            resolve_argument_path(&workspaces, "build/obs").unwrap(),
+            Some(ReferenceTarget::Charter(model.charters[1].id))
+        );
+        // Not a path, or a path that names nothing: the caller decides.
+        for input in ["task", "/task", "obs/", "build/missing", "fix a/b"] {
+            assert_eq!(
+                resolve_argument_path(&workspaces, input).unwrap(),
+                None,
+                "{input}"
+            );
+        }
+        let error = resolve_argument_path(&workspaces, "build/#dead").unwrap_err();
+        assert_eq!(error.kind(), ReferenceErrorKind::InvalidSyntax);
+    }
+
+    #[test]
     fn path_segments_are_aliases_even_when_all_hex() {
         let mut model = sample_model();
         model.charters[1].alias = Some("1122".to_string());
