@@ -60,10 +60,14 @@ pub fn lint_file(ctx: &CommandContext, path: &Option<std::path::PathBuf>) -> any
         .unwrap_or_else(|| std::path::Path::new("stdin.actions"));
     let root = ctx.workspace_for_file(path);
     let role = crate::filesystem::action_files::role_path(&root, path);
-    results
-        .errors
-        .extend(lint_ancestors(&parsed, &root, &role)?);
-    for diagnostic in clearhead_core::workspace::habit_files::lint_action_file(&parsed, &role) {
+    let workspace = lint_ancestors(&parsed, &root, &role)?;
+    for diagnostic in
+        workspace
+            .into_iter()
+            .chain(clearhead_core::workspace::habit_files::lint_action_file(
+                &parsed, &role,
+            ))
+    {
         match diagnostic.severity {
             clearhead_cli::LintSeverity::Error => results.errors.push(diagnostic),
             _ => results.warnings.push(diagnostic),

@@ -49,3 +49,23 @@ fn test_lint_cli_success() -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+const TARGETS: &str = "[ ] A #01951111-aaaa-7aaa-aaaa-aaaaaaaaaaaa\n\n[ ] A2 #01951111-bbbb-7bbb-bbbb-bbbbbbbbbbbb\n\n";
+
+#[test]
+fn reference_warnings_alone_do_not_fail_the_lint() {
+    let dir = tempfile::tempdir().unwrap();
+    for (reference, code) in [
+        ("01951111-aaaa-7aaa-aaaa-aaaaaaaaaaaa", "W018"),
+        ("#01951111", "W011"),
+    ] {
+        get_cmd()
+            .current_dir(dir.path())
+            .args(["lint", "file"])
+            .write_stdin(format!("{TARGETS}[ ] B <{reference}\n"))
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("WARN").and(predicate::str::contains(code)))
+            .stdout(predicate::str::contains("ERROR").not());
+    }
+}
