@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-05
+
+Ships Core 0.7.0, specification v0.10.0 and grammar v0.14.0. Files that use `<#uuid` need this release; `clearhead lint file --fix` migrates older files.
+
+### Changed
+
+- **Breaking:** reference arguments take `'#prefix'` (quoted, since `#` starts a shell comment) or `urn:uuid:<uuid>`, the form for scripts. A bare argument is an alias or alias path; a bare UUID prefix fails with a hint. A UUID argument that matches nothing never falls through to name search.
+- Short IDs in listings are unique prefixes of at least 4 hex digits, not 8.
+
+### Added
+
+- `clearhead lint file --fix` rewrites bare UUID references (W018) to `#` references.
+
+### Fixed
+
+- `clearhead lint file` exits 0 when it finds only warnings.
+- Calendar sync no longer unschedules Actions when the plans collection is missing or empty, and no longer duplicates one-off events (Core 0.7.0).
+
 ## 0.6.0 - 2026-11-27
 
 Ships Core 0.6.0. Specification v0.8.0 and grammar v0.13.0 stay pinned.

@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-05
+
+Included in the ClearHead 0.7.0 binary release. Declares specification v0.10.0 and uses registry tree-sitter-actions `=0.14.0`.
+
+### Changed
+
+- **Breaking:** a reference starting with `#` is a UUID reference (a full UUID or a unique prefix of 4 or more hex digits), and a bare reference is always an alias or alias path. A `urn:uuid:` IRI with a full UUID is also a UUID reference. Names are never references, and a UUID reference that matches nothing is an error, never a name search (platform Decision 65).
+
+### Added
+
+- Lints W018 (a bare reference that names a UUID; fixable by inserting `#`) and W011 (an ambiguous `#` prefix). `fix_bare_uuid_references` applies the W018 fixes.
+- A bare UUID prefix that matches no alias gets a hint toward `#prefix`.
+- Native Habits export to the calendar, and calendar edits to a series (name, rule, description, block, exceptions) and to single occurrences merge back into the Habit and its Actions.
+
+### Fixed
+
+- Calendar sync refuses to run when the plans collection is missing or every collection with sync history is empty, instead of unscheduling Actions. A deletion is accepted only for an identity sync has observed.
+- A one-off calendar event keeps its Action's identity across syncs instead of creating a second Action.
+- Calendar moves keep each schedule bound's written time zone and precision.
+- Frontmatter `parent` keeps accepting a full bare UUID.
+
 ## [0.6.0] - 2026-11-27
 
 Included in the ClearHead 0.6.0 binary release. Specification v0.8.0 and registry grammar `=0.13.0` are unchanged.
