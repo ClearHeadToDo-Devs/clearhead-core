@@ -1,6 +1,6 @@
-# Pin the local time zone for everything cargo runs from inside this repository
-# (tests, `cargo run`; scripts/gate.sh, CI and the pre-push hook all do), so
-# results do not depend on the machine.
+# Pin the local time zone by default for processes cargo runs in this repository
+# (tests, `cargo run`, including via scripts/gate.sh, CI and the pre-push hook),
+# so results do not depend on the machine.
 #
 # Core resolves floating DSL date-times such as `@2026-04-17T09:00` into
 # chrono's `Local`, and renders explicit instants (an ICS `DTSTART:...Z`) in
@@ -9,8 +9,11 @@
 # (a cloud container, a GitHub runner) fails them.
 #
 # A POSIX rule string rather than `America/Los_Angeles`, so no tzdata install is
-# needed. `force` overrides a TZ already set in the shell. Built binaries are
-# unaffected: this reaches only processes cargo itself starts.
+# needed. `force` overrides a TZ already set in the shell. The gate's TZ matrix
+# deliberately relaxes this with `--config env.TZ.force=false` so each requested
+# zone actually reaches the tests instead of running Pacific three times; other
+# Cargo invocations retain the snapshot pin. Built binaries are unaffected:
+# this reaches only processes cargo itself starts.
 
 [env]
 TZ = { value = "PST8PDT,M3.2.0,M11.1.0", force = true }
