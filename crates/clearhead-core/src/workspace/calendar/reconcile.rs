@@ -1802,7 +1802,7 @@ fn ensure_active_occurrences_prepared(
 
     for charter_idx in 0..charters.len() {
         let plans = charters[charter_idx].plans.clone();
-        for plan in &plans {
+        for plan in plans.iter().filter(|plan| plan.plan.recurrence.is_some()) {
             let has_live_token = charters.iter().any(|charter| {
                 charter.actions.iter().any(|sourced| {
                     let action = &sourced.action;
