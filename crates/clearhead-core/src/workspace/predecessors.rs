@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::domain::{Action, Charter, DomainModel};
 use crate::reference::{
-    LocalActions, ReferenceError, ReferenceOptions, ReferenceTarget,
+    LocalActions, ReferenceError, ReferenceErrorKind, ReferenceOptions, ReferenceTarget,
     resolve_reference_with_local_actions,
 };
 
@@ -133,12 +133,14 @@ impl PredecessorScope {
         })
     }
 
-    /// A bare reference that is no alias yet names exactly one UUID as written.
+    /// A bare reference that matches no alias, not even ambiguously, yet names
+    /// exactly one Action or Charter UUID as written.
     fn bare_uuid_reference(&self, reference: &str, local: LocalActions<'_>) -> bool {
-        self.resolve_with_local(reference, local).is_err()
+        self.resolve_with_local(reference, local)
+            .is_err_and(|error| error.kind() == ReferenceErrorKind::NotFound)
             && matches!(
                 self.resolve_with_local(&format!("#{reference}"), local),
-                Ok(ReferenceTarget::Action(_))
+                Ok(ReferenceTarget::Action(_) | ReferenceTarget::Charter(_))
             )
     }
 

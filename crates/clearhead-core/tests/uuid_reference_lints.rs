@@ -51,3 +51,30 @@ fn ambiguity_is_found_at_any_prefix_length_from_four() {
         );
     }
 }
+
+#[test]
+fn a_bare_reference_matching_several_aliases_is_never_w018() {
+    let source = format!(
+        "{A}[ ] X1 =01951111\n#0195aaaa-aaaa-7aaa-aaaa-aaaaaaaaaaaa\n\n[ ] X2 =01951111\n#0195bbbb-bbbb-7bbb-bbbb-bbbbbbbbbbbb\n\n[ ] B\n< 01951111\n"
+    );
+    assert!(codes(&source).is_empty());
+}
+
+#[test]
+fn a_bare_reference_naming_exactly_one_charter_is_w018() {
+    use clearhead_core::domain::Charter;
+    use clearhead_core::workspace::charter::MarkdownCharter;
+
+    let scope = PredecessorScope::new(&[MarkdownCharter::from(Charter {
+        id: "01951111-aaaa-7aaa-aaaa-aaaaaaaaaaaa".parse().unwrap(),
+        title: "Target".into(),
+        ..Default::default()
+    })]);
+    let doc = parse_document("[ ] B <01951111\n").unwrap();
+    let found: Vec<_> = scope
+        .lint_document(&doc)
+        .into_iter()
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(found, ["W018"]);
+}
