@@ -39,6 +39,133 @@ mod cases {
         }
     }
 
+    fn argument_charters() -> Vec<Charter> {
+        [
+            ("01951111-cfa6-718d-b303-d7107f4005b3", "home"),
+            ("01952222-0000-7000-8000-000000000002", "work"),
+        ]
+        .into_iter()
+        .map(|(id, alias)| Charter {
+            id: id.parse().unwrap(),
+            alias: Some(alias.into()),
+            ..Default::default()
+        })
+        .collect()
+    }
+
+    #[test]
+    fn urn_uuid_with_a_full_uuid_is_a_uuid_reference() {
+        let id: Uuid = "01951111-cfa6-718d-b303-d7107f4005b3".parse().unwrap();
+        for input in [
+            "urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3",
+            "URN:UUID:01951111-CFA6-718D-B303-D7107F4005B3",
+        ] {
+            assert_eq!(
+                match_entity_reference(id, None, input),
+                Some(ReferenceMatch::FullUuid),
+                "{input}"
+            );
+        }
+        assert_eq!(match_entity_reference(id, None, "urn:uuid:01951111"), None);
+        assert_eq!(
+            select_reference(
+                &argument_charters(),
+                "urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3"
+            ),
+            ReferenceSelection::Unique {
+                index: 0,
+                matched_by: ReferenceMatch::FullUuid
+            }
+        );
+    }
+
+    #[test]
+    fn resolve_reference_accepts_urn_uuid_and_rejects_urn_prefixes() {
+        let model = sample_model();
+        let charter = model.charters[0].id;
+        assert_eq!(
+            resolve_reference(
+                &model,
+                &format!("urn:uuid:{charter}"),
+                &ReferenceOptions::default()
+            )
+            .unwrap(),
+            ReferenceTarget::Charter(charter)
+        );
+        let err = resolve_reference(&model, "urn:uuid:12345678", &ReferenceOptions::default())
+            .unwrap_err();
+        assert_eq!(err.kind(), ReferenceErrorKind::InvalidSyntax);
+        assert!(err.to_string().contains("full UUID"), "{err}");
+    }
+
+    #[test]
+    fn argument_selection_takes_sigil_and_urn_forms_and_aliases() {
+        let charters = argument_charters();
+        for (input, index) in [
+            ("#0195111", 0),
+            ("#01952222-0000-7000-8000-000000000002", 1),
+            ("urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3", 0),
+            ("work", 1),
+        ] {
+            assert!(
+                matches!(
+                    select_argument_reference(&charters, input),
+                    Ok(ReferenceSelection::Unique { index: i, .. }) if i == index
+                ),
+                "{input}"
+            );
+        }
+        assert_eq!(
+            select_argument_reference(&charters, "missing").unwrap(),
+            ReferenceSelection::NotFound
+        );
+    }
+
+    #[test]
+    fn argument_selection_rejects_malformed_uuid_references() {
+        let charters = argument_charters();
+        for input in ["urn:uuid:01951111", "#019", "#0195zz"] {
+            let err = select_argument_reference(&charters, input).unwrap_err();
+            assert_eq!(err.kind(), ReferenceErrorKind::InvalidSyntax, "{input}");
+        }
+    }
+
+    #[test]
+    fn bare_uuid_prefix_argument_errors_with_a_quoted_sigil_hint() {
+        let charters = argument_charters();
+        for input in ["01951111", "01951111-cfa6-718d-b303-d7107f4005b3"] {
+            let err = select_argument_reference(&charters, input).unwrap_err();
+            assert_eq!(err.kind(), ReferenceErrorKind::NotFound, "{input}");
+            let message = err.to_string();
+            assert!(message.contains(&format!("'#{input}'")), "{message}");
+            assert!(message.contains("shell comment"), "{message}");
+            assert!(
+                message.contains("urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3"),
+                "{message}"
+            );
+        }
+        // An all-hex alias still wins: a bare argument is an alias first.
+        let mut aliased = argument_charters();
+        aliased[1].alias = Some("0195".into());
+        assert!(matches!(
+            select_argument_reference(&aliased, "0195"),
+            Ok(ReferenceSelection::Unique { index: 1, .. })
+        ));
+        // A hex word matching no UUID is simply not found.
+        assert_eq!(
+            select_argument_reference(&charters, "beef").unwrap(),
+            ReferenceSelection::NotFound
+        );
+    }
+
+    #[test]
+    fn resolve_reference_not_found_hints_at_a_bare_uuid_prefix() {
+        let model = sample_model();
+        let err = resolve_reference(&model, "12345678", &ReferenceOptions::default()).unwrap_err();
+        assert_eq!(err.kind(), ReferenceErrorKind::NotFound);
+        assert!(err.to_string().contains("'#12345678'"), "{err}");
+    }
+
     fn make_plan(id: Uuid, name: &str) -> Plan {
         Plan {
             id,
