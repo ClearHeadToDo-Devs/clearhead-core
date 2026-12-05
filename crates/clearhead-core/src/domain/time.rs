@@ -136,6 +136,14 @@ impl Bound {
             Some(_) => self.local + delta,
             None => (self.at() + delta).naive_local(),
         };
+        let local = if self.precision == Precision::Minute {
+            local
+                .with_second(0)
+                .and_then(|t| t.with_nanosecond(0))
+                .unwrap_or(local)
+        } else {
+            local
+        };
         Self { local, ..self }
     }
 }
@@ -358,8 +366,8 @@ pub fn planned_start(planned: Option<&Planned>) -> Option<DateTime<Local>> {
 }
 
 /// Move the planned start to a calendar instant, keeping the block's length
-/// and the written precision when the instant is unchanged or still a whole
-/// day.
+/// and each timed bound's written zone and precision. A whole-day start stays
+/// a date when the new instant is midnight.
 pub fn with_planned_start(
     planned: Option<Planned>,
     at: Option<DateTime<Local>>,
@@ -371,6 +379,7 @@ pub fn with_planned_start(
     let start = match planned.start {
         start if start.at() == at => start,
         start if start.precision == Precision::Day && at.time() == NaiveTime::MIN => Bound::day(at),
+        start if start.precision != Precision::Day => start.shifted(at - start.at()),
         _ => Bound::minute(at),
     };
     let end = planned.end.map(|end| end.shifted(at - planned.start.at()));
@@ -383,14 +392,15 @@ pub fn planned_end(planned: Option<&Planned>) -> Option<DateTime<Local>> {
     planned.and_then(|p| p.end).map(|end| end.end_instant())
 }
 
-/// Set the planned block's end from a calendar instant, keeping the written
-/// precision when the instant is unchanged. A midnight ending a block that
+/// Set the planned block's end from a calendar instant, keeping a timed end's
+/// own written zone and precision. A midnight ending a block that
 /// starts on a date is that date range's exclusive end, so the day before is
 /// written. An end needs a start; without one nothing is planned.
 pub fn with_planned_end(planned: Option<Planned>, at: Option<DateTime<Local>>) -> Option<Planned> {
     let planned = planned?;
     let end = at.map(|at| match planned.end {
         Some(end) if end.end_instant() == at => end,
+        Some(end) if end.precision != Precision::Day => end.shifted(at - end.end_instant()),
         _ if planned.start.precision == Precision::Day && at.time() == NaiveTime::MIN => at
             .date_naive()
             .pred_opt()
