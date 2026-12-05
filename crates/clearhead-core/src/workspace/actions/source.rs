@@ -132,7 +132,8 @@ pub struct SourceMetadata {
     pub created_date: Option<SourceRange>,
     pub is_id_generated: bool,
     pub raw_id: Option<String>,
-    /// The span of each `<ref` field, parallel to the action's predecessors.
+    /// The span of each predecessor's reference value (after `<`), parallel to
+    /// the action's predecessors.
     pub predecessors: Vec<SourceRange>,
 }
 
@@ -459,6 +460,34 @@ pub fn get_node_text(node: &Node, source: &str) -> String {
 pub fn get_prefixed_text(node: &Node, source: &str, prefix: char) -> Option<String> {
     let text = get_node_text(node, source);
     text.strip_prefix(prefix).map(|s| s.trim().to_string())
+}
+
+/// The span of the value [`get_prefixed_text`] reads: the node's text after
+/// `prefix`, without its surrounding whitespace, which may span lines.
+pub fn prefixed_value_range(node: &Node, source: &str, prefix: char) -> SourceRange {
+    let text = &source[node.start_byte()..node.end_byte()];
+    let after = text.strip_prefix(prefix).unwrap_or(text);
+    let lead = text.len() - after.trim_start().len();
+    let value_end = lead + after.trim().len();
+    let start = node.start_position();
+    let position = |offset: usize| {
+        let before = &text[..offset];
+        match before.rfind('\n') {
+            Some(newline) => (
+                start.row + before.matches('\n').count(),
+                offset - newline - 1,
+            ),
+            None => (start.row, start.column + offset),
+        }
+    };
+    let (start_row, start_col) = position(lead);
+    let (end_row, end_col) = position(value_end);
+    SourceRange {
+        start_row,
+        start_col,
+        end_row,
+        end_col,
+    }
 }
 
 pub fn get_field_text(node: &Node, source: &str, field: &str) -> Option<String> {

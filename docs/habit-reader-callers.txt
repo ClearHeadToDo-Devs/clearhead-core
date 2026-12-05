@@ -64,7 +64,7 @@
 1 crates/clearhead-core/src/workspace/init.rs
 7 crates/clearhead-core/src/workspace/mod.rs
 25 crates/clearhead-core/src/workspace/mutate_actions.rs
-6 crates/clearhead-core/src/workspace/predecessors.rs
+4 crates/clearhead-core/src/workspace/predecessors.rs
 12 crates/clearhead-core/src/workspace/resource.rs
 30 crates/clearhead-core/src/workspace/sidecar.rs
 35 crates/clearhead-core/src/workspace/store/assembly.rs

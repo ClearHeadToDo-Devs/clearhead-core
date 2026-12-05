@@ -329,7 +329,7 @@ fn uuid_reference_fixture(rule: &str, name: &str) -> (String, clearhead_core::Pa
 
 #[test]
 fn bare_uuid_reference_fixtures_report_and_fix_w018() {
-    use clearhead_core::workspace::predecessors::PredecessorScope;
+    use clearhead_core::workspace::predecessors::{PredecessorScope, fix_bare_uuid_references};
 
     let rule = "W018_bare_uuid_reference";
     let scope = PredecessorScope::default();
@@ -337,20 +337,21 @@ fn bare_uuid_reference_fixtures_report_and_fix_w018() {
     let found = scope.lint_document(&doc);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].code, "W018");
-    assert_eq!(found[0].range.start_row, 3);
+    // The reference itself, on the line after its action (0-based).
+    assert_eq!((found[0].range.start_row, found[0].range.start_col), (4, 2));
 
     let (fixed_source, fixed) = uuid_reference_fixture(rule, "fixed");
     assert!(scope.lint_document(&fixed).is_empty());
-    assert_eq!(scope.fix_bare_uuid_references(&source, &doc), fixed_source);
+    assert_eq!(fix_bare_uuid_references(&source, &found), fixed_source);
     assert_eq!(
-        scope.fix_bare_uuid_references(&fixed_source, &fixed),
+        fix_bare_uuid_references(&fixed_source, &scope.lint_document(&fixed)),
         fixed_source
     );
 }
 
 #[test]
 fn ambiguous_short_uuid_fixtures_report_w011_and_never_fix_it() {
-    use clearhead_core::workspace::predecessors::PredecessorScope;
+    use clearhead_core::workspace::predecessors::{PredecessorScope, fix_bare_uuid_references};
 
     let rule = "W011_ambiguous_short_uuid";
     let scope = PredecessorScope::default();
@@ -358,8 +359,9 @@ fn ambiguous_short_uuid_fixtures_report_w011_and_never_fix_it() {
     let found = scope.lint_document(&doc);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].code, "W011");
-    assert_eq!(found[0].range.start_row, 6);
-    assert_eq!(scope.fix_bare_uuid_references(&source, &doc), source);
+    // The reference itself, on the line after its action (0-based).
+    assert_eq!((found[0].range.start_row, found[0].range.start_col), (7, 2));
+    assert_eq!(fix_bare_uuid_references(&source, &found), source);
 
     let (_, fixed) = uuid_reference_fixture(rule, "fixed");
     assert!(scope.lint_document(&fixed).is_empty());

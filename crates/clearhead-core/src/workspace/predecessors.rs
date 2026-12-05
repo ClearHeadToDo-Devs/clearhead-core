@@ -10,7 +10,7 @@ use crate::reference::{
     resolve_reference_with_local_actions,
 };
 
-use super::actions::{LintDiagnostic, ParsedDocument, SourceRange, SourcedAction};
+use super::actions::{LintDiagnostic, ParsedDocument, SourceMetadata, SourceRange, SourcedAction};
 use super::charter::MarkdownCharter;
 
 /// The active Action and Charter candidates for `<`, without calendar Plans.
@@ -70,20 +70,18 @@ impl PredecessorScope {
             return Vec::new();
         }
         self.lint_local(&doc.actions, None, |id| {
-            doc.source_map.get(&id).map(|s| s.root)
+            doc.source_map.get(&id).map(Source::from)
         })
     }
 
-    pub(super) fn lint_local(
+    pub(super) fn lint_local<'s>(
         &self,
         actions: &[Action],
         charter_id: Option<Uuid>,
-        source_range: impl Fn(Uuid) -> Option<SourceRange>,
+        source: impl Fn(Uuid) -> Option<Source<'s>>,
     ) -> Vec<LintDiagnostic> {
         self.lint(
-            actions
-                .iter()
-                .map(|action| (action, source_range(action.id))),
+            actions.iter().map(|action| (action, source(action.id))),
             LocalActions {
                 actions,
                 charter_id,
@@ -95,7 +93,7 @@ impl PredecessorScope {
         self.lint(
             actions
                 .iter()
-                .map(|s| (&s.action, s.source_metadata.as_ref().map(|m| m.root))),
+                .map(|s| (&s.action, s.source_metadata.as_ref().map(Source::from))),
             LocalActions::default(),
         )
     }
@@ -144,39 +142,9 @@ impl PredecessorScope {
             )
     }
 
-    /// Apply the W018 fix: write `#` before each bare UUID reference in `source`,
-    /// keeping the characters as written. `doc` must be the parse of `source`.
-    pub fn fix_bare_uuid_references(&self, source: &str, doc: &ParsedDocument) -> String {
-        let local = LocalActions {
-            actions: &doc.actions,
-            charter_id: None,
-        };
-        let mut lines: Vec<String> = source.split('\n').map(str::to_owned).collect();
-        for action in &doc.actions {
-            let (Some(predecessors), Some(metadata)) =
-                (&action.predecessors, doc.source_map.get(&action.id))
-            else {
-                continue;
-            };
-            for (predecessor, range) in predecessors.iter().zip(&metadata.predecessors) {
-                if !self.bare_uuid_reference(&predecessor.raw_ref, local) {
-                    continue;
-                }
-                let Some(line) = lines.get_mut(range.start_row) else {
-                    continue;
-                };
-                // The reference follows its `<`, possibly after a space.
-                if let Some(offset) = line[range.start_col..].find(&predecessor.raw_ref) {
-                    line.insert(range.start_col + offset, '#');
-                }
-            }
-        }
-        lines.join("\n")
-    }
-
     fn lint<'a>(
         &self,
-        actions: impl Iterator<Item = (&'a Action, Option<SourceRange>)>,
+        actions: impl Iterator<Item = (&'a Action, Option<Source<'a>>)>,
         local: LocalActions<'_>,
     ) -> Vec<LintDiagnostic> {
         let actions: Vec<_> = actions.collect();
@@ -185,13 +153,15 @@ impl PredecessorScope {
             .map(|(action, _)| (action.id, *action))
             .collect();
         let mut diagnostics = Vec::new();
-        for (action, range) in actions {
-            let (Some(predecessors), Some(range)) = (&action.predecessors, range) else {
+        for (action, source) in actions {
+            let (Some(predecessors), Some(source)) = (&action.predecessors, source) else {
                 continue;
             };
-            for predecessor in predecessors {
+            let range = source.root;
+            for (index, predecessor) in predecessors.iter().enumerate() {
+                let reference = source.predecessors.get(index).copied().unwrap_or(range);
                 if let Some(diagnostic) =
-                    self.check_uuid_reference(&predecessor.raw_ref, range, local)
+                    self.check_uuid_reference(&predecessor.raw_ref, reference, local)
                 {
                     diagnostics.push(diagnostic);
                 }
@@ -229,4 +199,47 @@ impl PredecessorScope {
         }
         diagnostics
     }
+}
+
+/// Where an action and each of its predecessor references were written.
+#[derive(Clone, Copy)]
+pub(super) struct Source<'a> {
+    pub root: SourceRange,
+    /// Parallel to the action's predecessors; a missing span falls back to `root`.
+    pub predecessors: &'a [SourceRange],
+}
+
+impl<'a> From<&'a SourceMetadata> for Source<'a> {
+    fn from(metadata: &'a SourceMetadata) -> Self {
+        Self {
+            root: metadata.root,
+            predecessors: &metadata.predecessors,
+        }
+    }
+}
+
+/// Apply the W018 fix to `source`: write `#` before each reference the lint
+/// reported as W018, keeping its characters as written. `diagnostics` must be
+/// the lint of `source` (in the scope it is checked in), so the fix decides
+/// exactly as the lint does; other codes are ignored.
+pub fn fix_bare_uuid_references(source: &str, diagnostics: &[LintDiagnostic]) -> String {
+    let line_starts: Vec<usize> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    let mut offsets: Vec<usize> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "W018")
+        .filter_map(|diagnostic| {
+            let offset = line_starts.get(diagnostic.range.start_row)? + diagnostic.range.start_col;
+            source.is_char_boundary(offset).then_some(offset)
+        })
+        .collect();
+    // Insert from the end so earlier offsets stay valid.
+    offsets.sort_unstable_by(|a, b| b.cmp(a));
+    offsets.dedup();
+    let mut fixed = source.to_owned();
+    for offset in offsets {
+        fixed.insert(offset, '#');
+    }
+    fixed
 }
