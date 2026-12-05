@@ -271,6 +271,13 @@
         "text": "Done by Core 6c5539f: show action --json prints the action per actions.schema.json, notes included."
       }
     ],
+    "01a225b3-f1a6-70a1-85a8-51b90b810206": [
+      {
+        "at": "2026-12-05T04:38:15Z",
+        "by": "agent:claude",
+        "text": "Landed 2026-12-05 as run curr4 (agent/20261129-224741) past agent-land's test lock, Darrion's call (=curr4-test-lock). Later commits 1981aa1, 182c734, ea96b6f touched locked test files only to add or move tests; 182c734 changes no test. Facilitator gate on main + curr4 + calendar-e2e with specifications v0.10.0 beside it: all checks passed."
+      }
+    ],
     "af439c6c-83af-5ba4-aaa9-e15a76ee2230": [
       {
         "at": "2026-09-25T20:45:00Z",
