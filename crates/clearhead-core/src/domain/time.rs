@@ -136,6 +136,14 @@ impl Bound {
             Some(_) => self.local + delta,
             None => (self.at() + delta).naive_local(),
         };
+        let local = if self.precision == Precision::Minute {
+            local
+                .with_second(0)
+                .and_then(|t| t.with_nanosecond(0))
+                .unwrap_or(local)
+        } else {
+            local
+        };
         Self { local, ..self }
     }
 }
