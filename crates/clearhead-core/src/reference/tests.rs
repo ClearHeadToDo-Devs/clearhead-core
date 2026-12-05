@@ -3,6 +3,26 @@ mod cases {
     use super::super::*;
 
     #[test]
+    fn uuid_arguments_are_recognized_by_syntax_in_any_scheme_case() {
+        let id = "01951111-cfa6-718d-b303-d7107f4005b3";
+        for input in [
+            format!("#{id}"),
+            "#0195".to_string(),
+            "#zz".to_string(),
+            format!("urn:uuid:{id}"),
+            format!("URN:UUID:{id}"),
+            format!(" Urn:Uuid:{id} "),
+            "urn:uuid:0195".to_string(),
+            id.to_string(),
+        ] {
+            assert!(is_uuid_argument(&input), "{input}");
+        }
+        for input in ["work", "work/task", "0195", "urn-uuid", "a:work"] {
+            assert!(!is_uuid_argument(input), "{input}");
+        }
+    }
+
+    #[test]
     fn frontmatter_selection_reports_ambiguity_for_archive_candidates() {
         let mut charters: Vec<_> = [
             "01951111-0000-7000-8000-000000000001",

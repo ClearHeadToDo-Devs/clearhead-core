@@ -467,9 +467,7 @@ where
                 candidates
             )
         }
-        clearhead_core::ReferenceSelection::NotFound
-            if query.starts_with('#') || uuid::Uuid::parse_str(query).is_ok() =>
-        {
+        clearhead_core::ReferenceSelection::NotFound if clearhead_core::is_uuid_argument(query) => {
             Ok(None)
         }
         clearhead_core::ReferenceSelection::NotFound => {
@@ -852,5 +850,35 @@ mod tests {
             insert_index_after_descendants(&actions, unknown),
             actions.len()
         );
+    }
+
+    #[test]
+    fn missing_uuid_reference_never_name_searches_plans() {
+        // An explicit UUID reference that matches no Plan is not found; it
+        // must not fall through to the name search, in any scheme case.
+        let ghost = Uuid::now_v7();
+        let decoy = clearhead_core::Plan {
+            id: Uuid::now_v7(),
+            name: format!("Notes about #{ghost} and URN:UUID:{ghost}"),
+            description: None,
+            recurrence: None,
+            due_recurrence: None,
+            external_id: None,
+            template_name: None,
+            dtstart: None,
+        };
+        let plans = vec![&decoy];
+        for query in [
+            format!("#{ghost}"),
+            format!("urn:uuid:{ghost}"),
+            format!("URN:UUID:{ghost}"),
+            format!("Urn:Uuid:{ghost}"),
+        ] {
+            assert_eq!(
+                find_plan_match_pos(&plans, &query).unwrap(),
+                None,
+                "{query}"
+            );
+        }
     }
 }

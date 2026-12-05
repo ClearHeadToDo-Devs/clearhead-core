@@ -1334,9 +1334,7 @@ where
             }
             .into())
         }
-        clearhead_core::ReferenceSelection::NotFound
-            if query.starts_with('#') || uuid::Uuid::parse_str(query).is_ok() =>
-        {
+        clearhead_core::ReferenceSelection::NotFound if clearhead_core::is_uuid_argument(query) => {
             Ok(None)
         }
         clearhead_core::ReferenceSelection::NotFound => {
@@ -1400,6 +1398,9 @@ pub(super) fn resolve_markdown_charter<'a>(
                 query,
                 candidates
             )
+        }
+        clearhead_core::ReferenceSelection::NotFound if clearhead_core::is_uuid_argument(query) => {
+            Ok(None)
         }
         clearhead_core::ReferenceSelection::NotFound => {
             let query_lower = query.to_lowercase();
@@ -1706,7 +1707,7 @@ mod resolution_tests {
         // to name-contains — an automated loop acting on a stale id must get
         // not-found, never a write to an unrelated action.
         let ghost = Uuid::now_v7();
-        let decoy = make_action(&format!("Notes about #{}", ghost), None);
+        let decoy = make_action(&format!("Notes about #{ghost} and URN:UUID:{ghost}"), None);
         let actions = vec![decoy];
 
         assert!(
@@ -1714,7 +1715,12 @@ mod resolution_tests {
                 .unwrap()
                 .is_none()
         );
-        for query in [format!("urn:uuid:{ghost}"), format!("#{ghost}")] {
+        for query in [
+            format!("urn:uuid:{ghost}"),
+            format!("URN:UUID:{ghost}"),
+            format!("Urn:Uuid:{ghost}"),
+            format!("#{ghost}"),
+        ] {
             assert!(
                 find_best_match(&actions, &query, |_| true)
                     .unwrap()

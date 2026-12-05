@@ -752,6 +752,11 @@ fn select_archive_charter<'a>(
                 candidates,
             ))
         }
+        clearhead_core::reference::ReferenceSelection::NotFound
+            if clearhead_core::is_uuid_argument(query) =>
+        {
+            Ok(None)
+        }
         clearhead_core::reference::ReferenceSelection::NotFound => {
             // Human-friendly archive search remains an adapter policy, not reference syntax.
             let query_lower = query.to_lowercase();
@@ -800,6 +805,28 @@ mod tests {
         let mut c = implicit_charter(alias);
         c.state = state;
         MarkdownCharter::from(c)
+    }
+
+    #[test]
+    fn missing_uuid_reference_never_title_searches() {
+        let ghost = uuid::Uuid::now_v7();
+        let title = format!("Notes on #{ghost} and URN:UUID:{ghost}");
+        let queries = [
+            format!("#{ghost}"),
+            format!("urn:uuid:{ghost}"),
+            format!("URN:UUID:{ghost}"),
+            ghost.to_string(),
+        ];
+        let mut decoy = make_mc("decoy", Some(CharterState::Closed));
+        decoy.title = title;
+        for query in queries {
+            assert!(
+                select_archive_charter(std::slice::from_ref(&decoy), &query)
+                    .unwrap()
+                    .is_none(),
+                "{query}"
+            );
+        }
     }
 
     #[test]

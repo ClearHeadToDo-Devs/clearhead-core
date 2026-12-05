@@ -342,6 +342,17 @@ fn urn_uuid_value(value: &str) -> Option<&str> {
     (value.len() == 36 && Uuid::parse_str(value).is_ok()).then_some(value)
 }
 
+/// Whether a command argument names a UUID: a UUID reference (`#`, or
+/// `urn:uuid:` in any ASCII case, well-formed or not) or a complete bare UUID.
+///
+/// A caller that falls back to a name search when
+/// [`select_argument_reference_where`] finds nothing must not search for such
+/// an argument: a UUID that names nothing is not found, never a near match.
+pub fn is_uuid_argument(input: &str) -> bool {
+    let input = input.trim();
+    is_uuid_reference_syntax(input) || Uuid::parse_str(input).is_ok()
+}
+
 /// Whether `input` is written as a UUID reference (`#` or `urn:uuid:`),
 /// well-formed or not.
 fn is_uuid_reference_syntax(input: &str) -> bool {

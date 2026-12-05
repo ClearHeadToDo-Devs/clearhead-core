@@ -399,6 +399,9 @@ where
                 candidates
             )
         }
+        clearhead_core::ReferenceSelection::NotFound if clearhead_core::is_uuid_argument(query) => {
+            Ok(None)
+        }
         clearhead_core::ReferenceSelection::NotFound => {
             let query_lower = query.to_lowercase();
             Ok(charters.iter().find_map(|candidate| {
@@ -783,6 +786,37 @@ pub fn close_charter(
 mod tests {
     use super::*;
     use clearhead_core::MarkdownCharter;
+
+    #[test]
+    fn missing_uuid_reference_never_title_searches() {
+        let ghost = uuid::Uuid::now_v7();
+        let title = format!("Notes on #{ghost} and URN:UUID:{ghost}");
+        let queries = [
+            format!("#{ghost}"),
+            format!("urn:uuid:{ghost}"),
+            format!("URN:UUID:{ghost}"),
+            ghost.to_string(),
+        ];
+        let decoy = Charter {
+            title,
+            ..Default::default()
+        };
+        let markdown = vec![MarkdownCharter::from(decoy.clone())];
+        for query in queries {
+            assert!(
+                resolve_charter(std::slice::from_ref(&decoy), &query)
+                    .unwrap()
+                    .is_none(),
+                "{query}"
+            );
+            assert!(
+                crate::cli::action::resolve_markdown_charter(&markdown, &query)
+                    .unwrap()
+                    .is_none(),
+                "{query}"
+            );
+        }
+    }
 
     #[test]
     fn hierarchical_table_keeps_ambiguous_children_as_roots() {

@@ -130,10 +130,10 @@ pub mod reference;
 pub use reference::{
     MatchMode, ReferenceEntity, ReferenceError, ReferenceErrorKind, ReferenceMatch,
     ReferenceOptions, ReferenceSelection, ReferenceTarget, filter_model_for_action,
-    filter_model_for_charter, filter_model_for_plan, match_entity_reference, match_uuid_reference,
-    require_uuid_reference, resolve_reference, resolve_reference_in_workspaces,
-    select_argument_reference, select_argument_reference_where, select_reference,
-    select_reference_where,
+    filter_model_for_charter, filter_model_for_plan, is_uuid_argument, match_entity_reference,
+    match_uuid_reference, require_uuid_reference, resolve_reference,
+    resolve_reference_in_workspaces, select_argument_reference, select_argument_reference_where,
+    select_reference, select_reference_where,
 };
 
 /// Canonical RDF publication of the domain model: `DomainModel` → quads and
