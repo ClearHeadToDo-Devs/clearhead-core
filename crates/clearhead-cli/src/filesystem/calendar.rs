@@ -211,6 +211,33 @@ fn prepare_calendar_sync(
     let store_location = ResourceLocation::workspace(store_path);
     let store_expected = expected_resource(&mounts, &store_location)?;
     let store = read_plans_sync_store(workspace_root, &plans_root)?;
+    let observed_collections = observation
+        .resources
+        .iter()
+        .filter_map(|resource| resource.relative_path.parent())
+        .collect::<HashSet<_>>();
+    let absent_collections = workspace
+        .charters
+        .iter()
+        .filter(|charter| {
+            !observed_collections.contains(charter.plans_dir.as_path())
+                && (charter
+                    .actions
+                    .iter()
+                    .any(|action| store.actions.contains_key(&action.action.id))
+                    || charter
+                        .habits
+                        .iter()
+                        .any(|habit| store.actions.contains_key(&habit.definition.id)))
+        })
+        .map(|charter| charter.plans_dir.clone())
+        .collect::<HashSet<_>>();
+    // An entirely absent collection is not deletion evidence (Decision 64).
+    // Leave its Actions, links and merge bases out of every sync planner until
+    // resources return. A nonempty collection still reconciles missing events.
+    workspace
+        .charters
+        .retain(|charter| !absent_collections.contains(&charter.plans_dir));
     let now = Local::now();
     let action_resources =
         sync_action_resources(&workspace, &SyncReport::default(), &mounts, Vec::new())?;
@@ -390,6 +417,14 @@ fn prepare_calendar_sync(
     report.habit_series = habit_exports.series.plan(&store)?;
     report.habit_pending = habit_exports.series.pending_ids();
     report.warnings.extend(habit_exports.warnings);
+    let mut absent_collections = absent_collections.into_iter().collect::<Vec<_>>();
+    absent_collections.sort();
+    report.warnings.extend(absent_collections.iter().map(|path| {
+        format!(
+            "calendar collection {} is empty or missing with existing sync history; synchronization deferred",
+            path.display()
+        )
+    }));
     let mut mirror_resources = linked_mirrors;
     mirror_resources.extend(sync_recurring_mirror_resources(
         &observation.resources,
