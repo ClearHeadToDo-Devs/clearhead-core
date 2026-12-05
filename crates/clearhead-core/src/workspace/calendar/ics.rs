@@ -103,6 +103,22 @@ pub fn canonical_occurrence_key(slot: DateTime<Local>) -> String {
         .to_string()
 }
 
+/// Observe event/task identities without requiring a legacy Plan-compatible
+/// schedule (native Habits can use custom time zones). No filesystem reads.
+pub fn calendar_component_uids(content: &str) -> Result<Vec<String>, WorkspaceError> {
+    let calendar: Calendar = content.parse().map_err(WorkspaceError::Parse)?;
+    Ok(calendar
+        .components
+        .iter()
+        .filter_map(|component| match component {
+            CalendarComponent::Event(event) => event.get_uid(),
+            CalendarComponent::Todo(todo) => todo.get_uid(),
+            _ => None,
+        })
+        .map(str::to_owned)
+        .collect())
+}
+
 /// Parse Plan resources from bytes already supplied by a host.
 ///
 /// Every non-override VEVENT or VTODO is a Plan, whether one-off or recurring.

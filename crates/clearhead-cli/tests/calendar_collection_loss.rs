@@ -164,6 +164,122 @@ fn cli_refuses_missing_or_emptied_historied_calendars_and_force_delete_unschedul
 }
 
 #[test]
+fn a_moved_action_and_never_synced_event_cannot_mask_an_emptied_historied_collection() {
+    for (codec, component) in [("vevent", "VEVENT"), ("vtodo", "VTODO")] {
+        for missing in [false, true] {
+            let env = TestEnv::new();
+            env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
+            let id = "019baaec-00b6-7991-be34-94b6821261c0";
+            let source = format!("[ ] Keep @2026-04-20 #{id}\n");
+            env.write_actions("inbox.actions", &source);
+            env.command().args(["sync", "calendar"]).assert().success();
+
+            // Move the synced Action in plaintext, but leave only a new phone
+            // event in its destination collection. Neither ownership nor an
+            // unrelated UID is evidence that any synced event survived.
+            env.write_actions("inbox.actions", "");
+            env.write_actions("work.actions", &source);
+            env.write_text(
+                "plans/work/phone.ics",
+                &format!(
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:{component}\r\nUID:never-synced-phone-event\r\nSUMMARY:Phone event\r\nDTSTART;VALUE=DATE:20260421\r\nEND:{component}\r\nEND:VCALENDAR\r\n"
+                ),
+            );
+            let inbox = env.data_dir.join("plans/inbox");
+            std::fs::remove_dir_all(&inbox).unwrap();
+            if !missing {
+                std::fs::create_dir_all(&inbox).unwrap();
+            }
+
+            let before = snapshot_tree(&env.data_dir);
+            for dry_run in [false, true] {
+                let mut command = env.command();
+                command.args(["sync", "calendar"]);
+                if dry_run {
+                    command.arg("--dry-run");
+                }
+                command.assert().code(1).stderr(contains("--force-delete"));
+                assert_eq!(snapshot_tree(&env.data_dir), before);
+            }
+            env.command()
+                .args(["sync", "calendar", "--force-delete", "--dry-run"])
+                .assert()
+                .success()
+                .stdout(contains("unscheduled"));
+            assert_eq!(snapshot_tree(&env.data_dir), before);
+        }
+    }
+}
+
+#[test]
+fn a_surviving_legacy_recurring_event_is_evidence_via_its_synced_occurrence_link() {
+    for (codec, component) in [("vevent", "VEVENT"), ("vtodo", "VTODO")] {
+        let env = TestEnv::new();
+        env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
+        let deleted_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261c0").unwrap();
+        env.write_actions(
+            "inbox.actions",
+            &format!("[ ] Delete @2026-04-20 #{deleted_id}\n"),
+        );
+        env.write_actions("work.actions", "");
+        env.write_text(
+            "plans/work/series.ics",
+            &format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:{component}\r\nUID:legacy-series@example.com\r\nSUMMARY:Series\r\nDTSTART:20370105T100000Z\r\nRRULE:FREQ=DAILY\r\nEND:{component}\r\nEND:VCALENDAR\r\n"
+            ),
+        );
+        env.command().args(["sync", "calendar"]).assert().success();
+        let work_path = env.data_dir.join("charters/work.actions");
+        let work_before = std::fs::read(&work_path).unwrap();
+        let work = parse_actions(std::str::from_utf8(&work_before).unwrap()).unwrap();
+        assert_eq!(work.len(), 1);
+        let occurrence_id = work[0].id;
+        let sidecar = parse_sidecar(
+            &std::fs::read_to_string(env.data_dir.join("charters/.work.json")).unwrap(),
+        )
+        .unwrap();
+        let link = sidecar.actions[&occurrence_id.to_string()]
+            .plan
+            .as_ref()
+            .unwrap();
+        assert_eq!(link.uid, "legacy-series@example.com");
+        assert!(link.occurrence_key.is_some());
+
+        // Emulate legacy history: only the occurrence's schedule bases survive,
+        // with neither a store UID nor a master entry keyed by the Plan ID.
+        let plans = env.data_dir.join("plans");
+        let mut store = read_plans_sync_store(&env.data_dir, &plans).unwrap();
+        assert!(store.actions.contains_key(&occurrence_id));
+        store
+            .actions
+            .retain(|id, _| *id == occurrence_id || *id == deleted_id);
+        store.actions.get_mut(&occurrence_id).unwrap().remove("uid");
+        std::fs::write(
+            env.data_dir.join("sync/plans.json"),
+            serde_json::to_vec_pretty(&store).unwrap(),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(plans.join("inbox")).unwrap();
+        std::fs::create_dir_all(plans.join("inbox")).unwrap();
+        let before = snapshot_tree(&env.data_dir);
+        env.command()
+            .args(["sync", "calendar", "--dry-run"])
+            .assert()
+            .success()
+            .stdout(contains("unscheduled"));
+        assert_eq!(snapshot_tree(&env.data_dir), before);
+        env.command().args(["sync", "calendar"]).assert().success();
+        assert_eq!(std::fs::read(&work_path).unwrap(), work_before);
+        assert!(plans.join("work/series.ics").exists());
+        let inbox = parse_actions(
+            &std::fs::read_to_string(env.data_dir.join("charters/inbox.actions")).unwrap(),
+        )
+        .unwrap();
+        assert!(inbox[0].planned.is_none());
+    }
+}
+
+#[test]
 fn habit_only_history_also_refuses_an_emptied_calendar_without_lowering_steps() {
     let env = TestEnv::new();
     env.write_actions("next.habits.actions", "[=] Review @2026-11-09 R:FREQ=DAILY;COUNT=3 #01951111-0000-7000-8000-000000000091\n  >[ ] Keep step #01951111-0000-7000-8000-000000000092\n");

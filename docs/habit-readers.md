@@ -135,12 +135,16 @@ native lineage, not discovery or lowering of Habit/template rows. Additional
 identity through DATE/floating/UTC moves, retained future edits, Action-UUID
 conflict resolution, dry runs and stable replay.
 
-The 2026-12-05 calendar refusal audit adds sync-store map lookups only: it uses
-already loaded Action/Habit ownership and Plan UIDs to recognize populated
-collections with history. No new file discovery or Habit-to-Action lowering is
-introduced. `calendar_collection_loss` covers unchanged local bytes on refusal,
-first publication, last-event deletion among populated sibling collections,
-forced deletion, and moving an Action without losing its old projection.
+The 2026-12-05 calendar refusal audit uses already loaded sync-store UIDs and
+persisted occurrence links of synced Actions to recognize observed events with
+history, including legacy recurrence keyed by UID-derived Plan IDs. Current
+Action/Habit charter ownership is not evidence of a surviving synced event.
+No new file discovery or Habit-to-Action lowering is introduced.
+`calendar_collection_loss` covers unchanged local bytes on refusal, first
+publication, last-event deletion among populated sibling collections, forced
+deletion, moving an Action without losing its old projection, refusal when a
+moved Action's collection holds only a never-synced event, and legacy recurring
+history with only an occurrence link and no store UID.
 
 ## Guard and evidence
 

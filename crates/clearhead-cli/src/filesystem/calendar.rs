@@ -11,8 +11,8 @@ use clearhead_core::domain::{ActionState, DomainModel};
 use clearhead_core::workspace::OccurrenceOp;
 use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
-    ICSPlan, PlanActionProjection, parse_ics, render_occurrence_deviation,
-    render_plan_resource_with_component,
+    ICSPlan, PlanActionProjection, calendar_component_uids, parse_ics, plan_id_from_ics_uid,
+    render_occurrence_deviation, render_plan_resource_with_component,
 };
 use clearhead_core::workspace::calendar::plans::{
     infer_plan_charter_name_for_workspace, infer_plan_parent_for_workspace,
@@ -259,15 +259,12 @@ fn prepare_calendar_sync(
     let store_location = ResourceLocation::workspace(store_path);
     let store_expected = expected_resource(&mounts, &store_location)?;
     let store = read_plans_sync_store(workspace_root, &plans_root)?;
-    let observed_collections = observation
-        .resources
-        .iter()
-        .filter_map(|resource| resource.relative_path.parent())
-        .collect::<HashSet<_>>();
-    // The store has no collection paths. Recognize history both by current
-    // ownership and by UID, so moving an Action in plaintext cannot hide its
-    // still-present projection in the old collection.
-    let historied_uids = store
+    // The store has no collection paths. History evidence is store UIDs plus
+    // persisted occurrence links of synced Actions (legacy recurrence may only
+    // store schedule bases). Only a matching observed event proves synced data
+    // survived, never current charter ownership. Legacy master history and
+    // occurrence links identify events by the Plan ID derived from their UID.
+    let mut historied_uids = store
         .actions
         .iter()
         .flat_map(|(id, fields)| {
@@ -279,23 +276,29 @@ fn prepare_calendar_sync(
             )
         })
         .collect::<HashSet<_>>();
-    let populated_history = workspace.charters.iter().any(|charter| {
-        observed_collections.contains(charter.plans_dir.as_path())
-            && (charter
-                .actions
+    historied_uids.extend(
+        occurrence_links(
+            workspace
+                .charters
                 .iter()
-                .any(|action| store.actions.contains_key(&action.action.id))
-                || charter
-                    .habits
-                    .iter()
-                    .any(|habit| store.actions.contains_key(&habit.definition.id))
-                || charter.plans.iter().any(|plan| {
-                    plan.plan
-                        .external_id
-                        .as_ref()
-                        .is_some_and(|uid| historied_uids.contains(uid))
-                }))
-    });
+                .flat_map(|charter| charter.actions.iter().map(|action| &action.action)),
+        )
+        .into_iter()
+        .filter(|(id, _)| store.actions.contains_key(id))
+        .map(|(_, (plan_id, _))| plan_id.to_string()),
+    );
+    let mut populated_history = false;
+    for resource in &observation.resources {
+        let source = std::str::from_utf8(&resource.bytes)
+            .map_err(|error| WorkspaceError::Parse(error.to_string()))?;
+        if calendar_component_uids(source)?.iter().any(|uid| {
+            historied_uids.contains(uid)
+                || historied_uids.contains(&plan_id_from_ics_uid(uid).to_string())
+        }) {
+            populated_history = true;
+            break;
+        }
+    }
     if !options.force_delete && !store.actions.is_empty() && !populated_history {
         return Err(WorkspaceError::Actions(
             "sync calendar refused: plans vdir is missing or every collection with sync history is empty; restore the calendar or use --force-delete to accept these deletions".into(),
