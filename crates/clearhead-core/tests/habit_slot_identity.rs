@@ -6,6 +6,29 @@ use uuid::Uuid;
 const HABIT: &str = "01951111-cfa6-718d-b303-d7107f4005b4";
 
 #[test]
+fn matrix_uses_requested_local_zone() {
+    use chrono::{Local, Offset, TimeZone, Utc};
+
+    // Only the gate's TZ matrix supplies this independent expectation. Ordinary
+    // cargo test runs retain the repository's Pacific snapshot pin.
+    let Ok(expected) = std::env::var("CLEARHEAD_TEST_TZ") else {
+        return;
+    };
+    let zone: chrono_tz::Tz = expected.parse().unwrap();
+    assert_eq!(std::env::var("TZ").unwrap(), expected);
+    // Check chrono's actual local offsets, not just the environment label,
+    // in both winter and summer so the Pacific DST rule is exercised too.
+    for month in [1, 7] {
+        let instant = Utc.with_ymd_and_hms(2026, month, 15, 12, 0, 0).unwrap();
+        assert_eq!(
+            instant.with_timezone(&Local).offset().fix(),
+            instant.with_timezone(&zone).offset().fix(),
+            "local zone must be {expected} in month {month}"
+        );
+    }
+}
+
+#[test]
 fn habit_slot_identity_precision_and_offset_vectors() {
     for (frame, source, expected) in [
         (SlotFrame::Date, "20261026", "D:2026-10-26"),
