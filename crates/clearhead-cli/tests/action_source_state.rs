@@ -103,12 +103,12 @@ fn explicit_ids_still_report_wrong_source_state() {
         &format!("[x] Water plants %2026-10-01T10:00 #{CLOSED}\n[ ] Water plants #{OPEN}\n"),
     );
     env.command()
-        .args(["complete", "action", CLOSED])
+        .args(["complete", "action", &format!("#{CLOSED}")])
         .assert()
         .failure()
         .stdout(predicate::str::contains("already-closed"));
     env.command()
-        .args(["reopen", "action", OPEN])
+        .args(["reopen", "action", &format!("#{OPEN}")])
         .assert()
         .failure()
         .stdout(predicate::str::contains("already-open"));

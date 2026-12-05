@@ -19,9 +19,6 @@
 //! Frontmatter fields have a separate rule: charter parents and objective
 //! references also accept a complete bare UUID, not a bare UUID prefix.
 
-#[doc(hidden)]
-pub mod legacy;
-
 use crate::domain::{Action, Charter, DomainModel, Objective, Plan};
 use crate::workspace::MarkdownCharter;
 use std::fmt;
@@ -164,6 +161,98 @@ pub fn select_reference_where<T: ReferenceEntity>(
     select_reference_by(items, input, predicate, match_entity_reference)
 }
 
+/// Select a command argument's target among candidates accepted by `predicate`.
+///
+/// Arguments follow the reference syntax: `#` references and `urn:uuid:` IRIs
+/// match UUIDs, bare arguments match aliases. A malformed UUID reference is an
+/// [`ReferenceErrorKind::InvalidSyntax`] error. A bare argument that matches no
+/// alias but a UUID is a [`ReferenceErrorKind::NotFound`] error whose message
+/// suggests the quoted `#` form. Otherwise nothing found is `Ok(NotFound)`, so
+/// a caller may fall back to a search that is not reference resolution.
+pub fn select_argument_reference_where<T: ReferenceEntity>(
+    items: &[T],
+    input: &str,
+    predicate: impl Fn(&T) -> bool,
+) -> Result<ReferenceSelection, ReferenceError> {
+    let input = input.trim();
+    check_uuid_reference_syntax(input)?;
+    let selection = select_reference_where(items, input, &predicate);
+    if selection == ReferenceSelection::NotFound {
+        let candidates = items.iter().filter(|item| predicate(item));
+        if let Some(hint) = bare_uuid_hint(candidates, input) {
+            return Err(ReferenceError::not_found(format!(
+                "Nothing matches '{input}'. {hint}"
+            )));
+        }
+    }
+    Ok(selection)
+}
+
+/// [`select_argument_reference_where`] over every candidate.
+pub fn select_argument_reference<T: ReferenceEntity>(
+    items: &[T],
+    input: &str,
+) -> Result<ReferenceSelection, ReferenceError> {
+    select_argument_reference_where(items, input, |_| true)
+}
+
+/// Require a well-formed UUID reference, for an argument naming an entity
+/// that has no alias (a Plan). A bare argument is an error that suggests the
+/// quoted `#` form.
+pub fn require_uuid_reference(input: &str) -> Result<(), ReferenceError> {
+    let input = input.trim();
+    check_uuid_reference_syntax(input)?;
+    if is_uuid_reference_syntax(input) {
+        return Ok(());
+    }
+    Err(ReferenceError::invalid_syntax(format!(
+        "'{input}' is not a UUID reference, and Plans have no alias. Write '#{input}', \
+         quoted because # starts a shell comment, or urn:uuid:<full uuid>"
+    )))
+}
+
+/// Explain that a bare argument matching no alias matches UUIDs instead.
+///
+/// Returns `None` unless `input` is a bare full UUID or 4–32 hex digits that
+/// prefix at least one candidate's UUID.
+fn bare_uuid_hint<T: ReferenceEntity>(
+    candidates: impl IntoIterator<Item = T>,
+    input: &str,
+) -> Option<String> {
+    if is_uuid_reference_syntax(input) {
+        return None;
+    }
+    let prefix = match Uuid::parse_str(input) {
+        Ok(id) => id.simple().to_string(),
+        Err(_)
+            if (4..=32).contains(&input.len()) && input.bytes().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            input.to_ascii_lowercase()
+        }
+        Err(_) => return None,
+    };
+    let ids: Vec<Uuid> = candidates
+        .into_iter()
+        .map(|candidate| candidate.reference_id())
+        .filter(|id| id.simple().to_string().starts_with(&prefix))
+        .collect();
+    let urn = match ids.as_slice() {
+        [] => return None,
+        [id] => format!(", or as urn:uuid:{id}, which needs no quotes"),
+        _ => String::new(),
+    };
+    let listed = ids
+        .iter()
+        .map(Uuid::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "A bare argument is an alias, and '{input}' matches no alias but the UUID of {listed}. \
+         Write a UUID reference with the # sigil, quoted because # starts a shell comment: \
+         '#{input}'{urn}"
+    ))
+}
+
 /// Select a frontmatter field's target, also accepting a complete bare UUID.
 pub(crate) fn select_frontmatter_reference<T: ReferenceEntity>(
     items: &[T],
@@ -222,7 +311,11 @@ fn select_reference_by<T: ReferenceEntity>(
 /// A `#` sigil is required for both full UUIDs and prefixes of 4–32 contiguous
 /// hex digits. Matching ignores ASCII case; bare UUID-shaped aliases do not match.
 pub fn match_uuid_reference(id: Uuid, input: &str) -> Option<ReferenceMatch> {
-    let input = uuid_reference_value(input.trim())?;
+    let input = input.trim();
+    let input = match strip_urn_uuid(input) {
+        Some(value) => urn_uuid_value(value)?,
+        None => uuid_reference_value(input)?,
+    };
     if let Ok(parsed) = Uuid::parse_str(input) {
         return (parsed == id).then_some(ReferenceMatch::FullUuid);
     }
@@ -231,6 +324,56 @@ pub fn match_uuid_reference(id: Uuid, input: &str) -> Option<ReferenceMatch> {
         .to_string()
         .starts_with(&input.to_ascii_lowercase())
         .then_some(ReferenceMatch::ShortUuid)
+}
+
+/// The `urn:uuid:` IRI scheme, matched ignoring ASCII case.
+const URN_UUID: &str = "urn:uuid:";
+
+/// Return what follows a `urn:uuid:` scheme, if `input` starts with one.
+fn strip_urn_uuid(input: &str) -> Option<&str> {
+    input
+        .get(..URN_UUID.len())
+        .filter(|scheme| scheme.eq_ignore_ascii_case(URN_UUID))
+        .map(|_| &input[URN_UUID.len()..])
+}
+
+/// A `urn:uuid:` IRI names a full hyphenated UUID; it takes no prefixes.
+fn urn_uuid_value(value: &str) -> Option<&str> {
+    (value.len() == 36 && Uuid::parse_str(value).is_ok()).then_some(value)
+}
+
+/// Whether a command argument names a UUID: a UUID reference (`#`, or
+/// `urn:uuid:` in any ASCII case, well-formed or not) or a complete bare UUID.
+///
+/// A caller that falls back to a name search when
+/// [`select_argument_reference_where`] finds nothing must not search for such
+/// an argument: a UUID that names nothing is not found, never a near match.
+pub fn is_uuid_argument(input: &str) -> bool {
+    let input = input.trim();
+    is_uuid_reference_syntax(input) || Uuid::parse_str(input).is_ok()
+}
+
+/// Whether `input` is written as a UUID reference (`#` or `urn:uuid:`),
+/// well-formed or not.
+fn is_uuid_reference_syntax(input: &str) -> bool {
+    input.starts_with('#') || strip_urn_uuid(input).is_some()
+}
+
+/// Reject a malformed `#` reference or a `urn:uuid:` IRI without a full UUID.
+fn check_uuid_reference_syntax(input: &str) -> Result<(), ReferenceError> {
+    if let Some(value) = strip_urn_uuid(input) {
+        if urn_uuid_value(value).is_none() {
+            return Err(ReferenceError::invalid_syntax(format!(
+                "'{input}': a urn:uuid: reference takes a full UUID, not a prefix; \
+                 use the quoted '#' form for a prefix"
+            )));
+        }
+    } else if input.starts_with('#') && uuid_reference_value(input).is_none() {
+        return Err(ReferenceError::invalid_syntax(
+            "UUID reference requires # followed by a full UUID or at least four hex digits",
+        ));
+    }
+    Ok(())
 }
 
 /// Return the value of a syntactically valid, sigil-marked UUID reference.
@@ -252,7 +395,7 @@ pub fn match_entity_reference(
     input: &str,
 ) -> Option<ReferenceMatch> {
     let input = input.trim();
-    if input.starts_with('#') {
+    if is_uuid_reference_syntax(input) {
         return match_uuid_reference(id, input);
     }
 
@@ -654,17 +797,13 @@ fn split_segments(path: &str) -> Result<Vec<&str>, ReferenceError> {
         return Err(ReferenceError::invalid_syntax("Reference path is empty"));
     }
     for segment in &segments {
-        if segment.starts_with('#') {
+        if is_uuid_reference_syntax(segment) {
             if path.contains('/') {
                 return Err(ReferenceError::invalid_syntax(
                     "A UUID reference must stand alone, not in a path",
                 ));
             }
-            if uuid_reference_value(segment).is_none() {
-                return Err(ReferenceError::invalid_syntax(
-                    "UUID reference requires # followed by a full UUID or at least four hex digits",
-                ));
-            }
+            check_uuid_reference_syntax(segment)?;
         }
     }
     Ok(segments)
@@ -697,10 +836,11 @@ fn resolve_unscoped_single(
     );
 
     match select_reference(&candidates, segment) {
-        ReferenceSelection::NotFound => Err(ReferenceError::not_found(format!(
-            "No entity matches reference '{}'",
-            segment
-        ))),
+        ReferenceSelection::NotFound => Err(not_found_with_hint(
+            format!("No entity matches reference '{segment}'"),
+            &candidates,
+            segment,
+        )),
         ReferenceSelection::Unique { index, .. } => match candidates[index] {
             ScopedCandidate::Charter(charter) => Ok(ReferenceTarget::Charter(charter.id)),
             ScopedCandidate::Plan(plan) => Ok(ReferenceTarget::Plan(plan.id)),
@@ -713,15 +853,28 @@ fn resolve_unscoped_single(
     }
 }
 
+/// A not-found error, with the quoted `#` hint when `segment` is a bare UUID prefix.
+fn not_found_with_hint<T: ReferenceEntity>(
+    message: String,
+    candidates: &[T],
+    segment: &str,
+) -> ReferenceError {
+    match bare_uuid_hint(candidates, segment) {
+        Some(hint) => ReferenceError::not_found(format!("{message}. {hint}")),
+        None => ReferenceError::not_found(message),
+    }
+}
+
 fn resolve_charter_global(
     model: &DomainModel,
     segment: &str,
 ) -> Result<ReferenceTarget, ReferenceError> {
     match select_reference(&model.charters, segment) {
-        ReferenceSelection::NotFound => Err(ReferenceError::not_found(format!(
-            "No charter matches reference '{}'",
-            segment
-        ))),
+        ReferenceSelection::NotFound => Err(not_found_with_hint(
+            format!("No charter matches reference '{segment}'"),
+            &model.charters,
+            segment,
+        )),
         ReferenceSelection::Unique { index, .. } => {
             Ok(ReferenceTarget::Charter(model.charters[index].id))
         }
@@ -743,10 +896,11 @@ fn resolve_plan_global(
         .collect();
 
     match select_reference(&candidates, segment) {
-        ReferenceSelection::NotFound => Err(ReferenceError::not_found(format!(
-            "No plan matches reference '{}'",
-            segment
-        ))),
+        ReferenceSelection::NotFound => Err(not_found_with_hint(
+            format!("No plan matches reference '{segment}'"),
+            &candidates,
+            segment,
+        )),
         ReferenceSelection::Unique { index, .. } => Ok(ReferenceTarget::Plan(candidates[index].id)),
         ReferenceSelection::Ambiguous { .. } => Err(ReferenceError::ambiguous(format!(
             "Ambiguous plan reference '{}'; use a longer UUID prefix",
@@ -768,10 +922,11 @@ fn resolve_action_global(
         .collect();
 
     match select_reference(&candidates, segment) {
-        ReferenceSelection::NotFound => Err(ReferenceError::not_found(format!(
-            "No action matches reference '{}'",
-            segment
-        ))),
+        ReferenceSelection::NotFound => Err(not_found_with_hint(
+            format!("No action matches reference '{segment}'"),
+            &candidates,
+            segment,
+        )),
         ReferenceSelection::Unique { index, .. } => {
             Ok(ReferenceTarget::Action(candidates[index].id))
         }
@@ -949,6 +1104,35 @@ pub fn resolve_reference_in_workspaces(
         "No match for '{}' in any workspace",
         trimmed
     )))
+}
+
+/// Whether a command argument is written as an alias path: a `/` between
+/// segments, as in `work/task`. A leading or trailing `/` alone is not a path.
+pub fn is_argument_path(input: &str) -> bool {
+    input.trim().trim_matches('/').contains('/')
+}
+
+/// Resolve a command argument written as an alias path, such as `work/task`.
+///
+/// Returns `Ok(None)` for an argument that is not a path (no `/` between
+/// segments), which [`select_argument_reference_where`] reads, and for a path
+/// that matches nothing, so a caller may still run a search that is not
+/// reference resolution. A path is resolved by
+/// [`resolve_reference_in_workspaces`], through the charter hierarchy;
+/// ambiguity and malformed syntax are errors. Map the target to its
+/// `urn:uuid:` form to select it among a command's candidates.
+pub fn resolve_argument_path(
+    workspaces: &[(&str, &DomainModel)],
+    input: &str,
+) -> Result<Option<ReferenceTarget>, ReferenceError> {
+    if !is_argument_path(input) {
+        return Ok(None);
+    }
+    match resolve_reference_in_workspaces(workspaces, input, &ReferenceOptions::default()) {
+        Ok((_, target)) => Ok(Some(target)),
+        Err(error) if error.kind() == ReferenceErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

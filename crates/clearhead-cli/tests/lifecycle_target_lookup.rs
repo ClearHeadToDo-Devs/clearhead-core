@@ -33,7 +33,7 @@ fn snapshot(env: &TestEnv) -> Vec<(Vec<u8>, std::time::SystemTime)> {
 fn command(env: &TestEnv, verb: &str) -> assert_cmd::Command {
     let mut command = env.command();
     command
-        .args([verb, "action", ROOT, "--file"])
+        .args([verb, "action", &format!("#{ROOT}"), "--file"])
         .arg(env.data_dir.join("charters/work.actions"));
     command
 }
@@ -166,7 +166,7 @@ fn archived_close_cascade_is_noop_only_when_outcome_already_holds() {
                     );
                     let before = snapshot(&env);
                     let mut cmd = env.command();
-                    cmd.args([verb, "action", ROOT, "--cascade"]);
+                    cmd.args([verb, "action", &format!("#{ROOT}"), "--cascade"]);
                     if explicit_file {
                         cmd.arg("--file")
                             .arg(env.data_dir.join("charters/work.actions"));

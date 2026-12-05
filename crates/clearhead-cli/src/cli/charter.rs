@@ -382,8 +382,17 @@ pub fn resolve_charter<'a, T>(charters: &'a [T], query: &str) -> anyhow::Result<
 where
     T: std::borrow::Borrow<Charter> + clearhead_core::ReferenceEntity,
 {
-    let query = query.trim_start_matches('/');
-    match clearhead_core::reference::legacy::select_reference(charters, query) {
+    let query = super::resolver::charter_reference_argument(
+        || {
+            charters
+                .iter()
+                .map(|charter| charter.borrow().clone())
+                .collect()
+        },
+        query.trim_start_matches('/'),
+    )?;
+    let query: &str = &query;
+    match clearhead_core::select_argument_reference(charters, query)? {
         clearhead_core::ReferenceSelection::Unique { index, .. } => {
             Ok(Some(charters[index].borrow()))
         }
@@ -398,6 +407,9 @@ where
                 query,
                 candidates
             )
+        }
+        clearhead_core::ReferenceSelection::NotFound if clearhead_core::is_uuid_argument(query) => {
+            Ok(None)
         }
         clearhead_core::ReferenceSelection::NotFound => {
             let query_lower = query.to_lowercase();
@@ -593,10 +605,10 @@ pub fn archive_charter(
             .clone()
             .unwrap_or_else(|| mc_full.title.clone())
     } else {
-        query
+        let query = query
             .as_deref()
-            .context("Provide a charter name/alias/UUID, --file <path>, or --closed")?
-            .to_string()
+            .context("Provide a charter name/alias/UUID, --file <path>, or --closed")?;
+        super::resolver::reference_argument(ctx, query)?.into_owned()
     };
 
     for (_, ws_dir) in ctx.workspace_dirs() {
@@ -783,6 +795,37 @@ pub fn close_charter(
 mod tests {
     use super::*;
     use clearhead_core::MarkdownCharter;
+
+    #[test]
+    fn missing_uuid_reference_never_title_searches() {
+        let ghost = uuid::Uuid::now_v7();
+        let title = format!("Notes on #{ghost} and URN:UUID:{ghost}");
+        let queries = [
+            format!("#{ghost}"),
+            format!("urn:uuid:{ghost}"),
+            format!("URN:UUID:{ghost}"),
+            ghost.to_string(),
+        ];
+        let decoy = Charter {
+            title,
+            ..Default::default()
+        };
+        let markdown = vec![MarkdownCharter::from(decoy.clone())];
+        for query in queries {
+            assert!(
+                resolve_charter(std::slice::from_ref(&decoy), &query)
+                    .unwrap()
+                    .is_none(),
+                "{query}"
+            );
+            assert!(
+                crate::cli::action::resolve_markdown_charter(&markdown, &query)
+                    .unwrap()
+                    .is_none(),
+                "{query}"
+            );
+        }
+    }
 
     #[test]
     fn hierarchical_table_keeps_ambiguous_children_as_roots() {

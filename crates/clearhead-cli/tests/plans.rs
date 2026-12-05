@@ -1084,7 +1084,7 @@ fn test_sync_calendar_conflict_can_be_resolved_for_one_action() {
             "--conflict",
             "calendar",
             "--action",
-            "019baa",
+            "#019baa",
         ])
         .assert()
         .code(2)

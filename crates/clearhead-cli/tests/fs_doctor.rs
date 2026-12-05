@@ -223,11 +223,9 @@ fn doctor_warns_about_a_new_charter_with_open_actions() {
         .expect("New charter with an open action should warn");
     assert!(finding.message.contains("Someday"));
     assert!(finding.message.contains("1 open action"));
-    assert!(
-        finding.message.contains(
-            "clearhead update charter 01951111-0000-7000-0000-000000000031 --state active"
-        )
-    );
+    assert!(finding.message.contains(
+        "clearhead update charter urn:uuid:01951111-0000-7000-0000-000000000031 --state active"
+    ));
 }
 
 #[test]

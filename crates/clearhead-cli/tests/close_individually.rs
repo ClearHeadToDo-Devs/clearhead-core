@@ -34,7 +34,7 @@ fn setup(root: &str, child: &str) -> TestEnv {
 fn run(env: &TestEnv, verb: &str, id: &str, flags: &[&str]) -> Value {
     let output = env
         .command()
-        .args([verb, "action", id, "--file"])
+        .args([verb, "action", &format!("#{id}"), "--file"])
         .arg(env.data_dir.join("charters/work.actions"))
         .args(flags)
         .assert()
@@ -207,7 +207,7 @@ fn single_verbs_and_update_refuse_closed_active_target() {
         let env = setup(state, "[ ]");
         for verb in ["complete", "cancel", "update"] {
             let mut cmd = env.command();
-            cmd.args([verb, "action", ROOT, "--file"])
+            cmd.args([verb, "action", &format!("#{ROOT}"), "--file"])
                 .arg(env.data_dir.join("charters/work.actions"));
             if verb == "update" {
                 cmd.args(["--name", "Do not rename"]);
@@ -292,7 +292,7 @@ fn storage_moves_distinguish_already_stored_roots_from_missing_ids() {
     run(&env, "complete", GRAND, &[]);
     for explicit_file in [false, true] {
         let mut command = env.command();
-        command.args(["unarchive", "action", ROOT]);
+        command.args(["unarchive", "action", &format!("#{ROOT}")]);
         if explicit_file {
             command
                 .arg("--file")
@@ -306,7 +306,7 @@ fn storage_moves_distinguish_already_stored_roots_from_missing_ids() {
     run(&env, "archive", ROOT, &[]);
     for explicit_file in [false, true] {
         let mut command = env.command();
-        command.args(["archive", "action", ROOT]);
+        command.args(["archive", "action", &format!("#{ROOT}")]);
         if explicit_file {
             command
                 .arg("--file")
@@ -319,7 +319,7 @@ fn storage_moves_distinguish_already_stored_roots_from_missing_ids() {
     }
     for verb in ["archive", "unarchive"] {
         env.command()
-            .args([verb, "action", "01951111-0000-7000-8000-000000000099"])
+            .args([verb, "action", "#01951111-0000-7000-8000-000000000099"])
             .assert()
             .failure()
             .stderr(
@@ -424,7 +424,7 @@ fn archive_and_unarchive_children_name_root_and_reopen_archived_refuses_cleanly(
     let env = setup("[x]", "[x]");
     run(&env, "complete", GRAND, &[]);
     env.command()
-        .args(["archive", "action", CHILD])
+        .args(["archive", "action", &format!("#{CHILD}")])
         .assert()
         .failure()
         .stderr(predicate::str::contains(ROOT));
@@ -436,7 +436,7 @@ fn archive_and_unarchive_children_name_root_and_reopen_archived_refuses_cleanly(
     ] {
         let assertion = env
             .command()
-            .args([verb, "action", CHILD])
+            .args([verb, "action", &format!("#{CHILD}")])
             .args(flags)
             .assert()
             .failure();
@@ -551,7 +551,7 @@ fn occurrence_closed_in_place_keeps_plan_link_through_archive() {
     assert_eq!(record["plan_uid"], "run@example.com");
     assert!(record["occurrence_key"].is_string());
     env.command()
-        .args(["archive", "action", &token.id.to_string()])
+        .args(["archive", "action", &format!("#{}", token.id)])
         .assert()
         .success();
     let moved: Value = serde_json::from_slice(
@@ -577,7 +577,7 @@ fn unarchive_reopen_flags_are_composable() {
         let before = active(&env);
         run(&env, "archive", ROOT, &[]);
         env.command()
-            .args(["unarchive", "action", ROOT, "--cascade"])
+            .args(["unarchive", "action", &format!("#{ROOT}"), "--cascade"])
             .assert()
             .failure();
         let flags = if cascade {

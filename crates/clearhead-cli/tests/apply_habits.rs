@@ -23,7 +23,7 @@ fn occurrence_on(date: &str) -> Uuid {
 }
 
 fn complete_and_archive(env: &TestEnv, id: Uuid) {
-    let id = id.to_string();
+    let id = format!("#{id}");
     env.command()
         .args(["complete", "action", &id, "--cascade"])
         .assert()
@@ -204,7 +204,7 @@ fn habit_rule_history_preserves_live_and_archived_occurrences_after_edits() {
         .args([
             "update",
             "action",
-            &live_id.to_string(),
+            &format!("#{live_id}"),
             "--state",
             "in-progress",
         ])

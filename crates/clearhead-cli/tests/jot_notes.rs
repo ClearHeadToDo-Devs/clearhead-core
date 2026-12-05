@@ -49,11 +49,14 @@ fn work(env: &common::TestEnv) {
 fn jot_reaches_an_action_by_id_prefix_and_alias() {
     let env = common::TestEnv::new();
     work(&env);
-    jot(&env, &[ACTION, "by id"]);
-    jot(&env, &[&ACTION[..13], "by prefix"]);
+    jot(&env, &[&format!("#{ACTION}"), "by id"]);
+    jot(
+        &env,
+        &[&format!("#{}", &ACTION.replace('-', "")[..12]), "by prefix"],
+    );
     jot(&env, &["quiet", "by alias"]);
 
-    let texts: Vec<Value> = notes(&env, ACTION)
+    let texts: Vec<Value> = notes(&env, &format!("#{ACTION}"))
         .as_array()
         .unwrap()
         .iter()
@@ -72,8 +75,11 @@ fn jot_reaches_a_habit_and_a_charter() {
     jot(&env, &["daily", "habit note"]);
     jot(&env, &["work", "charter note"]);
 
-    assert_eq!(notes(&env, HABIT)[0]["text"], "habit note");
-    assert_eq!(notes(&env, CHARTER)[0]["text"], "charter note");
+    assert_eq!(notes(&env, &format!("#{HABIT}"))[0]["text"], "habit note");
+    assert_eq!(
+        notes(&env, &format!("#{CHARTER}"))[0]["text"],
+        "charter note"
+    );
 }
 
 #[test]
@@ -82,7 +88,10 @@ fn jot_charter_matches_the_title() {
     work(&env);
     jot(&env, &["charter", "work things", "found by title"]);
 
-    assert_eq!(notes(&env, CHARTER)[0]["text"], "found by title");
+    assert_eq!(
+        notes(&env, &format!("#{CHARTER}"))[0]["text"],
+        "found by title"
+    );
 }
 
 #[test]
@@ -96,22 +105,25 @@ fn jot_reaches_closed_and_archived_entities() {
         "done.completed.actions",
         &format!("[x] Finished #{ACTION}\n"),
     );
-    jot(&env, &[ACTION, "while closed"]);
+    jot(&env, &[&format!("#{ACTION}"), "while closed"]);
     clearhead(&env)
         .args(["archive", "charter", "done"])
         .assert()
         .success();
-    jot(&env, &[ACTION, "after archive"]);
-    jot(&env, &[CHARTER, "charter after archive"]);
+    jot(&env, &[&format!("#{ACTION}"), "after archive"]);
+    jot(&env, &[&format!("#{CHARTER}"), "charter after archive"]);
 
-    let texts: Vec<Value> = notes(&env, ACTION)
+    let texts: Vec<Value> = notes(&env, &format!("#{ACTION}"))
         .as_array()
         .unwrap()
         .iter()
         .map(|note| note["text"].clone())
         .collect();
     assert_eq!(texts, vec![json!("while closed"), json!("after archive")]);
-    assert_eq!(notes(&env, CHARTER)[0]["text"], "charter after archive");
+    assert_eq!(
+        notes(&env, &format!("#{CHARTER}"))[0]["text"],
+        "charter after archive"
+    );
 }
 
 #[test]
@@ -151,7 +163,7 @@ fn by_resolves_flag_then_env_then_config_then_login() {
         .assert()
         .success();
 
-    let by: Vec<Value> = notes(&env, ACTION)
+    let by: Vec<Value> = notes(&env, &format!("#{ACTION}"))
         .as_array()
         .unwrap()
         .iter()
@@ -189,7 +201,7 @@ fn at_backdates_a_note_and_keeps_the_sidecar_in_time_order() {
         &stored[..2],
         ["2026-09-17T00:00:00Z", "2026-09-17T23:28:00-07:00"]
     );
-    assert_eq!(notes(&env, CHARTER)[2]["text"], "now");
+    assert_eq!(notes(&env, &format!("#{CHARTER}"))[2]["text"], "now");
 }
 
 #[test]
@@ -207,7 +219,7 @@ fn no_by_records_no_author() {
     let env = common::TestEnv::new();
     work(&env);
     jot(&env, &["work", "unknown writer", "--no-by"]);
-    assert!(notes(&env, CHARTER)[0].get("by").is_none());
+    assert!(notes(&env, &format!("#{CHARTER}"))[0].get("by").is_none());
 }
 
 #[test]
@@ -233,7 +245,7 @@ fn dry_run_writes_nothing() {
         .assert()
         .success()
         .stdout(predicate::str::contains("preview me"));
-    assert_eq!(notes(&env, ACTION), json!([]));
+    assert_eq!(notes(&env, &format!("#{ACTION}")), json!([]));
 }
 
 #[test]
@@ -248,7 +260,7 @@ fn doctor_finds_every_jotted_note_where_it_belongs() {
         "quiet",
         "daily",
         "work",
-        "019f733d-4700-7000-8000-000000000004",
+        "#019f733d-4700-7000-8000-000000000004",
     ] {
         jot(&env, &[reference, "note"]);
     }
@@ -291,6 +303,9 @@ fn jot_stamps_an_rfc3339_time_with_an_offset() {
     work(&env);
     jot(&env, &["quiet", "stamped"]);
 
-    let at = notes(&env, ACTION)[0]["at"].as_str().unwrap().to_string();
+    let at = notes(&env, &format!("#{ACTION}"))[0]["at"]
+        .as_str()
+        .unwrap()
+        .to_string();
     chrono::DateTime::parse_from_rfc3339(&at).expect("an RFC 3339 instant with an offset");
 }

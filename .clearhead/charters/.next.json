@@ -1,5 +1,5 @@
 {
-  "$schema": "https://clearhead.dev/schemas/v0.8.0/charter_metadata.schema.json",
+  "$schema": "https://clearhead.dev/schemas/v0.10.0/charter_metadata.schema.json",
   "actions": {
     "019d573f-95fd-7e93-a1ac-78dbec9be4b8": {
       "created": "2026-04-04T06:47:00Z"
@@ -276,6 +276,13 @@
         "at": "2026-12-05T04:38:15Z",
         "by": "agent:claude",
         "text": "Landed 2026-12-05 as run curr4 (agent/20261129-224741) past agent-land's test lock, Darrion's call (=curr4-test-lock). Later commits 1981aa1, 182c734, ea96b6f touched locked test files only to add or move tests; 182c734 changes no test. Facilitator gate on main + curr4 + calendar-e2e with specifications v0.10.0 beside it: all checks passed."
+      }
+    ],
+    "01a24585-9037-7841-9c2e-3310714014c0": [
+      {
+        "at": "2026-12-05T10:32:41Z",
+        "by": "agent:claude",
+        "text": "Run 20261205-102125 (agent:claude) stopped at its spend cap. Committed in clearhead-core 71791fa: core select_argument_reference[_where] (validates # and urn:uuid: syntax, bare UUID-prefix NotFound error with the quoted '#' hint and urn:uuid:<id>), require_uuid_reference for Plan args, urn:uuid:<full> matching, and hints in resolve_reference. Not committed (needs the run's working tree or a redo): move every reference::legacy caller (CLI action/charter/plan/notes/archive_charter/fast_forward; core filter.rs and calendar reconcile.rs) to the new selector and delete legacy; unique_short_ids FLOOR 4; argparser help (REFERENCE_HELP after_help plus per-arg text); urn:uuid: in the printed 'update charter' hints (doctor.rs, init.rs, action.rs). That migration breaks 55 CLI integration tests in 17 files that pass bare UUIDs as arguments: action_source_state actions apply_habits cancel_history close_individually fast_forward_habit habit_calendar_roundtrip habit_reader_conformance habit_reader_paths jot_notes lifecycle_target_lookup missing_workspace occurrence_close_atomic plans show_notes workspace workspace_role_paths. Each needs '#'/urn:uuid: arguments. Not started: clearhead.nvim callers and doc, platform scripts."
       }
     ],
     "af439c6c-83af-5ba4-aaa9-e15a76ee2230": [

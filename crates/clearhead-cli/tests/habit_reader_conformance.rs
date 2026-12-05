@@ -51,7 +51,7 @@ fn habit_reader_conformance_plain_rule_survives_cli_mutation() {
         .args([
             "update",
             "action",
-            "01951111-0000-7000-8000-000000000010",
+            "#01951111-0000-7000-8000-000000000010",
             "--name",
             "Renamed",
         ])

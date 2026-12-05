@@ -3,6 +3,26 @@ mod cases {
     use super::super::*;
 
     #[test]
+    fn uuid_arguments_are_recognized_by_syntax_in_any_scheme_case() {
+        let id = "01951111-cfa6-718d-b303-d7107f4005b3";
+        for input in [
+            format!("#{id}"),
+            "#0195".to_string(),
+            "#zz".to_string(),
+            format!("urn:uuid:{id}"),
+            format!("URN:UUID:{id}"),
+            format!(" Urn:Uuid:{id} "),
+            "urn:uuid:0195".to_string(),
+            id.to_string(),
+        ] {
+            assert!(is_uuid_argument(&input), "{input}");
+        }
+        for input in ["work", "work/task", "0195", "urn-uuid", "a:work"] {
+            assert!(!is_uuid_argument(input), "{input}");
+        }
+    }
+
+    #[test]
     fn frontmatter_selection_reports_ambiguity_for_archive_candidates() {
         let mut charters: Vec<_> = [
             "01951111-0000-7000-8000-000000000001",
@@ -37,6 +57,133 @@ mod cases {
             );
             charters.reverse();
         }
+    }
+
+    fn argument_charters() -> Vec<Charter> {
+        [
+            ("01951111-cfa6-718d-b303-d7107f4005b3", "home"),
+            ("01952222-0000-7000-8000-000000000002", "work"),
+        ]
+        .into_iter()
+        .map(|(id, alias)| Charter {
+            id: id.parse().unwrap(),
+            alias: Some(alias.into()),
+            ..Default::default()
+        })
+        .collect()
+    }
+
+    #[test]
+    fn urn_uuid_with_a_full_uuid_is_a_uuid_reference() {
+        let id: Uuid = "01951111-cfa6-718d-b303-d7107f4005b3".parse().unwrap();
+        for input in [
+            "urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3",
+            "URN:UUID:01951111-CFA6-718D-B303-D7107F4005B3",
+        ] {
+            assert_eq!(
+                match_entity_reference(id, None, input),
+                Some(ReferenceMatch::FullUuid),
+                "{input}"
+            );
+        }
+        assert_eq!(match_entity_reference(id, None, "urn:uuid:01951111"), None);
+        assert_eq!(
+            select_reference(
+                &argument_charters(),
+                "urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3"
+            ),
+            ReferenceSelection::Unique {
+                index: 0,
+                matched_by: ReferenceMatch::FullUuid
+            }
+        );
+    }
+
+    #[test]
+    fn resolve_reference_accepts_urn_uuid_and_rejects_urn_prefixes() {
+        let model = sample_model();
+        let charter = model.charters[0].id;
+        assert_eq!(
+            resolve_reference(
+                &model,
+                &format!("urn:uuid:{charter}"),
+                &ReferenceOptions::default()
+            )
+            .unwrap(),
+            ReferenceTarget::Charter(charter)
+        );
+        let err = resolve_reference(&model, "urn:uuid:12345678", &ReferenceOptions::default())
+            .unwrap_err();
+        assert_eq!(err.kind(), ReferenceErrorKind::InvalidSyntax);
+        assert!(err.to_string().contains("full UUID"), "{err}");
+    }
+
+    #[test]
+    fn argument_selection_takes_sigil_and_urn_forms_and_aliases() {
+        let charters = argument_charters();
+        for (input, index) in [
+            ("#0195111", 0),
+            ("#01952222-0000-7000-8000-000000000002", 1),
+            ("urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3", 0),
+            ("work", 1),
+        ] {
+            assert!(
+                matches!(
+                    select_argument_reference(&charters, input),
+                    Ok(ReferenceSelection::Unique { index: i, .. }) if i == index
+                ),
+                "{input}"
+            );
+        }
+        assert_eq!(
+            select_argument_reference(&charters, "missing").unwrap(),
+            ReferenceSelection::NotFound
+        );
+    }
+
+    #[test]
+    fn argument_selection_rejects_malformed_uuid_references() {
+        let charters = argument_charters();
+        for input in ["urn:uuid:01951111", "#019", "#0195zz"] {
+            let err = select_argument_reference(&charters, input).unwrap_err();
+            assert_eq!(err.kind(), ReferenceErrorKind::InvalidSyntax, "{input}");
+        }
+    }
+
+    #[test]
+    fn bare_uuid_prefix_argument_errors_with_a_quoted_sigil_hint() {
+        let charters = argument_charters();
+        for input in ["01951111", "01951111-cfa6-718d-b303-d7107f4005b3"] {
+            let err = select_argument_reference(&charters, input).unwrap_err();
+            assert_eq!(err.kind(), ReferenceErrorKind::NotFound, "{input}");
+            let message = err.to_string();
+            assert!(message.contains(&format!("'#{input}'")), "{message}");
+            assert!(message.contains("shell comment"), "{message}");
+            assert!(
+                message.contains("urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3"),
+                "{message}"
+            );
+        }
+        // An all-hex alias still wins: a bare argument is an alias first.
+        let mut aliased = argument_charters();
+        aliased[1].alias = Some("0195".into());
+        assert!(matches!(
+            select_argument_reference(&aliased, "0195"),
+            Ok(ReferenceSelection::Unique { index: 1, .. })
+        ));
+        // A hex word matching no UUID is simply not found.
+        assert_eq!(
+            select_argument_reference(&charters, "beef").unwrap(),
+            ReferenceSelection::NotFound
+        );
+    }
+
+    #[test]
+    fn resolve_reference_not_found_hints_at_a_bare_uuid_prefix() {
+        let model = sample_model();
+        let err = resolve_reference(&model, "12345678", &ReferenceOptions::default()).unwrap_err();
+        assert_eq!(err.kind(), ReferenceErrorKind::NotFound);
+        assert!(err.to_string().contains("'#12345678'"), "{err}");
     }
 
     fn make_plan(id: Uuid, name: &str) -> Plan {
@@ -136,6 +283,42 @@ mod cases {
         let path = format!("#{}", short);
         let target = resolve_reference(&model, &path, &ReferenceOptions::default()).unwrap();
         assert_eq!(target, ReferenceTarget::Plan(plan_id));
+    }
+
+    #[test]
+    fn argument_paths_resolve_through_the_hierarchy() {
+        let mut model = sample_model();
+        let task = Uuid::now_v7();
+        model.charters[1] = Charter {
+            actions: vec![Action {
+                id: task,
+                alias: Some("task".into()),
+                ..Default::default()
+            }],
+            ..model.charters[1].clone()
+        };
+        let workspaces = [("primary", &model)];
+        for path in ["build/obs/task", "/build/obs/task", "a:build/obs/task"] {
+            assert_eq!(
+                resolve_argument_path(&workspaces, path).unwrap(),
+                Some(ReferenceTarget::Action(task)),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            resolve_argument_path(&workspaces, "build/obs").unwrap(),
+            Some(ReferenceTarget::Charter(model.charters[1].id))
+        );
+        // Not a path, or a path that names nothing: the caller decides.
+        for input in ["task", "/task", "obs/", "build/missing", "fix a/b"] {
+            assert_eq!(
+                resolve_argument_path(&workspaces, input).unwrap(),
+                None,
+                "{input}"
+            );
+        }
+        let error = resolve_argument_path(&workspaces, "build/#dead").unwrap_err();
+        assert_eq!(error.kind(), ReferenceErrorKind::InvalidSyntax);
     }
 
     #[test]

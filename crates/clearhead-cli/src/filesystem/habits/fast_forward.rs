@@ -2,7 +2,7 @@ use std::path::Path;
 
 use chrono::{DateTime, FixedOffset};
 use clearhead_core::ReferenceSelection;
-use clearhead_core::reference::legacy::select_reference;
+use clearhead_core::reference::select_argument_reference;
 use clearhead_core::workspace::habit_stamp::{FastForward, StampSource, fast_forward_text_habit};
 
 use super::{
@@ -37,7 +37,9 @@ pub fn fast_forward(
         })
         .collect();
     let roots: Vec<_> = candidates.iter().map(|(_, _, root)| *root).collect();
-    let (path, doc, root) = match select_reference(&roots, reference) {
+    let (path, doc, root) = match select_argument_reference(&roots, reference)
+        .map_err(|error| WorkspaceError::Actions(error.to_string()))?
+    {
         ReferenceSelection::Unique { index, .. } => candidates[index],
         ReferenceSelection::NotFound => {
             return Err(WorkspaceError::Actions(format!(

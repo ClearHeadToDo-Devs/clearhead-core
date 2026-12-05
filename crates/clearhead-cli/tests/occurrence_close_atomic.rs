@@ -47,7 +47,7 @@ fn multiple_occurrences_resolve_once_in_one_ordered_batch() {
         let bytes = fs::read(&plan).unwrap();
         let metadata = fs::metadata(&plan).unwrap().modified().unwrap();
         env.command()
-            .args(["cancel", "action", &token.id.to_string(), "--cascade"])
+            .args(["cancel", "action", &format!("#{}", token.id), "--cascade"])
             .assert()
             .success();
         assert_eq!(fs::read(&plan).unwrap(), bytes);
@@ -74,7 +74,7 @@ fn ordinary_close_cascades_resolve_every_open_occurrence_member() {
             ),
         );
         env.command()
-            .args([verb, "action", root, "--cascade"])
+            .args([verb, "action", &format!("#{root}"), "--cascade"])
             .assert()
             .success();
         let after = read_actions(&path).unwrap();

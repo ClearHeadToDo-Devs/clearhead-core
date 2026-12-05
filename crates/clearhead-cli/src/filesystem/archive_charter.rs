@@ -109,6 +109,10 @@ pub enum ArchiveCharterError {
     #[error("Charter reference '{0}' is ambiguous; candidates: {1}")]
     Ambiguous(String, String),
 
+    /// The supplied reference is malformed or is a bare UUID prefix.
+    #[error("{0}")]
+    Reference(String),
+
     /// The charter exists but is not in a terminal state (`Closed` or `Cancelled`).
     #[error(
         "Charter '{0}' is not Closed or Cancelled (current state: {1}); set state: Closed or state: Cancelled before archiving"
@@ -731,7 +735,9 @@ fn select_archive_charter<'a>(
     charters: &'a [MarkdownCharter],
     query: &str,
 ) -> Result<Option<&'a MarkdownCharter>, ArchiveCharterError> {
-    match clearhead_core::reference::legacy::select_reference(charters, query) {
+    match clearhead_core::select_argument_reference(charters, query)
+        .map_err(|error| ArchiveCharterError::Reference(error.to_string()))?
+    {
         clearhead_core::reference::ReferenceSelection::Unique { index, .. } => {
             Ok(Some(&charters[index]))
         }
@@ -745,6 +751,11 @@ fn select_archive_charter<'a>(
                 query.to_string(),
                 candidates,
             ))
+        }
+        clearhead_core::reference::ReferenceSelection::NotFound
+            if clearhead_core::is_uuid_argument(query) =>
+        {
+            Ok(None)
         }
         clearhead_core::reference::ReferenceSelection::NotFound => {
             // Human-friendly archive search remains an adapter policy, not reference syntax.
@@ -794,6 +805,28 @@ mod tests {
         let mut c = implicit_charter(alias);
         c.state = state;
         MarkdownCharter::from(c)
+    }
+
+    #[test]
+    fn missing_uuid_reference_never_title_searches() {
+        let ghost = uuid::Uuid::now_v7();
+        let title = format!("Notes on #{ghost} and URN:UUID:{ghost}");
+        let queries = [
+            format!("#{ghost}"),
+            format!("urn:uuid:{ghost}"),
+            format!("URN:UUID:{ghost}"),
+            ghost.to_string(),
+        ];
+        let mut decoy = make_mc("decoy", Some(CharterState::Closed));
+        decoy.title = title;
+        for query in queries {
+            assert!(
+                select_archive_charter(std::slice::from_ref(&decoy), &query)
+                    .unwrap()
+                    .is_none(),
+                "{query}"
+            );
+        }
     }
 
     #[test]

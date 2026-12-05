@@ -49,6 +49,8 @@ pub fn add_action(
     let parent_selector = parent
         .as_deref()
         .map(|query| {
+            let query = super::resolver::reference_argument(ctx, query)?;
+            let query: &str = &query;
             find_best_match(&list, query, is_open_action)?
                 .map(clearhead_core::ActionSelector::from)
                 .ok_or_else(|| anyhow::anyhow!("No action found matching parent '{}'", query))
@@ -185,6 +187,8 @@ pub fn complete_action(
     cascade: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     close_action_in_place(
         ctx,
         query,
@@ -417,6 +421,8 @@ pub fn update_action(
     file: &Option<PathBuf>,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     let new_planned = parse_planned(scheduled_at)?;
 
     let Some((actions_path, mut open_actions)) =
@@ -510,6 +516,8 @@ pub fn delete_action(
     file: &Option<PathBuf>,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     // Try open actions first, then completed.
     let action_files: Vec<PathBuf> = if let Some(path) = file {
         vec![path.clone()]
@@ -598,6 +606,8 @@ pub fn cancel_action(
     cascade: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     close_action_in_place(
         ctx,
         query,
@@ -619,6 +629,8 @@ pub fn reopen_action(
     cascade: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     if let Some((path, actions)) =
         find_and_load_actions(ctx, file, charter, query, is_closed_action, false)?
         && let Some(action) = find_source_state_match(&actions, query, is_closed_action)?
@@ -662,6 +674,8 @@ pub fn move_action(
     mode: clearhead_core::workspace::action_lifecycle::MoveMode,
     dry_run: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     let mut found = if mode.unarchive {
         find_and_load_completed_actions(ctx, file, charter, query)?
     } else {
@@ -860,6 +874,9 @@ pub fn read_actions_cmd(
         .iter()
         .flat_map(|t| wc.descendants_and_self(t))
         .collect();
+    if let Some(plan) = plan_filter {
+        clearhead_core::require_uuid_reference(plan)?;
+    }
     let action_filter = clearhead_core::ActionFilter {
         open_only,
         states: states.iter().map(|s| (*s).into()).collect(),
@@ -1057,6 +1074,8 @@ pub fn show_action(
     file: &Option<PathBuf>,
     json: bool,
 ) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     let actions: Vec<Action> =
         if file.is_none() && !ctx.workspace_config().additional_workspaces.is_empty() {
             collect_workspace_actions(ctx, false)?
@@ -1298,6 +1317,8 @@ fn verb_target_error(ctx: &CommandContext, query: &str) -> anyhow::Result<VerbEr
 /// adapter, which binds a canonical IRI to `?TARGET_ACTION` rather than a name.
 #[cfg(feature = "sparql")]
 pub(crate) fn resolve_action_id(ctx: &CommandContext, query: &str) -> anyhow::Result<uuid::Uuid> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     let actions = collect_all_actions(ctx, &None, true)?;
     let action = find_best_match(&actions, query, |_| true)?
         .ok_or_else(|| anyhow::anyhow!("No open action found matching '{}'", query))?;
@@ -1316,9 +1337,9 @@ where
     T: std::borrow::Borrow<Action> + clearhead_core::ReferenceEntity,
 {
     let query = query.trim_start_matches('/');
-    match clearhead_core::reference::legacy::select_reference_where(actions, query, |candidate| {
+    match clearhead_core::select_argument_reference_where(actions, query, |candidate| {
         filter(candidate.borrow())
-    }) {
+    })? {
         clearhead_core::ReferenceSelection::Unique { index, .. } => Ok(Some(index)),
         clearhead_core::ReferenceSelection::Ambiguous { indices, .. } => {
             let candidates = indices
@@ -1331,7 +1352,7 @@ where
             }
             .into())
         }
-        clearhead_core::ReferenceSelection::NotFound if uuid::Uuid::parse_str(query).is_ok() => {
+        clearhead_core::ReferenceSelection::NotFound if clearhead_core::is_uuid_argument(query) => {
             Ok(None)
         }
         clearhead_core::ReferenceSelection::NotFound => {
@@ -1382,7 +1403,18 @@ pub(super) fn resolve_markdown_charter<'a>(
     charters: &'a [clearhead_core::MarkdownCharter],
     query: &str,
 ) -> anyhow::Result<Option<&'a clearhead_core::MarkdownCharter>> {
-    match clearhead_core::reference::legacy::select_reference(charters, query) {
+    let query = super::resolver::charter_reference_argument(
+        || {
+            charters
+                .iter()
+                .cloned()
+                .map(clearhead_core::Charter::from)
+                .collect()
+        },
+        query,
+    )?;
+    let query: &str = &query;
+    match clearhead_core::select_argument_reference(charters, query)? {
         clearhead_core::ReferenceSelection::Unique { index, .. } => Ok(Some(&charters[index])),
         clearhead_core::ReferenceSelection::Ambiguous { indices, .. } => {
             let candidates = indices
@@ -1395,6 +1427,9 @@ pub(super) fn resolve_markdown_charter<'a>(
                 query,
                 candidates
             )
+        }
+        clearhead_core::ReferenceSelection::NotFound if clearhead_core::is_uuid_argument(query) => {
+            Ok(None)
         }
         clearhead_core::ReferenceSelection::NotFound => {
             let query_lower = query.to_lowercase();
@@ -1441,7 +1476,7 @@ fn warn_if_charter_is_new(charter: Option<&clearhead_core::MarkdownCharter>, act
     let id = mc.id;
     eprintln!(
         "note: Charter '{name}' is New; action '{action_name}' is hidden from engagement until \
-         it is activated. Run `clearhead update charter {id} --state active`."
+         it is activated. Run `clearhead update charter urn:uuid:{id} --state active`."
     );
 }
 
@@ -1648,7 +1683,7 @@ mod resolution_tests {
     }
 
     #[test]
-    fn short_uuid_beats_alias_and_name() {
+    fn sigil_selects_the_uuid_and_bare_selects_the_alias() {
         let mut target = make_action("Target action", None);
         target.id = Uuid::parse_str("aaaaaaaa-0000-7000-8000-000000000000").unwrap();
         let short = &target.id.to_string()[..8];
@@ -1657,20 +1692,28 @@ mod resolution_tests {
             target.clone(),
         ];
 
-        let found = find_best_match(&actions, short, |_| true).unwrap().unwrap();
-        assert_eq!(found.id, target.id);
-    }
-
-    #[test]
-    fn full_uuid_beats_everything() {
-        let target = make_action("Target action", None);
-        let decoy = make_action(&target.id.to_string(), None);
-        let actions = vec![decoy, target.clone()];
-
-        let found = find_best_match(&actions, &target.id.to_string(), |_| true)
+        let found = find_best_match(&actions, &format!("#{short}"), |_| true)
             .unwrap()
             .unwrap();
         assert_eq!(found.id, target.id);
+        let found = find_best_match(&actions, short, |_| true).unwrap().unwrap();
+        assert_eq!(found.name, "Alias holder");
+    }
+
+    #[test]
+    fn full_uuid_reference_beats_name_search() {
+        let target = make_action("Target action", None);
+        let decoy = make_action(&format!("#{}", target.id), None);
+        let actions = vec![decoy, target.clone()];
+
+        let found = find_best_match(&actions, &format!("#{}", target.id), |_| true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.id, target.id);
+        // Bare, the UUID is alias syntax: it errors with the `#` hint rather
+        // than name-searching.
+        let error = find_best_match(&actions, &target.id.to_string(), |_| true).unwrap_err();
+        assert!(error.to_string().contains(&format!("'#{}'", target.id)));
     }
 
     #[test]
@@ -1693,7 +1736,7 @@ mod resolution_tests {
         // to name-contains — an automated loop acting on a stale id must get
         // not-found, never a write to an unrelated action.
         let ghost = Uuid::now_v7();
-        let decoy = make_action(&format!("Notes about {}", ghost), None);
+        let decoy = make_action(&format!("Notes about #{ghost} and URN:UUID:{ghost}"), None);
         let actions = vec![decoy];
 
         assert!(
@@ -1701,11 +1744,18 @@ mod resolution_tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(
-            find_best_match(&actions, &format!("urn:uuid:{}", ghost), |_| true)
-                .unwrap()
-                .is_none()
-        );
+        for query in [
+            format!("urn:uuid:{ghost}"),
+            format!("URN:UUID:{ghost}"),
+            format!("Urn:Uuid:{ghost}"),
+            format!("#{ghost}"),
+        ] {
+            assert!(
+                find_best_match(&actions, &query, |_| true)
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 
     #[test]
@@ -1715,7 +1765,7 @@ mod resolution_tests {
         let mut second = make_action("Second", None);
         second.id = Uuid::parse_str("deadffff-0000-7000-8000-000000000002").unwrap();
 
-        let error = find_best_match(&[first, second], "dead", |_| true).unwrap_err();
+        let error = find_best_match(&[first, second], "#dead", |_| true).unwrap_err();
         assert!(error.to_string().contains("Ambiguous action reference"));
     }
 }

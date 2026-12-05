@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clearhead_core::reference::legacy::select_reference;
+use clearhead_core::reference::select_argument_reference;
 use clearhead_core::workspace::sidecar::{Note, notes_across};
 use clearhead_core::workspace::{CharterMetadata, WorkspaceRead};
 use clearhead_core::{ReferenceEntity, ReferenceSelection};
@@ -74,7 +74,7 @@ fn owners_with_sidecars(
 }
 
 fn resolve_owner(owners: &[NoteOwner], query: &str) -> anyhow::Result<Uuid> {
-    match select_reference(owners, query) {
+    match select_argument_reference(owners, query)? {
         ReferenceSelection::Unique { index, .. } => Ok(owners[index].id),
         ReferenceSelection::Ambiguous { indices, .. } => {
             let candidates: Vec<String> =
@@ -90,6 +90,8 @@ fn resolve_owner(owners: &[NoteOwner], query: &str) -> anyhow::Result<Uuid> {
 
 /// Print an entity's notes, oldest first so the newest is last.
 pub fn show_notes(ctx: &CommandContext, query: &str, json: bool) -> anyhow::Result<()> {
+    let query = super::resolver::reference_argument(ctx, query)?;
+    let query: &str = &query;
     let (read, sidecars) = read_note_sidecars(ctx)?;
     let id = resolve_owner(&owners_with_sidecars(&read, &sidecars), query)?;
     let notes = notes_across(read.sidecars.values(), id);
@@ -168,6 +170,8 @@ pub fn jot(
     text: &str,
     options: &JotOptions,
 ) -> anyhow::Result<()> {
+    let reference = super::resolver::reference_argument(ctx, reference)?;
+    let reference: &str = &reference;
     let (read, sidecars) = read_note_sidecars(ctx)?;
     let id = resolve_owner(&owners_with_sidecars(&read, &sidecars), reference)?;
     require_durable_id(&read, id)?;
