@@ -46,9 +46,16 @@ pub fn format_file(
     Ok(())
 }
 
-pub fn lint_file(ctx: &CommandContext, path: &Option<std::path::PathBuf>) -> anyhow::Result<()> {
+pub fn lint_file(
+    ctx: &CommandContext,
+    path: &Option<std::path::PathBuf>,
+    fix: bool,
+) -> anyhow::Result<()> {
     let input_file = path.as_ref();
-    debug!(input_file = ?input_file, "Executing Lint File");
+    debug!(input_file = ?input_file, fix, "Executing Lint File");
+    if fix && input_file.is_none() {
+        anyhow::bail!("--fix rewrites a file in place; name the file to lint");
+    }
     let content = read_input(input_file)?;
 
     let parsed = clearhead_cli::get_parsed_document(&content)
@@ -61,6 +68,19 @@ pub fn lint_file(ctx: &CommandContext, path: &Option<std::path::PathBuf>) -> any
     let root = ctx.workspace_for_file(path);
     let role = crate::filesystem::action_files::role_path(&root, path);
     let workspace = lint_ancestors(&parsed, &root, &role)?;
+    if let Some(file) = input_file.filter(|_| fix) {
+        let fixed =
+            clearhead_core::workspace::predecessors::fix_bare_uuid_references(&content, &workspace);
+        if fixed != content {
+            let source = source_label(input_file);
+            // Never write a fix the parser would have to recover from.
+            parse_content_for_rewrite(&fixed, &source, "lint file --fix")?;
+            crate::filesystem::durability::atomic_write(file, fixed.as_bytes())
+                .with_context(|| format!("Failed to write {source}"))?;
+            // Report against the rewritten file, in the same scope.
+            return lint_file(ctx, &Some(file.clone()), false);
+        }
+    }
     for diagnostic in
         workspace
             .into_iter()
