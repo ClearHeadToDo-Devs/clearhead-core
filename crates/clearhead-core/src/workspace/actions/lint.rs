@@ -683,6 +683,7 @@ mod tests {
             created_date: None,
             is_id_generated: false,
             raw_id: Some("invalid-uuid-format".to_string()),
+            predecessors: Vec::new(),
         };
 
         let result = check_invalid_uuid(&action, &metadata);
@@ -834,6 +835,7 @@ mod tests {
             created_date: None,
             is_id_generated: false,
             raw_id: None,
+            predecessors: Vec::new(),
         };
 
         let result = check_empty_context(&action, &metadata);

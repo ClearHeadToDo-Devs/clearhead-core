@@ -109,7 +109,10 @@ fn lint_ancestors(
     root: &std::path::Path,
     role: &std::path::Path,
 ) -> anyhow::Result<Vec<clearhead_core::workspace::actions::LintDiagnostic>> {
-    use clearhead_core::workspace::{actions::LintDiagnostic, predecessors::PredecessorScope};
+    use clearhead_core::workspace::{
+        actions::LintDiagnostic,
+        predecessors::{PredecessorScope, REFERENCE_CODES},
+    };
 
     if !doc.syntax_errors.is_empty() {
         return Ok(Vec::new());
@@ -118,13 +121,16 @@ fn lint_ancestors(
         return Ok(crate::filesystem::read_workspace(root)?
             .findings
             .into_iter()
-            .filter(|finding| finding.code == "E009" && finding.path == relative)
+            .filter(|finding| {
+                REFERENCE_CODES.contains(&finding.code.as_str()) && finding.path == relative
+            })
             .filter_map(|finding| {
-                Some(LintDiagnostic::error(
-                    "E009",
-                    finding.message,
-                    finding.range?,
-                ))
+                let range = finding.range?;
+                Some(if finding.code.starts_with('E') {
+                    LintDiagnostic::error(&finding.code, finding.message, range)
+                } else {
+                    LintDiagnostic::warning(&finding.code, finding.message, range)
+                })
             })
             .collect());
     }

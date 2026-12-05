@@ -315,6 +315,56 @@ fn ancestor_dependency_fixtures_distinguish_an_ancestor_from_a_sibling() {
     assert!(lint("fixed").is_empty());
 }
 
+fn uuid_reference_fixture(rule: &str, name: &str) -> (String, clearhead_core::ParsedDocument) {
+    let path = spec_dir()
+        .join("examples/linting")
+        .join(rule)
+        .join(format!("{name}.actions"));
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("failed to read specification fixture {path:?}: {error}"));
+    let doc = parse_document(&source).unwrap();
+    assert!(doc.syntax_errors.is_empty());
+    (source, doc)
+}
+
+#[test]
+fn bare_uuid_reference_fixtures_report_and_fix_w018() {
+    use clearhead_core::workspace::predecessors::PredecessorScope;
+
+    let rule = "W018_bare_uuid_reference";
+    let scope = PredecessorScope::default();
+    let (source, doc) = uuid_reference_fixture(rule, "error");
+    let found = scope.lint_document(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "W018");
+    assert_eq!(found[0].range.start_row, 3);
+
+    let (fixed_source, fixed) = uuid_reference_fixture(rule, "fixed");
+    assert!(scope.lint_document(&fixed).is_empty());
+    assert_eq!(scope.fix_bare_uuid_references(&source, &doc), fixed_source);
+    assert_eq!(
+        scope.fix_bare_uuid_references(&fixed_source, &fixed),
+        fixed_source
+    );
+}
+
+#[test]
+fn ambiguous_short_uuid_fixtures_report_w011_and_never_fix_it() {
+    use clearhead_core::workspace::predecessors::PredecessorScope;
+
+    let rule = "W011_ambiguous_short_uuid";
+    let scope = PredecessorScope::default();
+    let (source, doc) = uuid_reference_fixture(rule, "error");
+    let found = scope.lint_document(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "W011");
+    assert_eq!(found[0].range.start_row, 6);
+    assert_eq!(scope.fix_bare_uuid_references(&source, &doc), source);
+
+    let (_, fixed) = uuid_reference_fixture(rule, "fixed");
+    assert!(scope.lint_document(&fixed).is_empty());
+}
+
 #[test]
 fn completed_tree_fixture_is_archive_ready() {
     let relative = "archive/completed_tree.actions";

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use clearhead_core::workspace::predecessors::REFERENCE_CODES;
 use clearhead_core::workspace::state_coherence_findings;
 use clearhead_core::{ParsedDocument, parse_document};
 use dashmap::DashMap;
@@ -89,7 +90,7 @@ impl Backend {
             .chain(
                 read.findings
                     .into_iter()
-                    .filter(|finding| finding.code == "E009"),
+                    .filter(|finding| REFERENCE_CODES.contains(&finding.code.as_str())),
             )
             .filter(|finding| finding.path == relative)
             .map(|finding| finding_to_lsp(&finding))
@@ -193,13 +194,13 @@ fn saved_workspace_diagnostics(
     diagnostics: &[Diagnostic],
     dirty: bool,
 ) -> impl Iterator<Item = Diagnostic> {
-    // E009 uses the complete on-disk candidate set and byte ranges; don't attach
+    // Reference lints use the complete on-disk candidate set and byte ranges; don't attach
     // its saved positions to an unsaved buffer.
     diagnostics
         .iter()
         .filter(move |diagnostic| {
             !dirty
-                || !matches!(&diagnostic.code, Some(NumberOrString::String(code)) if code == "E009")
+                || !matches!(&diagnostic.code, Some(NumberOrString::String(code)) if REFERENCE_CODES.contains(&code.as_str()))
         })
         .cloned()
 }

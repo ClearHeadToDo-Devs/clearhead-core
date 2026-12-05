@@ -255,6 +255,7 @@ pub fn parse_action_recursive(
     let mut completed_date_time = None;
     let mut created_date_time = None;
     let mut predecessors = Vec::new();
+    let mut predecessor_ranges = Vec::new();
     let mut alias = None;
     let mut is_sequential = None;
 
@@ -341,6 +342,7 @@ pub fn parse_action_recursive(
             "predecessor" => {
                 if let Some(pred_val) = get_prefixed_text(&meta, &node.source, '<') {
                     let pred_val = unescape_field(&pred_val);
+                    predecessor_ranges.push(SourceRange::from_node(&meta));
                     predecessors.push(PredecessorRef {
                         resolved_uuid: pred_val
                             .strip_prefix('#')
@@ -381,6 +383,7 @@ pub fn parse_action_recursive(
             created_date: created_date_range,
             is_id_generated,
             raw_id,
+            predecessors: predecessor_ranges,
         },
     );
 

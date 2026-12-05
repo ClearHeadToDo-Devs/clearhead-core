@@ -20,6 +20,9 @@ pub struct PredecessorScope {
     model: DomainModel,
 }
 
+/// The codes this scope reports, as workspace findings and as file diagnostics.
+pub const REFERENCE_CODES: [&str; 3] = ["E009", "W011", "W018"];
+
 impl PredecessorScope {
     pub fn new(charters: &[MarkdownCharter]) -> Self {
         Self {
@@ -97,6 +100,78 @@ impl PredecessorScope {
         )
     }
 
+    /// W011 for a `#` prefix shared by several actions, W018 for a bare
+    /// reference that matches no alias but exactly one UUID.
+    fn check_uuid_reference(
+        &self,
+        reference: &str,
+        range: SourceRange,
+        local: LocalActions<'_>,
+    ) -> Option<LintDiagnostic> {
+        if reference.starts_with('#') {
+            let ambiguous = self
+                .resolve_with_local(reference, local)
+                .is_err_and(|error| error.is_ambiguous());
+            return ambiguous.then(|| {
+                LintDiagnostic::warning(
+                    "W011",
+                    format!(
+                        "'{reference}' matches more than one UUID; add characters until it is unique, or use an alias (W011)"
+                    ),
+                    range,
+                )
+            });
+        }
+        self.bare_uuid_reference(reference, local).then(|| {
+            LintDiagnostic::warning(
+                "W018",
+                format!(
+                    "'{reference}' reads as an alias but names a UUID; write '#{reference}' (W018)"
+                ),
+                range,
+            )
+        })
+    }
+
+    /// A bare reference that is no alias yet names exactly one UUID as written.
+    fn bare_uuid_reference(&self, reference: &str, local: LocalActions<'_>) -> bool {
+        self.resolve_with_local(reference, local).is_err()
+            && matches!(
+                self.resolve_with_local(&format!("#{reference}"), local),
+                Ok(ReferenceTarget::Action(_))
+            )
+    }
+
+    /// Apply the W018 fix: write `#` before each bare UUID reference in `source`,
+    /// keeping the characters as written. `doc` must be the parse of `source`.
+    pub fn fix_bare_uuid_references(&self, source: &str, doc: &ParsedDocument) -> String {
+        let local = LocalActions {
+            actions: &doc.actions,
+            charter_id: None,
+        };
+        let mut lines: Vec<String> = source.split('\n').map(str::to_owned).collect();
+        for action in &doc.actions {
+            let (Some(predecessors), Some(metadata)) =
+                (&action.predecessors, doc.source_map.get(&action.id))
+            else {
+                continue;
+            };
+            for (predecessor, range) in predecessors.iter().zip(&metadata.predecessors) {
+                if !self.bare_uuid_reference(&predecessor.raw_ref, local) {
+                    continue;
+                }
+                let Some(line) = lines.get_mut(range.start_row) else {
+                    continue;
+                };
+                // The reference follows its `<`, possibly after a space.
+                if let Some(offset) = line[range.start_col..].find(&predecessor.raw_ref) {
+                    line.insert(range.start_col + offset, '#');
+                }
+            }
+        }
+        lines.join("\n")
+    }
+
     fn lint<'a>(
         &self,
         actions: impl Iterator<Item = (&'a Action, Option<SourceRange>)>,
@@ -109,9 +184,17 @@ impl PredecessorScope {
             .collect();
         let mut diagnostics = Vec::new();
         for (action, range) in actions {
-            let (Some(predecessors), Some(range), Some(mut parent)) =
-                (&action.predecessors, range, action.parent_id)
-            else {
+            let (Some(predecessors), Some(range)) = (&action.predecessors, range) else {
+                continue;
+            };
+            for predecessor in predecessors {
+                if let Some(diagnostic) =
+                    self.check_uuid_reference(&predecessor.raw_ref, range, local)
+                {
+                    diagnostics.push(diagnostic);
+                }
+            }
+            let Some(mut parent) = action.parent_id else {
                 continue;
             };
             let mut ancestors = HashSet::new();

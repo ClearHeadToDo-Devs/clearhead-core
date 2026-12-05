@@ -132,6 +132,8 @@ pub struct SourceMetadata {
     pub created_date: Option<SourceRange>,
     pub is_id_generated: bool,
     pub raw_id: Option<String>,
+    /// The span of each `<ref` field, parallel to the action's predecessors.
+    pub predecessors: Vec<SourceRange>,
 }
 
 /// A row/column span within a source file.
