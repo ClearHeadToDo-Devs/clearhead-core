@@ -453,7 +453,7 @@ fn find_plan_match_pos<T>(plans: &[T], query: &str) -> anyhow::Result<Option<usi
 where
     T: std::borrow::Borrow<clearhead_core::Plan> + clearhead_core::ReferenceEntity,
 {
-    match clearhead_core::reference::legacy::select_reference(plans, query) {
+    match clearhead_core::select_argument_reference(plans, query)? {
         clearhead_core::ReferenceSelection::Unique { index, .. } => Ok(Some(index)),
         clearhead_core::ReferenceSelection::Ambiguous { indices, .. } => {
             let candidates = indices
@@ -467,7 +467,9 @@ where
                 candidates
             )
         }
-        clearhead_core::ReferenceSelection::NotFound if uuid::Uuid::parse_str(query).is_ok() => {
+        clearhead_core::ReferenceSelection::NotFound
+            if query.starts_with('#') || uuid::Uuid::parse_str(query).is_ok() =>
+        {
             Ok(None)
         }
         clearhead_core::ReferenceSelection::NotFound => {

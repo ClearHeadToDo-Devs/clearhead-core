@@ -226,7 +226,7 @@ fn test_add_action_into_a_new_charter_names_the_activation_command() {
         .as_str()
         .unwrap()
         .trim_start_matches("urn:uuid:");
-    let command = format!("clearhead update charter {id} --state active");
+    let command = format!("clearhead update charter urn:uuid:{id} --state active");
 
     env.command()
         .args(["add", "action", "Not yet", "--charter", "someday"])
@@ -577,7 +577,7 @@ fn test_complete_command() {
     env.command()
         .arg("complete")
         .arg("action")
-        .arg(uuid)
+        .arg(format!("#{uuid}"))
         .assert()
         .success();
     let content = fs::read_to_string(env.data_dir.join("charters").join("inbox.actions")).unwrap();
@@ -614,7 +614,7 @@ fn test_complete_command_project_root_next_actions_uses_the_reserved_stem() {
     cmd.current_dir(&project_root)
         .arg("complete")
         .arg("action")
-        .arg(uuid)
+        .arg(format!("#{uuid}"))
         .arg("--file")
         .arg(&next_path)
         .assert()
@@ -940,7 +940,7 @@ fn test_add_action_by_file_reminds_for_a_document_only_charter() {
         "charters/notes.md",
         &format!("---\nid: {id}\nalias: notes\n---\n# Notes with spaces; $(echo unsafe)\n"),
     );
-    let reminder = format!("clearhead update charter {id} --state active");
+    let reminder = format!("clearhead update charter urn:uuid:{id} --state active");
 
     // The anchor does not exist yet; the explicit absolute path must still
     // identify the document-only charter before delivery materializes it.
@@ -984,4 +984,50 @@ fn test_add_action_creates_the_primary_anchor_of_a_readme_charter() {
     )
     .unwrap();
     assert!(content.contains("Collection action"), "got: {content}");
+}
+
+const REF_TASK: &str = "[ ] Reference task #01951111-cfa6-718d-b303-d7107f4005b3";
+
+#[test]
+fn reference_arguments_take_the_sigil_and_urn_forms() {
+    let env = TestEnv::new();
+    env.write_actions("next.actions", REF_TASK);
+    for reference in ["#01951111", "urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3"] {
+        env.command()
+            .args(["show", "action", reference])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("Reference task"));
+    }
+    env.command()
+        .args(["show", "action", "urn:uuid:01951111"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("full UUID"));
+}
+
+#[test]
+fn bare_uuid_prefix_argument_errors_with_the_quoted_sigil_hint() {
+    let env = TestEnv::new();
+    env.write_actions("next.actions", REF_TASK);
+    env.command()
+        .args(["show", "action", "01951111"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("'#01951111'"))
+        .stderr(predicate::str::contains("shell comment"))
+        .stderr(predicate::str::contains(
+            "urn:uuid:01951111-cfa6-718d-b303-d7107f4005b3",
+        ));
+}
+
+#[test]
+fn plan_filter_requires_a_uuid_reference() {
+    let env = TestEnv::new();
+    env.write_actions("next.actions", REF_TASK);
+    env.command()
+        .args(["read", "actions", "--plan", "01951111"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("'#01951111'"));
 }

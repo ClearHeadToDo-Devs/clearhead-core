@@ -860,6 +860,9 @@ pub fn read_actions_cmd(
         .iter()
         .flat_map(|t| wc.descendants_and_self(t))
         .collect();
+    if let Some(plan) = plan_filter {
+        clearhead_core::require_uuid_reference(plan)?;
+    }
     let action_filter = clearhead_core::ActionFilter {
         open_only,
         states: states.iter().map(|s| (*s).into()).collect(),
@@ -1316,9 +1319,9 @@ where
     T: std::borrow::Borrow<Action> + clearhead_core::ReferenceEntity,
 {
     let query = query.trim_start_matches('/');
-    match clearhead_core::reference::legacy::select_reference_where(actions, query, |candidate| {
+    match clearhead_core::select_argument_reference_where(actions, query, |candidate| {
         filter(candidate.borrow())
-    }) {
+    })? {
         clearhead_core::ReferenceSelection::Unique { index, .. } => Ok(Some(index)),
         clearhead_core::ReferenceSelection::Ambiguous { indices, .. } => {
             let candidates = indices
@@ -1331,7 +1334,9 @@ where
             }
             .into())
         }
-        clearhead_core::ReferenceSelection::NotFound if uuid::Uuid::parse_str(query).is_ok() => {
+        clearhead_core::ReferenceSelection::NotFound
+            if query.starts_with('#') || uuid::Uuid::parse_str(query).is_ok() =>
+        {
             Ok(None)
         }
         clearhead_core::ReferenceSelection::NotFound => {
@@ -1382,7 +1387,7 @@ pub(super) fn resolve_markdown_charter<'a>(
     charters: &'a [clearhead_core::MarkdownCharter],
     query: &str,
 ) -> anyhow::Result<Option<&'a clearhead_core::MarkdownCharter>> {
-    match clearhead_core::reference::legacy::select_reference(charters, query) {
+    match clearhead_core::select_argument_reference(charters, query)? {
         clearhead_core::ReferenceSelection::Unique { index, .. } => Ok(Some(&charters[index])),
         clearhead_core::ReferenceSelection::Ambiguous { indices, .. } => {
             let candidates = indices
@@ -1441,7 +1446,7 @@ fn warn_if_charter_is_new(charter: Option<&clearhead_core::MarkdownCharter>, act
     let id = mc.id;
     eprintln!(
         "note: Charter '{name}' is New; action '{action_name}' is hidden from engagement until \
-         it is activated. Run `clearhead update charter {id} --state active`."
+         it is activated. Run `clearhead update charter urn:uuid:{id} --state active`."
     );
 }
 
@@ -1648,7 +1653,7 @@ mod resolution_tests {
     }
 
     #[test]
-    fn short_uuid_beats_alias_and_name() {
+    fn sigil_selects_the_uuid_and_bare_selects_the_alias() {
         let mut target = make_action("Target action", None);
         target.id = Uuid::parse_str("aaaaaaaa-0000-7000-8000-000000000000").unwrap();
         let short = &target.id.to_string()[..8];
@@ -1657,20 +1662,28 @@ mod resolution_tests {
             target.clone(),
         ];
 
-        let found = find_best_match(&actions, short, |_| true).unwrap().unwrap();
-        assert_eq!(found.id, target.id);
-    }
-
-    #[test]
-    fn full_uuid_beats_everything() {
-        let target = make_action("Target action", None);
-        let decoy = make_action(&target.id.to_string(), None);
-        let actions = vec![decoy, target.clone()];
-
-        let found = find_best_match(&actions, &target.id.to_string(), |_| true)
+        let found = find_best_match(&actions, &format!("#{short}"), |_| true)
             .unwrap()
             .unwrap();
         assert_eq!(found.id, target.id);
+        let found = find_best_match(&actions, short, |_| true).unwrap().unwrap();
+        assert_eq!(found.name, "Alias holder");
+    }
+
+    #[test]
+    fn full_uuid_reference_beats_name_search() {
+        let target = make_action("Target action", None);
+        let decoy = make_action(&format!("#{}", target.id), None);
+        let actions = vec![decoy, target.clone()];
+
+        let found = find_best_match(&actions, &format!("#{}", target.id), |_| true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.id, target.id);
+        // Bare, the UUID is alias syntax: it errors with the `#` hint rather
+        // than name-searching.
+        let error = find_best_match(&actions, &target.id.to_string(), |_| true).unwrap_err();
+        assert!(error.to_string().contains(&format!("'#{}'", target.id)));
     }
 
     #[test]
@@ -1693,7 +1706,7 @@ mod resolution_tests {
         // to name-contains — an automated loop acting on a stale id must get
         // not-found, never a write to an unrelated action.
         let ghost = Uuid::now_v7();
-        let decoy = make_action(&format!("Notes about {}", ghost), None);
+        let decoy = make_action(&format!("Notes about #{}", ghost), None);
         let actions = vec![decoy];
 
         assert!(
@@ -1701,11 +1714,13 @@ mod resolution_tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(
-            find_best_match(&actions, &format!("urn:uuid:{}", ghost), |_| true)
-                .unwrap()
-                .is_none()
-        );
+        for query in [format!("urn:uuid:{ghost}"), format!("#{ghost}")] {
+            assert!(
+                find_best_match(&actions, &query, |_| true)
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 
     #[test]
@@ -1715,7 +1730,7 @@ mod resolution_tests {
         let mut second = make_action("Second", None);
         second.id = Uuid::parse_str("deadffff-0000-7000-8000-000000000002").unwrap();
 
-        let error = find_best_match(&[first, second], "dead", |_| true).unwrap_err();
+        let error = find_best_match(&[first, second], "#dead", |_| true).unwrap_err();
         assert!(error.to_string().contains("Ambiguous action reference"));
     }
 }

@@ -266,7 +266,7 @@ pub fn state_coherence_findings(charters: &[MarkdownCharter]) -> Vec<Finding> {
                     "new-charter-open-actions",
                     charter.actions_file.as_ref().or(charter.md_file.as_ref()).cloned().unwrap_or_else(|| PathBuf::from("<unknown>")),
                     format!(
-                        "Charter '{}' is New with {open_actions} open action(s) hidden from engagement; run `clearhead update charter {id} --state active` to admit them",
+                        "Charter '{}' is New with {open_actions} open action(s) hidden from engagement; run `clearhead update charter urn:uuid:{id} --state active` to admit them",
                         charter.title
                     ),
                 ));

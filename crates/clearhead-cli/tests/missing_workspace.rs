@@ -20,6 +20,8 @@ fn stale_workspace_is_skipped_by_action_verbs_and_reported_by_doctor() {
     let update_id = "019e0000-0000-7000-0000-000000000004";
     let complete_id = "019e0000-0000-7000-0000-000000000005";
     let delete_id = "019e0000-0000-7000-0000-000000000006";
+    let [read_ref, update_ref, complete_ref, delete_ref] =
+        [read_id, update_id, complete_id, delete_id].map(|id| format!("#{id}"));
     fs::write(
         other.join("next.actions"),
         format!(
@@ -31,7 +33,10 @@ fn stale_workspace_is_skipped_by_action_verbs_and_reported_by_doctor() {
     let primary_file = project.join("charters/next.actions");
     let primary_file = primary_file.to_str().unwrap();
 
-    for args in [vec!["show", "action", read_id], vec!["read", "actions"]] {
+    for args in [
+        vec!["show", "action", read_ref.as_str()],
+        vec!["read", "actions"],
+    ] {
         env.command()
             .args(args)
             .assert()
@@ -41,9 +46,15 @@ fn stale_workspace_is_skipped_by_action_verbs_and_reported_by_doctor() {
     }
 
     for (args, id) in [
-        (vec!["update", "action", update_id, "-p", "1"], update_id),
-        (vec!["complete", "action", complete_id], complete_id),
-        (vec!["delete", "action", delete_id], delete_id),
+        (
+            vec!["update", "action", update_ref.as_str(), "-p", "1"],
+            update_id,
+        ),
+        (
+            vec!["complete", "action", complete_ref.as_str()],
+            complete_id,
+        ),
+        (vec!["delete", "action", delete_ref.as_str()], delete_id),
     ] {
         env.command()
             .args(args)

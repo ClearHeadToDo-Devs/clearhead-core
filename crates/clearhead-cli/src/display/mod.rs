@@ -27,7 +27,7 @@ pub(super) fn action_state_str(state: ActionState) -> &'static str {
     }
 }
 
-/// Map each id to the shortest hex prefix (never under 8 digits) that
+/// Map each id to the shortest hex prefix (never under 4 digits, the shortest UUID reference) that
 /// identifies it uniquely within `ids`. UUIDv7 ids minted within about a
 /// minute share their first 8 hex digits, so a fixed-width slice is ambiguous.
 ///
@@ -35,7 +35,7 @@ pub(super) fn action_state_str(state: ActionState) -> &'static str {
 /// with a sorted neighbour: every id between two others shares at least their
 /// common prefix. So comparing neighbours is enough.
 pub(crate) fn unique_short_ids(ids: &[Uuid]) -> HashMap<Uuid, String> {
-    const FLOOR: usize = 8;
+    const FLOOR: usize = 4;
 
     let mut hexes: Vec<(String, Uuid)> = ids
         .iter()
@@ -71,8 +71,8 @@ mod tests {
         let a = id("01a0a25d-6197-79f0-a91c-113e3a4b3665");
         let b = id("ffa0a25d-86b0-7640-b315-254ef6fa76b5");
         let short = unique_short_ids(&[a, b]);
-        assert_eq!(short[&a], "01a0a25d");
-        assert_eq!(short[&b], "ffa0a25d");
+        assert_eq!(short[&a], "01a0");
+        assert_eq!(short[&b], "ffa0");
     }
 
     #[test]
@@ -100,6 +100,6 @@ mod tests {
     #[test]
     fn short_ids_tolerate_duplicates() {
         let a = id("01a0a25d-6197-79f0-a91c-113e3a4b3665");
-        assert_eq!(unique_short_ids(&[a, a])[&a], "01a0a25d");
+        assert_eq!(unique_short_ids(&[a, a])[&a], "01a0");
     }
 }

@@ -94,7 +94,7 @@ fn close_mixed_history(transaction: bool, closing_state: ActionState) {
             .success();
     } else {
         env.command()
-            .args([verb, "action", &original[1].id.to_string(), "--file"])
+            .args([verb, "action", &format!("#{}", original[1].id), "--file"])
             .arg(&source)
             .assert()
             .success();

@@ -49,7 +49,7 @@ impl ActionFilter {
 
         if let Some(plan_ref) = &self.plan_ref {
             let matched = action.plan_id.is_some_and(|plan_id| {
-                crate::reference::legacy::match_uuid_reference(plan_id, plan_ref).is_some()
+                crate::reference::match_uuid_reference(plan_id, plan_ref).is_some()
             });
             if !matched {
                 return false;
@@ -157,10 +157,15 @@ mod tests {
         action.plan_id = Some(plan_id);
 
         let filter = ActionFilter {
-            plan_ref: Some(plan_id.to_string()),
+            plan_ref: Some(format!("#{plan_id}")),
             ..Default::default()
         };
         assert!(filter.matches(&action));
+        let urn = ActionFilter {
+            plan_ref: Some(format!("urn:uuid:{plan_id}")),
+            ..Default::default()
+        };
+        assert!(urn.matches(&action));
         assert!(!filter.matches(&make_action(ActionState::NotStarted))); // no plan_id
     }
 
@@ -172,10 +177,16 @@ mod tests {
         action.plan_id = Some(plan_id);
 
         let filter = ActionFilter {
-            plan_ref: Some(short),
+            plan_ref: Some(format!("#{short}")),
             ..Default::default()
         };
         assert!(filter.matches(&action));
+        // A bare prefix is alias syntax, and Plans have no alias.
+        let bare = ActionFilter {
+            plan_ref: Some(short),
+            ..Default::default()
+        };
+        assert!(!bare.matches(&action));
     }
 
     #[test]

@@ -271,7 +271,7 @@ fn a_description_conflict_does_not_block_safe_block_and_exception_edits() {
             "--conflict",
             "action",
             "--action",
-            SERIES,
+            &format!("#{SERIES}"),
         ])
         .assert()
         .success();
@@ -370,7 +370,7 @@ fn block_and_exception_conflicts_leave_a_safe_description_pull_applied() {
                 "--conflict",
                 "calendar",
                 "--action",
-                SERIES,
+                &format!("#{SERIES}"),
             ])
             .assert()
             .success();
@@ -546,7 +546,7 @@ fn series_merges_a_local_rename_and_calendar_rule_edit_independently() {
     assert!(while_conflicted.contains("Local review"));
     assert!(while_conflicted.contains("R:COUNT=5;FREQ=WEEKLY"));
     sync()
-        .args(["--conflict", "calendar", "--action", HABIT])
+        .args(["--conflict", "calendar", "--action", &format!("#{HABIT}")])
         .assert()
         .success();
     assert!(
@@ -1010,7 +1010,14 @@ fn occurrence_conflicts_resolve_by_action_uuid_and_share_the_series_calendar_wri
         Some("Second body")
     );
     env.command()
-        .args(["sync", "calendar", "--conflict", "action", "--action", &id])
+        .args([
+            "sync",
+            "calendar",
+            "--conflict",
+            "action",
+            "--action",
+            &format!("#{id}"),
+        ])
         .assert()
         .success();
     let calendar = fs::read_to_string(&path).unwrap();

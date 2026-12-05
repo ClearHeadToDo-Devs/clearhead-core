@@ -272,9 +272,9 @@ fn action_verbs_resolve_across_additional_workspaces() {
     )
     .expect("write sibling actions");
 
-    // Bare uuid-prefix resolution must reach the sibling workspace without -f.
+    // A # UUID-prefix reference must reach the sibling workspace without -f.
     env.command()
-        .args(["update", "action", "019e0000", "-p", "1"])
+        .args(["update", "action", "#019e0000", "-p", "1"])
         .assert()
         .success()
         .stdout(predicate::str::contains("updated"));

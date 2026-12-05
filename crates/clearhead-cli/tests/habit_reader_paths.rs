@@ -317,7 +317,7 @@ fn habit_reader_conformance_discovery_and_explicit_action_guards() {
             .args([
                 "complete",
                 "action",
-                HABIT_ID,
+                &format!("#{HABIT_ID}"),
                 "--file",
                 path.to_str().unwrap(),
             ])
@@ -337,7 +337,7 @@ fn habit_reader_conformance_rule_text_is_not_normalized() {
         let source = format!("[ ] Review @2026-11-05T08:00 {rule} #{ID}\n");
         env.write_actions("review.actions", &source);
         env.command()
-            .args(["update", "action", ID, "--name", "Renamed"])
+            .args(["update", "action", &format!("#{ID}"), "--name", "Renamed"])
             .assert()
             .success();
         assert_eq!(
@@ -369,7 +369,7 @@ fn habit_reader_conformance_malformed_anchor_is_never_lossily_rewritten() {
         let source = format!("[ ] Review {block} #{ID}\n");
         env.write_actions("review.actions", &source);
         env.command()
-            .args(["update", "action", ID, "--name", "Renamed"])
+            .args(["update", "action", &format!("#{ID}"), "--name", "Renamed"])
             .assert()
             .failure();
         assert_eq!(
@@ -386,10 +386,12 @@ fn habit_reader_conformance_lifecycle_writes_keep_plain_rule() {
         "review.actions",
         &format!("[ ] Review @2026-11-05T08:00 R:FREQ=WEEKLY;BYDAY=MO,WE #{ID}\n"),
     );
+    let reference = format!("#{ID}");
+    let reference = reference.as_str();
     for args in [
-        vec!["complete", "action", ID],
-        vec!["archive", "action", ID],
-        vec!["unarchive", "action", ID, "--reopen"],
+        vec!["complete", "action", reference],
+        vec!["archive", "action", reference],
+        vec!["unarchive", "action", reference, "--reopen"],
     ] {
         env.command().args(&args).assert().success();
         let mut rules = 0;

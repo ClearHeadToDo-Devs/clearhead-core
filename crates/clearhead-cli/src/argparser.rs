@@ -7,6 +7,13 @@ pub fn parse_cli() -> Cli {
     Cli::parse()
 }
 
+/// How every reference argument is read (specifications/reference_syntax.md).
+const REFERENCE_HELP: &str = "\
+References: '#<uuid>' or '#<prefix>' (4+ hex digits) and urn:uuid:<full uuid> name a UUID; \
+a bare argument is an alias or alias path, even when it is all hex. Quote the # form, \
+since # starts a shell comment: clearhead show action '#01951111'. Scripts should prefer \
+urn:uuid:<uuid>, which needs no quotes. Matching titles or names is a search, not a reference.";
+
 /// CLI-specific table column filtering options (for use with clap arg parsing)
 #[derive(Args, Clone, Default, Debug, PartialEq)]
 pub struct CliTableOptions {
@@ -133,7 +140,13 @@ static VERSION: LazyLock<String> = LazyLock::new(|| {
 });
 
 #[derive(Parser)]
-#[command(name = "clearhead", version = VERSION.as_str(), about, long_about = None)]
+#[command(
+    name = "clearhead",
+    version = VERSION.as_str(),
+    about,
+    long_about = None,
+    after_help = REFERENCE_HELP
+)]
 pub struct Cli {
     /// Sets a custom config file
     #[arg(short, long, value_name = "FILE")]
@@ -281,7 +294,7 @@ pub enum Verb {
         #[command(subcommand)]
         target: Option<JotTarget>,
 
-        /// The entity: its UUID, a short prefix, or its alias
+        /// The entity: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or its alias
         #[arg(required = true)]
         reference: Option<String>,
 
@@ -389,7 +402,7 @@ pub enum ReadTarget {
         #[arg(short, long, value_enum)]
         format: Option<OutputMode>,
 
-        /// Filter plans by charter name, alias, or UUID
+        /// Filter plans by charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title
         #[arg(long, conflicts_with_all = ["file", "stdio"])]
         charter: Option<String>,
 
@@ -429,11 +442,11 @@ pub enum ReadTarget {
         #[arg(short, long, value_enum)]
         format: Option<OutputMode>,
 
-        /// Filter actions by plan UUID, short UUID, alias, or name
+        /// Filter actions by plan: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>
         #[arg(long)]
         plan: Option<String>,
 
-        /// Filter actions by charter (name, alias, or UUID)
+        /// Filter actions by charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title
         #[arg(long)]
         charter: Option<String>,
 
@@ -461,9 +474,9 @@ pub enum ReadTarget {
 
 #[derive(Subcommand)]
 pub enum JotTarget {
-    /// Note a live charter found by its UUID, alias or title
+    /// Note a live charter found by its reference or title
     Charter {
-        /// The charter: its UUID, a short prefix, its alias, or its title
+        /// The charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, its alias, or its title
         query: String,
 
         /// The note to record
@@ -505,7 +518,7 @@ pub struct JotOptions {
 pub enum ShowTarget {
     /// Show details of a specific plan
     Plan {
-        /// UUID, short UUID, alias, or name of the plan
+        /// The plan: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or name
         query: String,
 
         /// File containing the plan. If not provided, uses the default file
@@ -523,7 +536,7 @@ pub enum ShowTarget {
 
     /// Show details of a specific action
     Action {
-        /// UUID, short UUID, alias, or name of the action
+        /// The action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
         query: String,
 
         /// File containing the .actions file. If not provided, workspace search.
@@ -537,7 +550,7 @@ pub enum ShowTarget {
 
     /// Show details of a specific charter
     Charter {
-        /// UUID, alias, or name of the charter
+        /// The charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title
         query: String,
 
         /// Print the charter per charters.schema.json, notes included
@@ -547,7 +560,7 @@ pub enum ShowTarget {
 
     /// Show an entity's notes, newest last: any charter, action or Habit, closed and archived included
     Notes {
-        /// UUID, short UUID, or alias of the entity
+        /// The entity: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or alias
         query: String,
 
         /// Print the notes as a JSON array
@@ -571,7 +584,7 @@ pub enum AddTarget {
         #[arg(short, long, conflicts_with = "charter")]
         file: Option<PathBuf>,
 
-        /// Charter to add the plan to (name, alias, or UUID). Writes into that charter's plans/ directory.
+        /// Charter to add the plan to: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title. Writes into that charter's plans/ directory.
         #[arg(long, conflicts_with = "file")]
         charter: Option<String>,
 
@@ -597,7 +610,7 @@ pub enum AddTarget {
         /// Name of the action
         name: String,
 
-        /// Charter to add the action to (name, alias, or UUID). Routes to the charter's .actions file.
+        /// Charter to add the action to: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title. Routes to the charter's .actions file.
         #[arg(long, conflicts_with = "file")]
         charter: Option<String>,
 
@@ -605,7 +618,7 @@ pub enum AddTarget {
         #[arg(short, long, conflicts_with = "charter")]
         file: Option<PathBuf>,
 
-        /// Parent action: UUID, short prefix (at least 4 hex digits), alias, or name
+        /// Parent action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
         #[arg(long)]
         parent: Option<String>,
 
@@ -678,7 +691,7 @@ pub enum AddTarget {
 pub enum UpdateTarget {
     /// Update an existing recurring schedule Plan using its observed codec
     Plan {
-        /// UUID, short UUID, alias, or name of the plan to update
+        /// Plan to update: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or name
         query: String,
 
         /// .ics file containing the plan. If not provided, searches the workspace
@@ -704,7 +717,7 @@ pub enum UpdateTarget {
 
     /// Update an action's fields
     Action {
-        /// UUID, short prefix (at least 4 hex digits), alias, or name of the action
+        /// The action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
         query: String,
 
         /// New name
@@ -744,7 +757,7 @@ pub enum UpdateTarget {
         #[arg(long)]
         sequential: bool,
 
-        /// Scope search to a specific charter (name, alias, or UUID). Makes resolution deterministic when names collide across charters.
+        /// Scope search to a specific charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title. Makes resolution deterministic when names collide across charters.
         #[arg(long)]
         charter: Option<String>,
 
@@ -759,7 +772,7 @@ pub enum UpdateTarget {
 
     /// Update a charter's metadata (e.g. set state to Closed before archiving)
     Charter {
-        /// UUID, alias, or name of the charter to update
+        /// Charter to update: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title
         query: String,
 
         /// New lifecycle state
@@ -784,7 +797,7 @@ pub enum UpdateTarget {
 pub enum CompleteTarget {
     /// Deprecated: plans are schedules; complete actions instead
     Plan {
-        /// UUID or name of the plan
+        /// The plan: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or name
         query: String,
 
         /// .ics file containing the plan
@@ -798,10 +811,10 @@ pub enum CompleteTarget {
 
     /// Complete one active action in place; report open descendants without moving lines
     Action {
-        /// UUID, short prefix (at least 4 hex digits), alias, or name of the action
+        /// The action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
         query: String,
 
-        /// Scope search to a specific charter (name, alias, or UUID). Makes resolution deterministic when names collide across charters.
+        /// Scope search to a specific charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title. Makes resolution deterministic when names collide across charters.
         #[arg(long)]
         charter: Option<String>,
 
@@ -823,7 +836,7 @@ pub enum CompleteTarget {
 pub enum DeleteTarget {
     /// Delete a recurring schedule Plan resource
     Plan {
-        /// UUID or name of the plan to delete
+        /// Plan to delete: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or name
         query: String,
 
         /// .ics file containing the plan. If not provided, searches the workspace
@@ -837,10 +850,10 @@ pub enum DeleteTarget {
 
     /// Delete an action from the workspace
     Action {
-        /// UUID, short UUID, alias, or name of the action to delete
+        /// Action to delete: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
         query: String,
 
-        /// Scope search to a specific charter (name, alias, or UUID). Makes resolution deterministic when names collide across charters.
+        /// Scope search to a specific charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title. Makes resolution deterministic when names collide across charters.
         #[arg(long)]
         charter: Option<String>,
 
@@ -915,8 +928,8 @@ pub enum QueryTarget {
     /// Run an index view (ordered, addressable rows). Omit name for "default".
     Index {
         name: Option<String>,
-        /// Scope rows to this charter and its sub-charters (name, alias, or
-        /// UUID). The charter must declare a stamped `id`; one that doesn't
+        /// Scope rows to this charter and its sub-charters (a UUID
+        /// reference, alias, or title). The charter must declare a stamped `id`; one that doesn't
         /// names `clearhead normalize file <charter.md> --write` as the fix.
         #[arg(long)]
         charter: Option<String>,
@@ -938,7 +951,7 @@ pub enum QueryTarget {
     /// Walk one action's predecessor chain; the fuzzy query is resolved to a
     /// canonical id here, then forwarded as `index chain --target <iri>`.
     Chain {
-        /// UUID, short UUID, alias, or name of the starting action
+        /// The starting action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
         query: String,
         #[arg(long, value_enum)]
         format: Option<QueryFormat>,
@@ -1085,7 +1098,7 @@ pub enum ArchiveTarget {
     /// files on the charter's UUID, so an undeclared (per-load ephemeral) id must never be
     /// persisted — run `clearhead normalize` to stamp a durable id first.
     Charter {
-        /// Charter to archive (name, alias, or UUID prefix). Omit with --closed to sweep all closed/cancelled charters.
+        /// Charter to archive ('#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title). Omit with --closed to sweep all closed/cancelled charters.
         #[arg(conflicts_with_all = ["closed", "file"])]
         query: Option<String>,
 
@@ -1119,7 +1132,7 @@ pub enum ApplyTarget {
         #[arg(long)]
         dry_run: bool,
 
-        /// Skip all due, unmaterialized slots for one Habit (alias or UUID)
+        /// Skip all due, unmaterialized slots for one Habit (alias, '#<uuid or prefix>' (quoted), urn:uuid:<uuid>)
         #[arg(long, value_name = "HABIT")]
         fast_forward: Option<String>,
     },
@@ -1128,7 +1141,7 @@ pub enum ApplyTarget {
         /// Template name (stem of the .actions file in templates/)
         name: String,
 
-        /// Charter to apply to (name, alias, or UUID). Uses default charter if omitted.
+        /// Charter to apply to ('#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title). Uses default charter if omitted.
         #[arg(long, conflicts_with = "file")]
         charter: Option<String>,
 
@@ -1150,7 +1163,7 @@ pub enum ApplyTarget {
 pub enum CloseTarget {
     /// Close a charter (sets state to Closed, creates .md if missing)
     Charter {
-        /// UUID, alias, or name of the charter
+        /// The charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title
         #[arg(conflicts_with = "file")]
         query: Option<String>,
 
@@ -1172,10 +1185,10 @@ pub enum CloseTarget {
 pub enum CancelTarget {
     /// Cancel an action (sets state to Cancelled)
     Action {
-        /// UUID, short prefix (at least 4 hex digits), alias, or name of the action
+        /// The action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
         query: String,
 
-        /// Scope search to a specific charter (name, alias, or UUID). Makes resolution deterministic when names collide across charters.
+        /// Scope search to a specific charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title. Makes resolution deterministic when names collide across charters.
         #[arg(long)]
         charter: Option<String>,
 
@@ -1201,10 +1214,10 @@ pub enum CancelTarget {
 pub enum ReopenTarget {
     /// Reopen one closed action in the active file (NotStarted, date cleared)
     Action {
-        /// UUID, short prefix (at least 4 hex digits), alias, or name of the closed active action
+        /// The closed active action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
         query: String,
 
-        /// Scope search to a specific charter (name, alias, or UUID). Makes resolution deterministic when names collide across charters.
+        /// Scope search to a specific charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title. Makes resolution deterministic when names collide across charters.
         #[arg(long)]
         charter: Option<String>,
 
@@ -1226,9 +1239,9 @@ pub enum ReopenTarget {
 pub enum UnarchiveTarget {
     /// Move a whole archived root tree back; plain unarchive preserves states and dates
     Action {
-        /// UUID, short prefix (at least 4 hex digits), alias, or name of the archived root
+        /// The archived root: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
         query: String,
-        /// Scope search to a specific charter (name, alias, or UUID)
+        /// Scope search to a specific charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title
         #[arg(long)]
         charter: Option<String>,
         /// Active .actions file whose completed sibling holds the tree; otherwise workspace search
@@ -1306,7 +1319,7 @@ pub enum ImportTarget {
         /// Source .ics file containing recurring VEVENTs or VTODOs
         source: PathBuf,
 
-        /// Target charter (name, alias, or UUID). Defaults to source filename stem.
+        /// Target charter ('#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title). Defaults to source filename stem.
         #[arg(long)]
         charter: Option<String>,
 
@@ -1367,7 +1380,7 @@ pub enum SyncTarget {
         #[arg(long, value_enum)]
         conflict: Option<ConflictResolutionArg>,
 
-        /// Apply --conflict only to this action (full or short UUID)
+        /// Apply --conflict only to this action: '#<uuid or prefix>' (quoted) or urn:uuid:<uuid>
         #[arg(long, requires = "conflict")]
         action: Option<String>,
     },

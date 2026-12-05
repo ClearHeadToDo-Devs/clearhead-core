@@ -78,7 +78,7 @@ fn fresh_init_names_the_activation_command_for_its_new_root() {
         .expect("init should assign a root ID");
     output.stdout(
         predicate::str::contains("is New").and(predicate::str::contains(format!(
-            "clearhead update charter {id} --state active"
+            "clearhead update charter urn:uuid:{id} --state active"
         ))),
     );
 }
@@ -98,7 +98,7 @@ fn user_init_uses_a_stable_selector_for_a_shell_unsafe_name() {
         .find_map(|line| line.strip_prefix("id: "))
         .expect("init should assign a root ID");
     output.stdout(predicate::str::contains(format!(
-        "clearhead update charter {id} --state active"
+        "clearhead update charter urn:uuid:{id} --state active"
     )));
 }
 

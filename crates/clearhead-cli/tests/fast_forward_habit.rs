@@ -67,7 +67,7 @@ fn exclusions_preserve_history_and_do_not_materialize_the_next_slot_early() {
     env.write_text(SIDECAR, &format!(r#"{{"habits":{{"{HABIT}":{{"frame":"UTC","exdate":["EXDATE:20261108T080000Z"],"keep":42}}}}}}"#));
 
     let cutoff = "2026-11-07T09:00:00+01:00".parse().unwrap();
-    let result = fast_forward(&env.data_dir, HABIT, cutoff, false).unwrap();
+    let result = fast_forward(&env.data_dir, &format!("#{HABIT}"), cutoff, false).unwrap();
     assert_eq!(result.skipped, 1); // Exact boundary is due, not future.
     assert_eq!(result.next_slot.unwrap().as_str(), key(9));
     assert_eq!(
@@ -116,7 +116,7 @@ fn editing_rule_can_introduce_due_slots_that_fast_forward_never_skipped() {
     env.write_actions(SOURCE, &defining(2));
     let now = "2026-11-06T12:00:00Z".parse().unwrap();
     assert_eq!(
-        fast_forward(&env.data_dir, HABIT, now, false)
+        fast_forward(&env.data_dir, &format!("#{HABIT}"), now, false)
             .unwrap()
             .skipped,
         1

@@ -19,9 +19,6 @@
 //! Frontmatter fields have a separate rule: charter parents and objective
 //! references also accept a complete bare UUID, not a bare UUID prefix.
 
-#[doc(hidden)]
-pub mod legacy;
-
 use crate::domain::{Action, Charter, DomainModel, Objective, Plan};
 use crate::workspace::MarkdownCharter;
 use std::fmt;

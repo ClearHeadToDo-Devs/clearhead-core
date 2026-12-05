@@ -28,7 +28,7 @@ fn parent_roles_and_directory_charters_are_ordinary_paths() {
                 .args([
                     "update",
                     "action",
-                    "01951111-0000-7000-8000-000000000010",
+                    "#01951111-0000-7000-8000-000000000010",
                     "--file",
                     env.data_dir.join(&action).to_str().unwrap(),
                     "--name",

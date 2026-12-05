@@ -56,7 +56,7 @@ fn closed_action_notes_print_newest_last_as_text_and_json() {
     );
 
     env.command()
-        .args(["show", "notes", &ACTION[..8]])
+        .args(["show", "notes", &format!("#{}", &ACTION[..8])])
         .assert()
         .success()
         .stdout(
@@ -64,7 +64,7 @@ fn closed_action_notes_print_newest_last_as_text_and_json() {
              2026-11-02T00:00:00Z  agent:test\n  second\n",
         );
     assert_eq!(
-        notes_json(&env, ACTION),
+        notes_json(&env, &format!("#{ACTION}")),
         json!([
             {"at": "2026-11-01T00:00:00Z", "by": "agent:test", "text": "first\nmore"},
             {"at": "2026-11-02T00:00:00Z", "by": "agent:test", "text": "second"}
@@ -85,7 +85,7 @@ fn an_archived_charter_without_notes_resolves_by_id_as_jot_does() {
         .assert()
         .success();
 
-    assert_eq!(notes_json(&env, CHARTER), json!([]));
+    assert_eq!(notes_json(&env, &format!("#{CHARTER}")), json!([]));
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn archived_charter_action_and_habit_notes_resolve_by_id_once_each() {
         .success();
 
     for id in [ACTION, CHARTER, HABIT] {
-        let notes = notes_json(&env, id);
+        let notes = notes_json(&env, &format!("#{id}"));
         assert_eq!(notes.as_array().unwrap().len(), 1, "{id}");
         assert_eq!(notes[0]["text"], id);
     }
@@ -184,7 +184,7 @@ fn a_corrupt_sidecar_is_reported_not_silently_skipped() {
     );
     env.write_text("charters/.broken.json", "{ not json");
     env.command()
-        .args(["show", "notes", ACTION])
+        .args(["show", "notes", &format!("#{ACTION}")])
         .assert()
         .success()
         .stdout(predicate::str::contains("kept"))

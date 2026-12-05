@@ -123,7 +123,7 @@ fn report(plan: &InitPlan) {
         if let RootId::Resolved(root_id) = plan.root_id {
             println!(
                 "The root charter '{}' is New; its Actions are hidden from engagement until activated. \
-                 Run `clearhead update charter {root_id} --state active` when ready.",
+                 Run `clearhead update charter urn:uuid:{root_id} --state active` when ready.",
                 name
             );
         } else {

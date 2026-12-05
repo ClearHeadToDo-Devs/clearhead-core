@@ -27,7 +27,7 @@ use super::sync_store::{
 };
 use crate::config::PlanComponentKind;
 use crate::domain::{Action, ActionState, DomainModel, Plan};
-use crate::reference::legacy::select_reference;
+use crate::reference::select_argument_reference;
 use crate::reference::{ReferenceEntity, ReferenceSelection};
 use crate::workspace::actions::format::require_actions_formatting;
 use crate::workspace::charter::MarkdownCharter;
@@ -314,7 +314,9 @@ impl SyncReport {
                     .map(|entry| entry as &dyn ReferenceEntity),
             )
             .collect();
-        match select_reference(&conflicts, query) {
+        match select_argument_reference(&conflicts, query)
+            .map_err(|error| WorkspaceError::Actions(error.to_string()))?
+        {
             ReferenceSelection::Unique { index, .. } => Ok(conflicts[index].reference_id()),
             ReferenceSelection::NotFound => Err(WorkspaceError::Actions(format!(
                 "no unresolved calendar conflict matches '{query}'"
@@ -2479,7 +2481,7 @@ mod tests {
     #[test]
     fn a_scoped_choice_resolves_only_the_selected_action() {
         let report = two_conflicts()
-            .resolve_conflicts(Some(&choice(Some("019bff"))))
+            .resolve_conflicts(Some(&choice(Some("#019bff"))))
             .unwrap();
         assert_eq!(
             report.entries[0].title,
@@ -2493,7 +2495,7 @@ mod tests {
 
     #[test]
     fn a_scoped_choice_must_name_one_conflicting_action() {
-        let unknown = two_conflicts().resolve_conflicts(Some(&choice(Some("ffff"))));
+        let unknown = two_conflicts().resolve_conflicts(Some(&choice(Some("#ffff"))));
         assert!(
             unknown
                 .unwrap_err()
@@ -2503,13 +2505,13 @@ mod tests {
 
         let mut report = two_conflicts();
         report.entries[1].title = Reconcile::NoOp;
-        let settled = report.resolve_conflicts(Some(&choice(Some("019bff"))));
+        let settled = report.resolve_conflicts(Some(&choice(Some("#019bff"))));
         assert!(
             settled.is_err(),
             "an action without a conflict is not selectable"
         );
 
-        let ambiguous = two_conflicts().resolve_conflicts(Some(&choice(Some("019b"))));
+        let ambiguous = two_conflicts().resolve_conflicts(Some(&choice(Some("#019b"))));
         assert!(ambiguous.unwrap_err().to_string().contains("more than one"));
     }
 

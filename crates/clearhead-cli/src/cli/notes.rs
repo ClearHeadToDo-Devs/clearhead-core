@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clearhead_core::reference::legacy::select_reference;
+use clearhead_core::reference::select_argument_reference;
 use clearhead_core::workspace::sidecar::{Note, notes_across};
 use clearhead_core::workspace::{CharterMetadata, WorkspaceRead};
 use clearhead_core::{ReferenceEntity, ReferenceSelection};
@@ -74,7 +74,7 @@ fn owners_with_sidecars(
 }
 
 fn resolve_owner(owners: &[NoteOwner], query: &str) -> anyhow::Result<Uuid> {
-    match select_reference(owners, query) {
+    match select_argument_reference(owners, query)? {
         ReferenceSelection::Unique { index, .. } => Ok(owners[index].id),
         ReferenceSelection::Ambiguous { indices, .. } => {
             let candidates: Vec<String> =
