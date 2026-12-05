@@ -9,11 +9,11 @@ fn habit_release_uses_published_registry_grammar_and_specification() {
     );
     assert_eq!(
         clearhead_core::workspace::sidecar::CHARTER_METADATA_SCHEMA_URL,
-        "https://clearhead.dev/schemas/v0.8.0/charter_metadata.schema.json"
+        "https://clearhead.dev/schemas/v0.10.0/charter_metadata.schema.json"
     );
     assert_eq!(
         clearhead_core::workspace::manifest::WORKSPACE_SCHEMA_URL,
-        "https://clearhead.dev/schemas/v0.8.0/workspace.schema.json"
+        "https://clearhead.dev/schemas/v0.10.0/workspace.schema.json"
     );
 
     let output = std::process::Command::new("cargo")
