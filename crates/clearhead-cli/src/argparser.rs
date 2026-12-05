@@ -1350,6 +1350,10 @@ pub enum SyncTarget {
     /// conflicts remain for a person to decide (also on --dry-run), and 1 when
     /// the sync cannot run.
     Calendar {
+        /// Accept deletions even when every calendar collection with sync history is empty
+        #[arg(long)]
+        force_delete: bool,
+
         /// Dry run: show what would be changed without writing
         #[arg(long)]
         dry_run: bool,

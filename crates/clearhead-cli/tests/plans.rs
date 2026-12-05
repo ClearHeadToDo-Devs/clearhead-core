@@ -475,13 +475,16 @@ fn test_sync_events_command() {
 fn test_sync_calendar_dry_run_matches_vevent_creation_and_unlink_lifecycle_without_writes() {
     let env = TestEnv::new();
     let uuid = "019baaec-00b6-7991-be34-94b6821261e1";
-    // Only a partial collection loss is deletion evidence under Decision 64.
-    let survivor = "[ ] Still here @2026-06-01 #019baaec-00b6-7991-be34-94b6821261ef\n";
+    // Deleting inbox's only event is a deletion while work remains populated.
+    env.write_actions(
+        "work.actions",
+        "[ ] Still here @2026-06-01 #019baaec-00b6-7991-be34-94b6821261ef\n",
+    );
     let actions_path = env.data_dir.join("charters/inbox.actions");
     let resource = env.data_dir.join(format!("plans/inbox/{uuid}.ics"));
     env.write_actions(
         "inbox.actions",
-        &format!("[ ] Focus @2026-04-28T10:00 :2026-04-28T11:00 #{uuid}\n{survivor}"),
+        &format!("[ ] Focus @2026-04-28T10:00 :2026-04-28T11:00 #{uuid}"),
     );
 
     let before = snapshot_tree(&env.data_dir);
@@ -534,11 +537,11 @@ fn test_sync_calendar_dry_run_matches_vevent_creation_and_unlink_lifecycle_witho
 
     fs::write(
         &actions_path,
-        format!("[ ] Focus @2026-04-29T10:00 :2026-04-29T11:00 #{uuid}\n{survivor}"),
+        format!("[ ] Focus @2026-04-29T10:00 :2026-04-29T11:00 #{uuid}\n"),
     )
     .unwrap();
     env.command().args(["sync", "calendar"]).assert().success();
-    fs::write(&actions_path, format!("[ ] Focus #{uuid}\n{survivor}")).unwrap();
+    fs::write(&actions_path, format!("[ ] Focus #{uuid}\n")).unwrap();
     let before_clear = snapshot_tree(&env.data_dir);
     env.command()
         .args(["sync", "calendar", "--dry-run"])
@@ -773,12 +776,11 @@ fn test_sync_calendar_imports_calendar_created_vtodo_with_arbitrary_uid() {
     let resource = fs::read_to_string(&original_resource).unwrap();
     assert!(resource.contains(&format!("UID:{}", uid)));
 
-    // A partial deletion unschedules and unlinks the native Action without
-    // recreating the projection or deriving identity from the UID. An empty
-    // collection instead preserves schedules (Decision 64).
+    // Deleting the collection's only resource unschedules and unlinks the
+    // Action; a different collection still holds an event.
     env.write_actions(
-        "inbox.actions",
-        &format!("{actions}\n[ ] Still here @2026-06-01 #019baaec-00b6-7991-be34-94b6821261ef\n"),
+        "work.actions",
+        "[ ] Still here @2026-06-01 #019baaec-00b6-7991-be34-94b6821261ef\n",
     );
     env.command().arg("sync").arg("calendar").assert().success();
     fs::remove_file(&original_resource).unwrap();
@@ -848,13 +850,17 @@ fn test_sync_calendar_refuses_to_invent_a_charter_for_an_unowned_collection() {
 }
 
 #[test]
-fn test_sync_calendar_partial_deletion_unschedules_without_recreating_projection() {
+fn test_sync_calendar_deletion_unschedules_without_recreating_projection() {
     let env = TestEnv::new();
+    env.write_actions(
+        "work.actions",
+        "[ ] Still here @2026-06-01 #019baaec-00b6-7991-be34-94b6821261ef\n",
+    );
     let uuid = "019baaec-00b6-7991-be34-94b68212619a";
     env.write_actions(
         "inbox.actions",
         &format!(
-            "[-] Keep the action @2026-04-28T10:00 :2026-04-29T17:00 !7 +work #{}\n[ ] Still here @2026-06-01 #019baaec-00b6-7991-be34-94b6821261ef\n",
+            "[-] Keep the action @2026-04-28T10:00 :2026-04-29T17:00 !7 +work #{}",
             uuid
         ),
     );

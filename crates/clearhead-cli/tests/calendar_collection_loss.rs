@@ -1,13 +1,14 @@
-use clearhead_cli::filesystem::calendar::{
-    plans_sync_store_path, preview_calendar_sync_with_component, read_plans_sync_store,
-    sync_calendar_with_component,
-};
+use clearhead_cli::filesystem::calendar::{read_plans_sync_store, sync_calendar_with_component};
 use clearhead_core::PlanComponentKind;
 use clearhead_core::domain::ActionState;
 use clearhead_core::workspace::{parse_actions, parse_sidecar};
 use uuid::Uuid;
 
-fn absent_projection_keeps_schedules(missing: bool, whole_vdir: bool) {
+mod common;
+use common::{TestEnv, snapshot_tree};
+use predicates::str::contains;
+
+fn absent_projection(missing: bool, whole_vdir: bool) {
     for component_kind in [PlanComponentKind::VEvent, PlanComponentKind::VTodo] {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
@@ -24,7 +25,7 @@ fn absent_projection_keeps_schedules(missing: bool, whole_vdir: bool) {
             ),
         )
         .unwrap();
-        // A live sibling collection must not make an absent inbox look partial.
+        // A live sibling collection makes deleting inbox's last event a deletion.
         std::fs::write(
             data.join("charters/work.actions"),
             "[ ] Other collection @2026-04-21 #019baaec-00b6-7991-be34-94b6821261cf\n",
@@ -35,8 +36,6 @@ fn absent_projection_keeps_schedules(missing: bool, whole_vdir: bool) {
         let resource_before = std::fs::read(&resource).unwrap();
         let actions_before = std::fs::read(&actions).unwrap();
         let sidecar_before = std::fs::read(&sidecar).unwrap();
-        let store_path = plans_sync_store_path(&project);
-        let store_before = std::fs::read(&store_path).unwrap();
         let target = if whole_vdir {
             plans.clone()
         } else {
@@ -49,61 +48,182 @@ fn absent_projection_keeps_schedules(missing: bool, whole_vdir: bool) {
             std::fs::write(target.join(".displayname"), "Inbox\n").unwrap();
         }
 
-        for _ in 0..2 {
-            let preview =
-                preview_calendar_sync_with_component(&project, None, component_kind).unwrap();
-            let result = sync_calendar_with_component(&project, None, component_kind).unwrap();
-            assert_eq!(
-                std::fs::read(&actions).unwrap(),
-                actions_before,
-                "absent projection must not unschedule the Action"
-            );
+        if whole_vdir {
+            let before = snapshot_tree(&data);
+            for _ in 0..2 {
+                let error = sync_calendar_with_component(&project, None, component_kind)
+                    .expect_err("an emptied calendar with history must be refused");
+                assert!(error.to_string().contains("--force-delete"), "{error}");
+                assert_eq!(snapshot_tree(&data), before);
+            }
+            // Restoring the projection releases the refusal without editing state.
+            std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
+            std::fs::write(&resource, &resource_before).unwrap();
+            sync_calendar_with_component(&project, None, component_kind).unwrap();
+            assert_eq!(std::fs::read(&actions).unwrap(), actions_before);
             assert_eq!(std::fs::read(&sidecar).unwrap(), sidecar_before);
-            assert_eq!(std::fs::read(&store_path).unwrap(), store_before);
-            assert!(
-                preview.report.lifecycle.is_empty(),
-                "no server deletion may be planned"
-            );
-            assert!(result.report.lifecycle.is_empty());
-            assert_eq!(preview.report.tally().take_action, 0);
-            assert_eq!(result.applied.take_action, 0);
-            assert_eq!(result.applied.take_calendar, 0);
-            assert!(
-                !resource.exists(),
-                "sync must not regenerate an absent collection"
-            );
-            assert_eq!(target.exists(), !missing);
+            assert_eq!(std::fs::read(&resource).unwrap(), resource_before);
+        } else {
+            sync_calendar_with_component(&project, None, component_kind).unwrap();
+            let parsed = parse_actions(&std::fs::read_to_string(&actions).unwrap()).unwrap();
+            assert_eq!(parsed.len(), 1);
+            assert!(parsed[0].planned.is_none());
+            assert!(!resource.exists());
+            let before = snapshot_tree(&data);
+            sync_calendar_with_component(&project, None, component_kind).unwrap();
+            assert_eq!(snapshot_tree(&data), before);
         }
-
-        // Once the projection returns, its original agreement still applies.
-        std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
-        std::fs::write(&resource, &resource_before).unwrap();
-        sync_calendar_with_component(&project, None, component_kind).unwrap();
-        assert_eq!(std::fs::read(&actions).unwrap(), actions_before);
-        assert_eq!(std::fs::read(&sidecar).unwrap(), sidecar_before);
-        assert_eq!(std::fs::read(&store_path).unwrap(), store_before);
-        assert_eq!(std::fs::read(&resource).unwrap(), resource_before);
     }
 }
 
 #[test]
-fn an_empty_plans_vdir_keeps_action_schedules_and_sync_state() {
-    absent_projection_keeps_schedules(false, true);
+fn an_empty_plans_vdir_refuses_without_changing_schedules_or_sync_state() {
+    absent_projection(false, true);
 }
 
 #[test]
-fn a_missing_plans_vdir_keeps_action_schedules_and_sync_state() {
-    absent_projection_keeps_schedules(true, true);
+fn a_missing_plans_vdir_refuses_without_changing_schedules_or_sync_state() {
+    absent_projection(true, true);
 }
 
 #[test]
-fn an_empty_collection_is_absent_even_when_another_collection_has_events() {
-    absent_projection_keeps_schedules(false, false);
+fn an_empty_collection_unschedules_when_another_collection_has_events() {
+    absent_projection(false, false);
 }
 
 #[test]
-fn a_missing_collection_is_absent_even_when_another_collection_has_events() {
-    absent_projection_keeps_schedules(true, false);
+fn a_missing_collection_unschedules_when_another_collection_has_events() {
+    absent_projection(true, false);
+}
+
+#[test]
+fn cli_refuses_missing_or_emptied_historied_calendars_and_force_delete_unschedules() {
+    for codec in ["vevent", "vtodo"] {
+        for missing in [true, false] {
+            for unrelated_event in [false, true] {
+                let env = TestEnv::new();
+                env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
+                env.write_actions(
+                    "inbox.actions",
+                    "[ ] Keep @2026-04-20 #019baaec-00b6-7991-be34-94b6821261c0\n",
+                );
+                env.write_actions(
+                    "work.actions",
+                    "[ ] Work @2026-04-21 #019baaec-00b6-7991-be34-94b6821261c1\n",
+                );
+                env.command().args(["sync", "calendar"]).assert().success();
+                let plans = env.data_dir.join("plans");
+                std::fs::remove_dir_all(&plans).unwrap();
+                if !missing {
+                    std::fs::create_dir_all(plans.join("inbox")).unwrap();
+                    std::fs::create_dir_all(plans.join("work")).unwrap();
+                    std::fs::write(plans.join("inbox/.displayname"), "Inbox\n").unwrap();
+                }
+                if unrelated_event {
+                    // A never-synced collection must not mask the loss of every
+                    // collection that has sync history.
+                    env.write_actions("fresh.actions", "");
+                    env.write_plan_ics("fresh", "foreign.ics", &["Unrelated"]);
+                }
+                let before = snapshot_tree(&env.data_dir);
+                for dry_run in [false, true] {
+                    let mut command = env.command();
+                    command.args(["sync", "calendar"]);
+                    if dry_run {
+                        command.arg("--dry-run");
+                    }
+                    command.assert().code(1).stderr(contains("--force-delete"));
+                    assert_eq!(snapshot_tree(&env.data_dir), before);
+                }
+                env.command()
+                    .args(["sync", "calendar", "--force-delete", "--dry-run"])
+                    .assert()
+                    .success()
+                    .stdout(contains("unscheduled"));
+                assert_eq!(snapshot_tree(&env.data_dir), before);
+                env.command()
+                    .args(["sync", "calendar", "--force-delete"])
+                    .assert()
+                    .success();
+                for charter in ["inbox", "work"] {
+                    let source = std::fs::read_to_string(
+                        env.data_dir.join(format!("charters/{charter}.actions")),
+                    )
+                    .unwrap();
+                    let actions = parse_actions(&source).unwrap();
+                    assert_eq!(actions.len(), 1);
+                    assert!(actions[0].planned.is_none(), "{source}");
+                }
+                let store = read_plans_sync_store(&env.data_dir, &plans).unwrap();
+                assert!(!store.actions.contains_key(
+                    &Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261c0").unwrap()
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn habit_only_history_also_refuses_an_emptied_calendar_without_lowering_steps() {
+    let env = TestEnv::new();
+    env.write_actions("next.habits.actions", "[=] Review @2026-11-09 R:FREQ=DAILY;COUNT=3 #01951111-0000-7000-8000-000000000091\n  >[ ] Keep step #01951111-0000-7000-8000-000000000092\n");
+    env.command().args(["sync", "calendar"]).assert().success();
+    std::fs::remove_dir_all(env.data_dir.join("plans")).unwrap();
+    let before = snapshot_tree(&env.data_dir);
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .code(1)
+        .stderr(contains("--force-delete"));
+    assert_eq!(snapshot_tree(&env.data_dir), before);
+    assert!(!env.data_dir.join("charters/next.actions").exists());
+}
+
+#[test]
+fn first_sync_publishes_into_missing_or_empty_vdir_without_force_delete() {
+    for codec in ["vevent", "vtodo"] {
+        for missing in [true, false] {
+            let env = TestEnv::new();
+            env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
+            let id = "019baaec-00b6-7991-be34-94b6821261c0";
+            env.write_actions("inbox.actions", &format!("[ ] First @2026-04-20 #{id}\n"));
+            if !missing {
+                std::fs::create_dir_all(env.data_dir.join("plans/inbox")).unwrap();
+            }
+            env.command().args(["sync", "calendar"]).assert().success();
+            assert!(env.data_dir.join(format!("plans/inbox/{id}.ics")).exists());
+        }
+    }
+}
+
+#[test]
+fn moving_a_synced_action_to_a_new_collection_does_not_duplicate_or_defer_it() {
+    for codec in ["vevent", "vtodo"] {
+        let env = TestEnv::new();
+        env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
+        let id = "019baaec-00b6-7991-be34-94b6821261c0";
+        let source = format!("[ ] Keep @2026-04-20T10:00:00Z #{id}\n");
+        env.write_actions("inbox.actions", &source);
+        env.command().args(["sync", "calendar"]).assert().success();
+        env.write_actions("inbox.actions", "");
+        env.write_actions(
+            "work.actions",
+            &format!("{source}[ ] New @2026-04-21 #019baaec-00b6-7991-be34-94b6821261c1\n"),
+        );
+        env.command().args(["sync", "calendar"]).assert().success();
+        let inbox = std::fs::read_to_string(env.data_dir.join("charters/inbox.actions")).unwrap();
+        let work = std::fs::read_to_string(env.data_dir.join("charters/work.actions")).unwrap();
+        assert!(parse_actions(&inbox).unwrap().is_empty(), "{inbox}");
+        let parsed = parse_actions(&work).unwrap();
+        assert_eq!(parsed.len(), 2, "{work}");
+        assert_eq!(parsed[0].id.to_string(), id);
+        assert!(work.contains("@2026-04-20T10:00"), "{work}");
+        assert!(
+            env.data_dir
+                .join("plans/work/019baaec-00b6-7991-be34-94b6821261c1.ics")
+                .exists()
+        );
+    }
 }
 
 #[test]
@@ -120,7 +240,7 @@ fn partial_calendar_deletion_unschedules_unlinks_and_can_be_rescheduled_in_both_
         std::fs::create_dir_all(plans_root.join("inbox")).unwrap();
         let action_id =
             Uuid::parse_str(&format!("019baaec-00b6-7991-be34-94b6821261c{index}")).unwrap();
-        // Decision 64 protects an empty collection, not a partial deletion.
+        // Retain an event to exercise deletion within a populated collection.
         let survivor_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261cf").unwrap();
         let survivor = format!("[ ] Still here @2026-04-21T10:00:00+00:00 #{survivor_id}\n");
         std::fs::write(

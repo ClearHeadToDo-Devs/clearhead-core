@@ -100,15 +100,18 @@ pub fn sync_calendar(
     dry_run: bool,
     conflict: Option<crate::argparser::ConflictResolutionArg>,
     action: Option<String>,
+    force_delete: bool,
 ) -> anyhow::Result<()> {
     ctx.require_source_integrity("sync calendar")?;
     let choice = conflict_choice(conflict, action);
+    let options = clearhead_cli::filesystem::CalendarSyncOptions { force_delete };
 
     if dry_run {
-        let preview = clearhead_cli::filesystem::preview_calendar_sync_with_component(
+        let preview = clearhead_cli::filesystem::preview_calendar_sync_with_options(
             &ctx.data_dir,
             choice.as_ref(),
             ctx.config.plan_component,
+            options,
         )?;
         render_sync_report(&preview.report);
         let tally = preview.report.tally();
@@ -121,10 +124,11 @@ pub fn sync_calendar(
         return Ok(());
     }
 
-    let result = clearhead_cli::filesystem::sync_calendar_with_component(
+    let result = clearhead_cli::filesystem::sync_calendar_with_options(
         &ctx.data_dir,
         choice.as_ref(),
         ctx.config.plan_component,
+        options,
     )?;
 
     // Name the collections this sync materialized. A collection directory is a

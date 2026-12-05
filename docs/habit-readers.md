@@ -135,6 +135,13 @@ native lineage, not discovery or lowering of Habit/template rows. Additional
 identity through DATE/floating/UTC moves, retained future edits, Action-UUID
 conflict resolution, dry runs and stable replay.
 
+The 2026-12-05 calendar refusal audit adds sync-store map lookups only: it uses
+already loaded Action/Habit ownership and Plan UIDs to recognize populated
+collections with history. No new file discovery or Habit-to-Action lowering is
+introduced. `calendar_collection_loss` covers unchanged local bytes on refusal,
+first publication, last-event deletion among populated sibling collections,
+forced deletion, and moving an Action without losing its old projection.
+
 ## Guard and evidence
 
 `python3 scripts/habit-reader-gate.py` compares source-match counts with

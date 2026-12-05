@@ -74,6 +74,13 @@ pub struct CalendarSyncPreview {
     pub rolled_forward: usize,
 }
 
+/// Policy for an explicitly requested calendar synchronization.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CalendarSyncOptions {
+    /// Accept an emptied calendar as deletion evidence instead of refusing sync.
+    pub force_delete: bool,
+}
+
 struct PreparedCalendarSync {
     mounts: NativeWorkspaceMounts,
     inventory: clearhead_core::workspace::resource::WorkspaceMounts<MountInventory>,
@@ -158,9 +165,29 @@ pub fn sync_calendar_with_component(
     conflict: Option<&SyncConflictChoice>,
     configured_component: PlanComponentKind,
 ) -> Result<CalendarSyncResult, WorkspaceError> {
+    sync_calendar_with_options(
+        workspace_root,
+        conflict,
+        configured_component,
+        CalendarSyncOptions::default(),
+    )
+}
+
+pub fn sync_calendar_with_options(
+    workspace_root: &Path,
+    conflict: Option<&SyncConflictChoice>,
+    configured_component: PlanComponentKind,
+    options: CalendarSyncOptions,
+) -> Result<CalendarSyncResult, WorkspaceError> {
     let mounts = NativeWorkspaceMounts::resolve(workspace_root);
 
-    let planned = prepare_calendar_sync(workspace_root, conflict, configured_component, mounts)?;
+    let planned = prepare_calendar_sync(
+        workspace_root,
+        conflict,
+        configured_component,
+        options,
+        mounts,
+    )?;
     if planned.mounts.inventory()? != planned.inventory {
         return Err(WorkspaceError::Actions(
             "workspace or plans vdir changed before calendar sync delivery".into(),
@@ -181,8 +208,28 @@ pub fn preview_calendar_sync_with_component(
     conflict: Option<&SyncConflictChoice>,
     configured_component: PlanComponentKind,
 ) -> Result<CalendarSyncPreview, WorkspaceError> {
+    preview_calendar_sync_with_options(
+        workspace_root,
+        conflict,
+        configured_component,
+        CalendarSyncOptions::default(),
+    )
+}
+
+pub fn preview_calendar_sync_with_options(
+    workspace_root: &Path,
+    conflict: Option<&SyncConflictChoice>,
+    configured_component: PlanComponentKind,
+    options: CalendarSyncOptions,
+) -> Result<CalendarSyncPreview, WorkspaceError> {
     let mounts = NativeWorkspaceMounts::resolve(workspace_root);
-    let planned = prepare_calendar_sync(workspace_root, conflict, configured_component, mounts)?;
+    let planned = prepare_calendar_sync(
+        workspace_root,
+        conflict,
+        configured_component,
+        options,
+        mounts,
+    )?;
     Ok(CalendarSyncPreview {
         report: planned.report,
         rolled_forward: planned.rolled_forward,
@@ -193,6 +240,7 @@ fn prepare_calendar_sync(
     workspace_root: &Path,
     conflict: Option<&SyncConflictChoice>,
     configured_component: PlanComponentKind,
+    options: CalendarSyncOptions,
     mounts: NativeWorkspaceMounts,
 ) -> Result<PreparedCalendarSync, WorkspaceError> {
     let inventory = mounts.inventory()?;
@@ -216,28 +264,43 @@ fn prepare_calendar_sync(
         .iter()
         .filter_map(|resource| resource.relative_path.parent())
         .collect::<HashSet<_>>();
-    let absent_collections = workspace
-        .charters
+    // The store has no collection paths. Recognize history both by current
+    // ownership and by UID, so moving an Action in plaintext cannot hide its
+    // still-present projection in the old collection.
+    let historied_uids = store
+        .actions
         .iter()
-        .filter(|charter| {
-            !observed_collections.contains(charter.plans_dir.as_path())
-                && (charter
-                    .actions
-                    .iter()
-                    .any(|action| store.actions.contains_key(&action.action.id))
-                    || charter
-                        .habits
-                        .iter()
-                        .any(|habit| store.actions.contains_key(&habit.definition.id)))
+        .flat_map(|(id, fields)| {
+            std::iter::once(id.to_string()).chain(
+                fields
+                    .get(clearhead_core::workspace::calendar::sync_store::UID_FIELD)
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned),
+            )
         })
-        .map(|charter| charter.plans_dir.clone())
         .collect::<HashSet<_>>();
-    // An entirely absent collection is not deletion evidence (Decision 64).
-    // Leave its Actions, links and merge bases out of every sync planner until
-    // resources return. A nonempty collection still reconciles missing events.
-    workspace
-        .charters
-        .retain(|charter| !absent_collections.contains(&charter.plans_dir));
+    let populated_history = workspace.charters.iter().any(|charter| {
+        observed_collections.contains(charter.plans_dir.as_path())
+            && (charter
+                .actions
+                .iter()
+                .any(|action| store.actions.contains_key(&action.action.id))
+                || charter
+                    .habits
+                    .iter()
+                    .any(|habit| store.actions.contains_key(&habit.definition.id))
+                || charter.plans.iter().any(|plan| {
+                    plan.plan
+                        .external_id
+                        .as_ref()
+                        .is_some_and(|uid| historied_uids.contains(uid))
+                }))
+    });
+    if !options.force_delete && !store.actions.is_empty() && !populated_history {
+        return Err(WorkspaceError::Actions(
+            "sync calendar refused: plans vdir is missing or every collection with sync history is empty; restore the calendar or use --force-delete to accept these deletions".into(),
+        ));
+    }
     let now = Local::now();
     let action_resources =
         sync_action_resources(&workspace, &SyncReport::default(), &mounts, Vec::new())?;
@@ -417,14 +480,6 @@ fn prepare_calendar_sync(
     report.habit_series = habit_exports.series.plan(&store)?;
     report.habit_pending = habit_exports.series.pending_ids();
     report.warnings.extend(habit_exports.warnings);
-    let mut absent_collections = absent_collections.into_iter().collect::<Vec<_>>();
-    absent_collections.sort();
-    report.warnings.extend(absent_collections.iter().map(|path| {
-        format!(
-            "calendar collection {} is empty or missing with existing sync history; synchronization deferred",
-            path.display()
-        )
-    }));
     let mut mirror_resources = linked_mirrors;
     mirror_resources.extend(sync_recurring_mirror_resources(
         &observation.resources,

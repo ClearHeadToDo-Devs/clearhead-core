@@ -103,7 +103,7 @@ Each run uses fresh storage and vdirsyncer status; it never resets your existing
 | `03b_caldav_retitle_lands_on_action` | A CalDAV retitle updates the original Action title, retains its schedule and remains stable on another cycle (Decision 64 XFAIL). |
 | `04_caldav_series_edit_lands_on_habit` | A phone-created series becomes a Habit; a later series retitle and move update that Habit without duplicating the remote series. |
 | `05_same_field_conflict_is_held_with_exit_2` | Divergent schedule edits retain both values, stop at ClearHead with exit 2, and remain unresolved on dry-run. |
-| `06_empty_or_moved_vdir_deletes_nothing` | Probe moved and empty plans vdirs through the service chain, then run ClearHead directly against an empty vdir. Preserve remote hrefs, ETags and content, and the original Action schedule. A safety refusal or a safe restore is acceptable. |
+| `06_empty_or_moved_vdir_deletes_nothing` | Probe moved and empty plans vdirs through the service chain. Direct ClearHead sync against an emptied vdir must refuse with nonzero exit and byte-identical local data. An explicit `--force-delete` probe must unschedule the original Action. Every probe preserves remote hrefs, ETags and content. |
 
 The Habit checks and one-off retitle check **run**, not skip. Only assertions whose messages start with
 `Decision 64:` can be `XFAIL`; any other assertion in those checks is `FAIL`.
@@ -127,7 +127,7 @@ system temporary directory; `--artifacts /some/private/scratch` supplies your ow
 It must not be inside any project `.clearhead` workspace.
 Inspect `commands.log` and `radicale.log` in each printed scenario directory. Scenario 06 also writes
 `safety-probes.jsonl`: each probe's state, stopping step (`pull`, `clearhead` or `push`), exit code and complete
-before/after resource maps (href, ETag and byte-exact content encoded as hex), including on assertion failure.
+before/after resource maps (href, ETag and byte-exact content encoded as hex), plus local workspace snapshots, including on assertion failure.
 After inspection, remove only those
 throwaway directories; do not point cleanup at a live workspace or Radicale store. Runner safety checks need no services:
 
@@ -371,15 +371,23 @@ Deleting an established Plan resource unschedules its Action; it does not cancel
 
 ## Missing or empty vdir: stop, do not force deletion
 
-A missing mount, moved `plans/` directory or unexpectedly empty charter collection is not evidence that you
-intended to delete your calendars. Stop the timer and inspect `clearhead debug`, the filesystem boundary,
-transport logs and collection mapping. Keep the vdirsyncer status database: deleting it destroys the baseline
-that distinguishes an absent resource from a new one. Do not use `--force-delete`, remove an empty-storage
-protection, or reset the pair to make the next run green. Restore the correct local directory/mount, preview
-reconciliation, and confirm the remote resources still exist before restarting the timer. Scenario 06 probes
-both missing and empty local storage through the actual three-command service order, records where it
-stops, and separately invokes `clearhead sync calendar` directly against an empty vdir without a preceding
-pull. This last probe tests ClearHead's behaviour even when vdirsyncer's guard stops the service chain.
+With existing sync history, `clearhead sync calendar` exits **1** without changing Actions, sync state or
+calendar resources when the whole `plans/` vdir is missing or every collection with sync history is empty
+(Decision 69). It names `--force-delete` in the refusal. Dry-run applies the same guard. A first sync with no
+history still publishes normally. Deleting one collection's last event while another historied collection
+holds events is an ordinary deletion: the corresponding Action is unscheduled, not cancelled or deleted.
+
+For unexpected loss, stop the timer and inspect `clearhead debug`, the filesystem boundary, transport logs
+and collection mapping. Keep vdirsyncer's status database: deleting it destroys its baseline. Restore the
+correct local directory/mount, preview reconciliation, and confirm remote resources before restarting the
+timer. Do not automate a force flag or reset the pair merely to make the next run green.
+
+Only after confirming that the deletions were intentional, preview with
+`clearhead sync calendar --force-delete --dry-run`, then apply with
+`clearhead sync calendar --force-delete`. This ClearHead flag bypasses its whole-calendar refusal; it does
+not change vdirsyncer's separate empty-storage protection. Scenario 06 checks the service chain's moved
+and empty probes, direct ClearHead refusal with byte-identical local data, and explicit forced unscheduling.
+The direct probes do not push to the server.
 
 ## Reset and reseed
 
