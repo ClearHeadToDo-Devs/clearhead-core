@@ -56,9 +56,11 @@ step "pure-core source gate"            sh scripts/pure-core-source-gate.sh
 step "habit reader inventory regressions" env PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_habit_reader_gate.py
 step "habit reader caller inventory"     python3 scripts/habit-reader-gate.py
 if [ "$fast" -eq 0 ]; then
+  # Relax Cargo's forced snapshot pin only for this matrix. The independent
+  # expectation lets matrix_uses_requested_local_zone verify the test process.
   for zone in UTC America/Los_Angeles Asia/Tokyo; do
-    step "habit stamping and catch-up TZ=$zone" env TZ="$zone" \
-      cargo test -p clearhead_core --test habit_slot_identity --test habit_step_identity --test habit_catchup
+    step "habit stamping and catch-up TZ=$zone" env TZ="$zone" CLEARHEAD_TEST_TZ="$zone" \
+      cargo --config 'env.TZ.force=false' test -p clearhead_core --test habit_slot_identity --test habit_step_identity --test habit_catchup
   done
   step "read-only Core tests" cargo test -p clearhead_core --no-default-features --locked --quiet
   step "tests" cargo test --workspace --quiet
