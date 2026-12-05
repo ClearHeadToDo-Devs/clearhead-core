@@ -1520,6 +1520,13 @@ pub fn fold_materialized_occurrence_resolution(
             "recurring plan {plan_id} not found in the plans vdir"
         )));
     };
+    // A legacy UUIDv5 copy can carry an occurrence link to a one-off resource.
+    // It is not a series token: leave its metadata and calendar bytes untouched.
+    if plan.plan.recurrence.is_none() {
+        let batch = EffectBatch::new(Vec::new(), observed_resources.clone())
+            .map_err(|error| WorkspaceError::Actions(error.to_string()))?;
+        return Ok((batch, false));
+    }
     let uid = plan.plan.external_id.as_deref().ok_or_else(|| {
         WorkspaceError::Parse(format!("recurring plan {plan_id} has no UID to key on"))
     })?;
@@ -1838,6 +1845,9 @@ fn stage_prepared_plan_token(
     templates: &[SyncPlanTemplate],
     now: DateTime<Local>,
 ) -> Result<Option<PathBuf>, WorkspaceError> {
+    if plan.plan.recurrence.is_none() {
+        return Ok(None);
+    }
     let Some(uid) = plan.plan.external_id.as_deref() else {
         return Ok(None);
     };
@@ -3192,6 +3202,34 @@ mod tests {
             plans_dir: PathBuf::from("weekly"),
         };
         (vec![charter], plan_id, uid)
+    }
+
+    #[cfg(feature = "formatting")]
+    #[test]
+    fn staging_one_off_plan_never_creates_an_occurrence_token() {
+        for component in [PlanComponentKind::VEvent, PlanComponentKind::VTodo] {
+            for floor in [None, Some(t(5))] {
+                let (mut charters, _, _) = weekly_charter(t(20));
+                let mut plan = charters[0].plans[0].clone();
+                plan.component_kind = component;
+                plan.plan.recurrence = None;
+                let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
+
+                let staged = stage_prepared_plan_token(
+                    &mut charters[0],
+                    &mut store,
+                    &plan,
+                    floor,
+                    &[],
+                    t(5),
+                )
+                .unwrap();
+
+                assert!(staged.is_none(), "{component:?}, floor {floor:?}");
+                assert!(charters[0].actions.is_empty());
+                assert!(store.actions.is_empty());
+            }
+        }
     }
 
     #[cfg(feature = "formatting")]

@@ -146,32 +146,25 @@ fn apply_override(action: &mut Action, over: &OccurrenceOverride) {
 ///   on the next *upcoming* slot, never replaying the missed ones (they are
 ///   never-weres, not skips).
 ///
-/// `None` when the series yields no such slot (no UID/DTSTART, or exhausted within
-/// the expansion cap). A UID is required: without stable occurrence identity there
-/// is nothing to stamp or key a deviation on.
+/// `None` for a non-recurring plan, or when the series yields no such slot (no
+/// UID/DTSTART, or exhausted within the expansion cap). A UID is required: without
+/// stable occurrence identity there is nothing to stamp or key a deviation on.
 pub fn next_active_slot(
     ics_plan: &ICSPlan,
     after_exclusive: Option<DateTime<Local>>,
     now: DateTime<Local>,
 ) -> Option<DateTime<Local>> {
+    ics_plan.plan.recurrence.as_ref()?;
     ics_plan.plan.external_id.as_ref()?;
     let dtstart = ics_plan.plan.dtstart?;
 
     // Cap mirrors `render_occurrences`; a multi-year gap on a *daily* series is the
     // one shape this under-expands (deferred, same edge as the projection window).
-    let slots: Vec<DateTime<Local>> = if ics_plan.plan.recurrence.is_some() {
-        ics_plan
-            .plan
-            .expand_occurrences(dtstart, 1000)
-            .into_iter()
-            .map(|dt| dt.with_timezone(&Local))
-            .collect()
-    } else {
-        vec![dtstart]
-    };
-
-    slots
+    ics_plan
+        .plan
+        .expand_occurrences(dtstart, 1000)
         .into_iter()
+        .map(|dt| dt.with_timezone(&Local))
         .filter(|&slot| after_exclusive.is_none_or(|a| slot > a))
         .filter(|&slot| slot >= now)
         .find(|slot| {
@@ -313,6 +306,15 @@ mod tests {
             plan: make_plan("weekly review", "wk@example.com", dtstart, Some("weekly")),
             exdates: BTreeSet::new(),
             overrides: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn one_off_plan_has_no_active_occurrence_slot() {
+        let mut ics = weekly_ics(now() + chrono::Duration::days(7));
+        ics.plan.recurrence = None;
+        for floor in [None, Some(now())] {
+            assert!(next_active_slot(&ics, floor, now()).is_none());
         }
     }
 

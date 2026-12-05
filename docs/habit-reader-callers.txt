@@ -54,7 +54,7 @@
 9 crates/clearhead-core/src/workspace/actions/source.rs
 1 crates/clearhead-core/src/workspace/archive_charter.rs
 8 crates/clearhead-core/src/workspace/calendar/habit_series.rs
-83 crates/clearhead-core/src/workspace/calendar/reconcile.rs
+85 crates/clearhead-core/src/workspace/calendar/reconcile.rs
 5 crates/clearhead-core/src/workspace/calendar/sync_store.rs
 5 crates/clearhead-core/src/workspace/charter.rs
 7 crates/clearhead-core/src/workspace/habit_files.rs
