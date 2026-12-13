@@ -94,17 +94,8 @@
     "019f5433-f370-7580-a94e-6c333bf3e64b": {
       "created": "2026-07-12T02:41:58.640Z"
     },
-    "01a0d4a7-f0bd-7465-8583-757b4b3e7dc1": {
-      "created": "2026-09-24T18:22:51.069Z"
-    },
     "01a0d4a7-f0c4-775b-adcb-b7f6402d7e43": {
       "created": "2026-09-24T18:22:51.076Z"
-    },
-    "01a0d71a-889a-73d3-aea7-d9720a0bb051": {
-      "created": "2026-09-25T05:47:15.482Z"
-    },
-    "01a0d71a-88a1-7319-b7f2-0b7964cfb13a": {
-      "created": "2026-09-25T05:47:15.489Z"
     },
     "01a0d9b6-2e52-7ab0-9bc1-0f4ae5ca4869": {
       "created": "2026-09-25T17:56:30.418Z"
@@ -210,25 +201,11 @@
     }
   },
   "notes": {
-    "01a0d4a7-f0bd-7465-8583-757b4b3e7dc1": [
-      {
-        "at": "2026-11-25T01:18:26Z",
-        "by": "agent:facilitator",
-        "text": "Claim c41."
-      }
-    ],
     "01a0d4a7-f0c4-775b-adcb-b7f6402d7e43": [
       {
         "at": "2026-11-25T01:18:26Z",
         "by": "agent:facilitator",
         "text": "Claim c42."
-      }
-    ],
-    "01a0d71a-889a-73d3-aea7-d9720a0bb051": [
-      {
-        "at": "2026-11-25T01:18:26Z",
-        "by": "agent:facilitator",
-        "text": "Decided 2026-09-24: doctor is the persistent view of workspace state."
       }
     ],
     "01a0dafb-2037-7302-8099-77a95be083b8": [
