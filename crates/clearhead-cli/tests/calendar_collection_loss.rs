@@ -213,7 +213,10 @@ fn a_moved_action_and_never_synced_event_cannot_mask_an_emptied_historied_collec
 
 #[test]
 fn a_surviving_legacy_recurring_event_is_evidence_via_its_synced_occurrence_link() {
-    for (codec, component) in [("vevent", "VEVENT"), ("vtodo", "VTODO")] {
+    // Only a VTODO series still reaches the legacy path when first synced; a
+    // new VEVENT series becomes a Habit. The evidence check is codec-neutral.
+    #[allow(clippy::single_element_loop)]
+    for (codec, component) in [("vtodo", "VTODO")] {
         let env = TestEnv::new();
         env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
         let deleted_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261c0").unwrap();

@@ -51,9 +51,13 @@ drives a run; Core decides each step:
 1. **Observe.** Inventory the workspace and plans vdir, read every `.ics`, load
    the workspace and the store. A store with history but an empty vdir refuses
    (a lost calendar must not delete work) unless `--force-delete`.
-2. **Match Habits.** `plan_habit_exports` matches each Habit to its resource by
-   UID, plans creation of missing ones, and reads each series and its overrides
-   into `HabitSeriesInput`.
+2. **Adopt and match Habits.** A recurring event that no Habit claims and that
+   was never synced becomes a new Habit (`adopt_series`, `habit_adoption.rs`):
+   a new UUID, its UID kept in the sidecar, its fields written as the Habit
+   line and sidecar facts. `plan_habit_exports` then matches each Habit to its
+   resource by UID, plans creation of missing ones, and reads each series and
+   its overrides into `HabitSeriesInput`. An adopted series agrees on every
+   field, so the merge only records its bases.
 3. **Link one-offs.** Each one-off `.ics` either matches the Action linked to
    it or is a new event: it gets a new Action UUID and is imported into its
    charter (`SyncImport`). A linked Action whose event vanished, or whose `@`

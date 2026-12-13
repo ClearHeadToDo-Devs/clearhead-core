@@ -64,7 +64,7 @@ fn fresh_init_charter_calendar_sync_stamps_into_the_real_charter() {
     )
     .unwrap();
 
-    let anchor = (Local::now() + chrono::Duration::minutes(1)).to_rfc3339();
+    let anchor = (Local::now() - chrono::Duration::minutes(1)).to_rfc3339();
     env.command()
         .args([
             "add",
@@ -80,7 +80,15 @@ fn fresh_init_charter_calendar_sync_stamps_into_the_real_charter() {
         .assert()
         .success();
 
-    env.command().args(["sync", "calendar"]).assert().success();
+    // The recurring event becomes a Habit; catch-up stamps its arrived slot.
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "new habit: Dogfood recurring check",
+        ));
+    env.command().args(["apply", "habits"]).assert().success();
 
     let actions =
         fs::read_to_string(env.work_dir.join(".clearhead/charters/dogfood.actions")).unwrap();
@@ -107,10 +115,10 @@ fn fresh_init_charter_calendar_sync_stamps_into_the_real_charter() {
 }
 
 #[test]
-fn sync_calendar_refuses_invalid_templates_before_writing() {
+fn a_calendar_series_with_an_invalid_template_generates_nothing_until_fixed() {
     let env = TestEnv::new();
     env.write_actions("review.actions", "");
-    let anchor = (Local::now() + chrono::Duration::minutes(1)).to_rfc3339();
+    let anchor = (Local::now() - chrono::Duration::minutes(1)).to_rfc3339();
     env.command()
         .args([
             "add",
@@ -127,6 +135,7 @@ fn sync_calendar_refuses_invalid_templates_before_writing() {
         ])
         .assert()
         .success();
+    env.command().args(["sync", "calendar"]).assert().success();
     let template = "templates/named.actions";
     for (code, child) in [("E002", "@2026-11-05 R:FREQ=DAILY"), ("E009", "<scaffold")] {
         env.write_text(
@@ -135,7 +144,7 @@ fn sync_calendar_refuses_invalid_templates_before_writing() {
         );
         let before = snapshot_tree(&env.data_dir);
         env.command()
-            .args(["sync", "calendar"])
+            .args(["apply", "habits"])
             .assert()
             .failure()
             .stderr(predicate::str::contains("templates/named.actions:2"))
@@ -143,8 +152,12 @@ fn sync_calendar_refuses_invalid_templates_before_writing() {
         assert_eq!(snapshot_tree(&env.data_dir), before);
     }
 
-    env.write_text(template, "[ ] Valid step\n");
-    env.command().args(["sync", "calendar"]).assert().success();
+    // Habit template steps keep written ids (process.md, Habits).
+    env.write_text(
+        template,
+        "[ ] Valid step #019f0000-0000-7000-8000-0000000000aa\n",
+    );
+    env.command().args(["apply", "habits"]).assert().success();
     let actions = fs::read_to_string(env.data_dir.join("charters/review.actions")).unwrap();
     assert!(actions.contains("Valid step"), "{actions}");
 }

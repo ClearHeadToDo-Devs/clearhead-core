@@ -20,6 +20,7 @@ use crate::workspace::actions::{
 };
 use crate::workspace::resource::{Effect, ResourceLocation};
 
+use super::habit_adoption::{HabitAdoption, append_lines};
 pub use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::habit_fields::{description, equivalent_descriptions, facts};
 use super::habit_time::{fixed_timezone, fixed_tzid};
@@ -27,7 +28,7 @@ use super::ics_write::write;
 use super::reconcile::{
     OutcomeKind, PlanResourceState, Reconcile, kind, reconcile, reconcile_by, stamp_agreed,
 };
-use super::sync_store::PlansSyncStore;
+use super::sync_store::{PlansSyncStore, UID_FIELD};
 
 const TITLE: &str = "habit_title";
 const RULE: &str = "habit_rrule";
@@ -154,6 +155,7 @@ pub struct HabitSeriesInput {
     initial: BTreeMap<Uuid, SeriesFields>,
     observed: Vec<ObservedSeries>,
     pending: BTreeMap<Uuid, BTreeMap<String, String>>,
+    adopted: Vec<HabitAdoption>,
     pub(super) warnings: Vec<String>,
     /// Immutable text reads obtained by the host for the resolved pulls.
     pub texts: BTreeMap<PathBuf, (ResourceLocation, String)>,
@@ -388,6 +390,11 @@ impl HabitSeriesInput {
         Ok(())
     }
 
+    /// Recurring events taken in as Habits this run, written with the merge.
+    pub fn adopt(&mut self, adoptions: Vec<HabitAdoption>) {
+        self.adopted.extend(adoptions);
+    }
+
     pub fn pending_ids(&self) -> Vec<Uuid> {
         self.pending.keys().copied().collect()
     }
@@ -468,6 +475,7 @@ impl HabitSeriesInput {
             .iter()
             .filter(|series| pulls.contains(&series.id))
             .map(|series| series.path.as_path())
+            .chain(self.adopted.iter().map(|a| a.habits_file.as_path()))
             .collect()
     }
 
@@ -478,6 +486,11 @@ impl HabitSeriesInput {
         resources: &mut [super::reconcile::SyncActionResourceState],
     ) -> Result<BTreeSet<PathBuf>, WorkspaceError> {
         let mut dirty = BTreeSet::new();
+        for adoption in &self.adopted {
+            let (path, facts) = habit_sidecar(workspace, resources, adoption.id)?;
+            facts.extend(adoption.facts.as_object().cloned().unwrap_or_default());
+            dirty.insert(path);
+        }
         for entry in entries {
             if entry.action_id.is_some() {
                 continue;
@@ -525,6 +538,12 @@ impl HabitSeriesInput {
         }
         let mut pulls: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let mut calendars = BTreeMap::new();
+        // A foreign UID is the evidence the lost-calendar guard looks for.
+        for series in self.observed.iter().filter(|s| s.slot.is_none()) {
+            if series.uid != series.id.to_string() {
+                store.stamp(series.id, UID_FIELD, &series.uid)?;
+            }
+        }
         let observed: BTreeMap<_, _> = self
             .observed
             .into_iter()
@@ -554,6 +573,22 @@ impl HabitSeriesInput {
             path,
             bytes: source.into_bytes(),
         }));
+        let mut adopted: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for adoption in &self.adopted {
+            adopted
+                .entry(&adoption.habits_file)
+                .or_default()
+                .push(adoption);
+        }
+        for (path, adoptions) in adopted {
+            let (location, source) = self.texts.get(path).ok_or_else(|| {
+                WorkspaceError::Parse(format!("missing text evidence for {}", path.display()))
+            })?;
+            effects.push(Effect::Write {
+                path: location.clone(),
+                bytes: append_lines(source, &adoptions).into_bytes(),
+            });
+        }
         for (path, entries) in pulls {
             let (location, source) = self.texts.get(path).ok_or_else(|| {
                 WorkspaceError::Parse(format!("missing text evidence for {}", path.display()))

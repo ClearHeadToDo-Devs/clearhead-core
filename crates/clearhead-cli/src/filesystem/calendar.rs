@@ -9,6 +9,7 @@ use uuid::Uuid;
 use clearhead_core::PlanComponentKind;
 use clearhead_core::domain::{ActionState, DomainModel};
 use clearhead_core::workspace::OccurrenceOp;
+use clearhead_core::workspace::calendar::habit_adoption::adopt_series;
 use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
     ICSPlan, PlanActionProjection, calendar_component_uids, parse_ics, plan_id_from_ics_uid,
@@ -307,13 +308,31 @@ fn prepare_calendar_sync(
     let now = Local::now();
     let action_resources =
         sync_action_resources(&workspace, &SyncReport::default(), &mounts, Vec::new())?;
-    let metadata = habit_sync_metadata(&workspace, &action_resources);
-    let habit_exports = plan_habit_exports(
-        &workspace,
-        &plan_resource_states(&observation.resources)?,
-        &metadata,
-        now.to_utc(),
-    )?;
+    let mut metadata = habit_sync_metadata(&workspace, &action_resources);
+    let calendar_states = plan_resource_states(&observation.resources)?;
+    let (adoptions, adoption_warnings) = adopt_series(
+        &mut workspace,
+        &calendar_states,
+        &mut metadata,
+        &store,
+        Uuid::now_v7,
+    );
+    let adopted: Vec<_> = adoptions.iter().map(|a| (a.id, a.name.clone())).collect();
+    let mut habit_exports =
+        plan_habit_exports(&workspace, &calendar_states, &metadata, now.to_utc())?;
+    habit_exports.warnings.extend(adoption_warnings);
+    for adoption in &adoptions {
+        let location = ResourceLocation::workspace(logical_path(
+            &Path::new("charters").join(&adoption.habits_file),
+        )?);
+        if expected_resource(&mounts, &location)? == ExpectedResource::Missing {
+            observed_resources.push(ResourcePrecondition {
+                path: location,
+                expected: ExpectedResource::Missing,
+            });
+        }
+    }
+    habit_exports.series.adopt(adoptions);
     // Native Habit resources are not inputs to the legacy one-token planner,
     // one-off import, roll-forward, or configured codec migration.
     observation
@@ -480,6 +499,7 @@ fn prepare_calendar_sync(
     report.imports.extend(lifecycle_imports);
     report.lifecycle = lifecycle;
     report.habit_exports = habit_export_ids;
+    report.habit_adoptions = adopted;
     report.habit_series = habit_exports.series.plan(&store)?;
     report.habit_pending = habit_exports.series.pending_ids();
     report.warnings.extend(habit_exports.warnings);
@@ -602,7 +622,10 @@ fn prepare_calendar_sync(
         .map(|path| {
             let location =
                 ResourceLocation::workspace(logical_path(&Path::new("charters").join(path))?);
-            let source = std::fs::read_to_string(mounts.physical_path(&location)?)?;
+            let source = match std::fs::read_to_string(mounts.physical_path(&location)?) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+                read => read?,
+            };
             Ok::<_, WorkspaceError>((path.to_path_buf(), (location, source)))
         })
         .collect::<Result<_, _>>()?;
@@ -1915,68 +1938,6 @@ mod tests {
         assert!(todo.contains("X-VENDOR-KEEP:yes"));
         sync_calendar_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
         assert_eq!(std::fs::read_to_string(&resource).unwrap(), todo);
-    }
-
-    #[test]
-    fn recurring_vevent_moves_roundtrip_through_the_materialized_action() {
-        let temp = tempfile::tempdir().unwrap();
-        let project = temp.path().join("project");
-        let plans_root = project.join(".clearhead/plans");
-        let actions = project.join(".clearhead/charters/inbox.actions");
-        let resource = plans_root.join("inbox/series.ics");
-        std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
-        std::fs::write(&actions, "").unwrap();
-        let now = Local::now()
-            .with_timezone(&chrono::Utc)
-            .with_nanosecond(0)
-            .unwrap()
-            .with_second(0)
-            .unwrap();
-        let anchor = now + chrono::Duration::hours(1);
-        let key = anchor.format("%Y%m%dT%H%M%SZ").to_string();
-        std::fs::write(
-            &resource,
-            format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:series@example.com\r\nSUMMARY:Series\r\nDTSTART:{key}\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"),
-        )
-        .unwrap();
-        sync_calendar_with_component(&project, None, PlanComponentKind::VEvent).unwrap();
-        let initial = parse_actions(&std::fs::read_to_string(&actions).unwrap()).unwrap();
-        assert_eq!(initial.len(), 1);
-        let occurrence_id = initial[0].id;
-
-        let calendar_move = anchor + chrono::Duration::hours(2);
-        let calendar_move_text = calendar_move.format("%Y%m%dT%H%M%SZ");
-        let source = std::fs::read_to_string(&resource)
-            .unwrap()
-            .replace(
-                "END:VCALENDAR",
-                &format!("BEGIN:VEVENT\r\nUID:series@example.com\r\nRECURRENCE-ID:{key}\r\nSUMMARY:Series\r\nDTSTART:{calendar_move_text}\r\nEND:VEVENT\r\nEND:VCALENDAR"),
-            );
-        std::fs::write(&resource, source).unwrap();
-        sync_calendar_with_component(&project, None, PlanComponentKind::VEvent).unwrap();
-        let pulled = parse_actions(&std::fs::read_to_string(&actions).unwrap()).unwrap();
-        assert_eq!(pulled[0].id, occurrence_id);
-        assert_eq!(
-            clearhead_core::domain::time::planned_start(pulled[0].planned.as_ref())
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-            calendar_move
-        );
-
-        let action_move = calendar_move + chrono::Duration::hours(1);
-        std::fs::write(
-            &actions,
-            format!(
-                "[ ] Series @{} #{occurrence_id}\n",
-                action_move.to_rfc3339()
-            ),
-        )
-        .unwrap();
-        sync_calendar_with_component(&project, None, PlanComponentKind::VEvent).unwrap();
-        let rendered = std::fs::read_to_string(&resource).unwrap();
-        assert_eq!(rendered.matches(&format!("RECURRENCE-ID:{key}")).count(), 1);
-        assert!(rendered.contains(&format!("DTSTART:{}", action_move.format("%Y%m%dT%H%M%SZ"))));
     }
 
     #[test]

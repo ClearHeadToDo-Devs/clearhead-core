@@ -200,6 +200,9 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
     for entry in &report.entries {
         println!("{}", render_sync_entry(entry));
     }
+    for (id, name) in &report.habit_adoptions {
+        println!("pull calendar → new habit: {name} #{id}");
+    }
     for id in &report.habit_exports {
         println!("push habit → calendar series created: #{id}");
     }

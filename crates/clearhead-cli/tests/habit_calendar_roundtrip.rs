@@ -1263,3 +1263,86 @@ fn a_date_the_phone_adds_to_a_series_becomes_an_occurrence() {
     );
     assert_series_stable(&env);
 }
+
+const PHONE_SERIES: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//phone//EN\r\nBEGIN:VEVENT\r\nUID:phone-series@example\r\nDTSTAMP:20261001T000000Z\r\nDTSTART;TZID=America/Los_Angeles:20261030T090000\r\nDTEND;TZID=America/Los_Angeles:20261030T100000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEXDATE;TZID=America/Los_Angeles:20261031T090000\r\nSUMMARY:Stretch\r\nDESCRIPTION:Ten minutes\\, slowly\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nDESCRIPTION:Stretch\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:phone-series@example\r\nDTSTAMP:20261001T000000Z\r\nRECURRENCE-ID;TZID=America/Los_Angeles:20261102T090000\r\nDTSTART;TZID=America/Los_Angeles:20261102T110000\r\nDTEND;TZID=America/Los_Angeles:20261102T120000\r\nSUMMARY:Stretch long\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+fn occurrence_at(env: &TestEnv, key: &str) -> clearhead_core::Action {
+    clearhead_cli::filesystem::load_domain_model(&env.data_dir)
+        .unwrap()
+        .all_actions()
+        .into_iter()
+        .find(|action| {
+            action
+                .native_occurrence
+                .as_ref()
+                .is_some_and(|o| o.occurrence_key == key)
+        })
+        .unwrap_or_else(|| panic!("no occurrence {key}"))
+        .clone()
+}
+
+#[test]
+fn a_recurring_event_made_on_the_phone_becomes_a_habit_that_generates_its_slots() {
+    let env = TestEnv::new();
+    env.write_actions("next.actions", "");
+    let path = env.data_dir.join("plans/next/phone-series.ics");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, PHONE_SERIES).unwrap();
+
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains("pull calendar → new habit: Stretch #"));
+    // The calendar is left as the phone wrote it.
+    assert_eq!(fs::read_to_string(&path).unwrap(), PHONE_SERIES);
+    let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
+    assert!(habits.starts_with("[ ] Stretch $Ten minutes, slowly$ @2026-10-30T09:00:00-07:00/2026-10-30T10:00:00-07:00 R:FREQ=DAILY;COUNT=5 #"), "{habits}");
+    let sidecar = fs::read_to_string(env.data_dir.join("charters/.next.json")).unwrap();
+    assert!(
+        sidecar.contains("\"uid\": \"phone-series@example\""),
+        "{sidecar}"
+    );
+    assert!(
+        sidecar.contains("\"frame\": \"America/Los_Angeles\""),
+        "{sidecar}"
+    );
+    assert_series_stable(&env);
+
+    // Oct 30, Nov 1, Nov 2 and Nov 3 have arrived; Oct 31 was deleted on the phone.
+    assert_eq!(materialize(&env, "2026-11-04T00:00:00Z"), 4);
+    let moved = occurrence_at(&env, "U:2026-11-02T17:00:00Z");
+    assert_eq!(moved.name, "Stretch long");
+    assert_eq!(
+        moved.planned.unwrap().to_string(),
+        "2026-11-02T11:00:00-08:00/2026-11-02T12:00:00-08:00"
+    );
+    assert_eq!(
+        occurrence_at(&env, "U:2026-11-03T17:00:00Z")
+            .planned
+            .unwrap()
+            .to_string(),
+        "2026-11-03T09:00:00-08:00/2026-11-03T10:00:00-08:00"
+    );
+    assert_series_stable(&env);
+}
+
+#[test]
+fn a_recurring_event_a_habit_already_claims_is_not_taken_in_again() {
+    let (env, path, text) = series_fixture("2026-11-09", "");
+    let sidecar = env.data_dir.join("charters/.next.json");
+    let before = fs::read_to_string(&sidecar).ok();
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(predicates::prelude::PredicateBooleanExt::not(contains(
+            "new habit",
+        )));
+    assert_eq!(
+        fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+        text
+    );
+    assert_eq!(fs::read_to_string(&sidecar).ok(), before);
+    assert!(path.exists());
+}

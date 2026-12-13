@@ -215,6 +215,8 @@ pub struct SyncReport {
     pub imports: Vec<SyncImport>,
     pub lifecycle: Vec<SyncLifecycleEntry>,
     pub habit_exports: Vec<Uuid>,
+    /// Recurring calendar events taken in as new Habits: id and name.
+    pub habit_adoptions: Vec<(Uuid, String)>,
     pub habit_series: Vec<HabitSeriesEntry>,
     pub habit_pending: Vec<Uuid>,
     pub warnings: Vec<String>,
@@ -252,6 +254,7 @@ impl SyncReport {
             && self.imports.is_empty()
             && self.lifecycle.is_empty()
             && self.habit_exports.is_empty()
+            && self.habit_adoptions.is_empty()
             && self.habit_series.is_empty()
             && self.habit_pending.is_empty()
             && self.warnings.is_empty()
@@ -337,7 +340,7 @@ impl SyncReport {
     pub fn tally(&self) -> SyncTally {
         let mut tally = SyncTally {
             take_action: self.habit_exports.len(),
-            take_calendar: self.imports.len(),
+            take_calendar: self.imports.len() + self.habit_adoptions.len(),
             ..SyncTally::default()
         };
         for lifecycle in &self.lifecycle {
@@ -3208,9 +3211,13 @@ mod tests {
             PlanComponentKind::VEvent,
         )
         .unwrap();
-        let alarm = &output[output.find("BEGIN:VALARM").unwrap()..output.find("END:VALARM").unwrap()];
+        let alarm =
+            &output[output.find("BEGIN:VALARM").unwrap()..output.find("END:VALARM").unwrap()];
         assert!(!alarm.contains("DTSTAMP"), "{output}");
-        assert!(output.contains("SUMMARY:Call Sam\\, then Kim\\; done"), "{output}");
+        assert!(
+            output.contains("SUMMARY:Call Sam\\, then Kim\\; done"),
+            "{output}"
+        );
         assert_eq!(output.matches("DTSTAMP").count(), 1, "{output}");
     }
 

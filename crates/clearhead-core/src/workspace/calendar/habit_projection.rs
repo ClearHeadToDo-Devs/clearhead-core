@@ -50,13 +50,7 @@ pub fn plan_habit_exports(
                 continue;
             }
             let metadata = sidecars.get(&charter.plans_dir);
-            let default_uid = id.to_string();
-            let uid = metadata
-                .and_then(|m| m.get(&default_uid))
-                .and_then(|m| m.get("uid"))
-                .and_then(|value| value.as_str())
-                .unwrap_or(&default_uid)
-                .to_owned();
+            let uid = super::habit_adoption::habit_uid(id, metadata);
             if habits
                 .insert(uid.clone(), (charter, habit, metadata))
                 .is_some()
