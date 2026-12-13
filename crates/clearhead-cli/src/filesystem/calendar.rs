@@ -516,8 +516,6 @@ fn prepare_calendar_sync(
         for entry in &mut report.entries {
             if creation_ids.contains(&entry.action_id) {
                 entry.state = clearhead_core::workspace::calendar::Reconcile::NoOp;
-                entry.title = clearhead_core::workspace::calendar::Reconcile::NoOp;
-                entry.description = clearhead_core::workspace::calendar::Reconcile::NoOp;
                 entry.priority = clearhead_core::workspace::calendar::Reconcile::NoOp;
                 entry.contexts = clearhead_core::workspace::calendar::Reconcile::NoOp;
             }
@@ -2124,7 +2122,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_vevent_reschedule_updates_only_action_schedule() {
+    fn linked_vevent_peer_retitle_and_move_land_on_action() {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
         let plans_root = project.join(".clearhead/plans");
@@ -2143,7 +2141,7 @@ mod tests {
         .unwrap();
         write_plan_link_sidecar(&actions, action_id, uid);
         let initial = format!(
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:Calendar display\r\nDTSTART:20260420T100000Z\r\nDTEND:20260420T110000Z\r\nX-VENDOR-KEEP:yes\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:Local title\r\nDTSTART:20260420T100000Z\r\nDTEND:20260420T110000Z\r\nX-VENDOR-KEEP:yes\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
         );
         std::fs::write(&calendar, &initial).unwrap();
         sync_calendar_with_component(&project, None, PlanComponentKind::VEvent).unwrap();
@@ -2151,7 +2149,7 @@ mod tests {
         std::fs::write(
             &calendar,
             initial
-                .replace("SUMMARY:Calendar display", "SUMMARY:Peer renamed")
+                .replace("SUMMARY:Local title", "SUMMARY:Peer renamed")
                 .replace("20260420T100000Z", "20260421T120000Z")
                 .replace("20260420T110000Z", "20260421T130000Z"),
         )
@@ -2163,7 +2161,7 @@ mod tests {
         let parsed = parse_actions(&std::fs::read_to_string(&actions).unwrap()).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].id, action_id);
-        assert_eq!(parsed[0].name, "Local title");
+        assert_eq!(parsed[0].name, "Peer renamed");
         assert_eq!(
             parsed[0].state,
             clearhead_core::domain::ActionState::NotStarted
@@ -2184,6 +2182,41 @@ mod tests {
         let rendered = std::fs::read_to_string(calendar).unwrap();
         assert!(rendered.contains("SUMMARY:Peer renamed"));
         assert!(rendered.contains("X-VENDOR-KEEP:yes"));
+    }
+
+    #[test]
+    fn linked_vevent_local_rename_reaches_calendar() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let actions = project.join(".clearhead/charters/inbox.actions");
+        let calendar = project.join(".clearhead/plans/inbox/event.ics");
+        std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(calendar.parent().unwrap()).unwrap();
+        let action_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b68212619c").unwrap();
+        let uid = "foreign-event@example.com";
+        let line =
+            |name: &str| format!("[ ] {name} $Notes$ @2026-04-20T10:00:00+00:00 #{action_id}\n");
+        std::fs::write(&actions, line("Local title")).unwrap();
+        write_plan_link_sidecar(&actions, action_id, uid);
+        std::fs::write(
+            &calendar,
+            format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:Local title\r\nDESCRIPTION:Notes\r\nDTSTART:20260420T100000Z\r\nX-VENDOR-KEEP:yes\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            ),
+        )
+        .unwrap();
+        sync_calendar_with_component(&project, None, PlanComponentKind::VEvent).unwrap();
+
+        std::fs::write(&actions, line("Local rename")).unwrap();
+        let result =
+            sync_calendar_with_component(&project, None, PlanComponentKind::VEvent).unwrap();
+
+        assert_eq!(result.applied.take_action, 1);
+        assert_eq!(result.applied.conflict, 0);
+        let rendered = std::fs::read_to_string(calendar).unwrap();
+        assert!(rendered.contains("SUMMARY:Local rename"), "{rendered}");
+        assert!(rendered.contains("DESCRIPTION:Notes"), "{rendered}");
+        assert!(rendered.contains("X-VENDOR-KEEP:yes"), "{rendered}");
     }
 
     #[test]

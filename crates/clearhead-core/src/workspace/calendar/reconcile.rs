@@ -464,10 +464,20 @@ pub fn plan_one_off_sync(
                     ),
                     task.completed_at,
                 ),
+                // An event is a block of time with a name and a description
+                // (ics_schedule_spec.md, Field authority); task fields stay local.
                 _ => (
                     Reconcile::NoOp,
-                    Reconcile::NoOp,
-                    Reconcile::NoOp,
+                    reconcile_event_text(
+                        &action.name,
+                        title_bases.get(&action.id),
+                        &resource.plan.name,
+                    ),
+                    reconcile_event_text(
+                        &action.description,
+                        description_bases.get(&action.id),
+                        &resource.plan.description,
+                    ),
                     Reconcile::NoOp,
                     Reconcile::NoOp,
                     None,
@@ -500,6 +510,21 @@ pub fn plan_one_off_sync(
         }
     }
     Ok(report)
+}
+
+/// A one-off event's name and description used to be the Action's alone, so an
+/// event synced before they merged has no base for them. For now the Action
+/// wins there instead of raising a conflict (Darrion, 2026-12-13); with a base,
+/// the usual three-way merge applies.
+fn reconcile_event_text<T: PartialEq + Clone>(
+    action: &T,
+    base: Option<&T>,
+    calendar: &T,
+) -> Reconcile<T> {
+    if base.is_none() && action != calendar {
+        return Reconcile::TakeAction(action.clone());
+    }
+    reconcile(action, base, Some(calendar))
 }
 
 /// Plan recurring-occurrence schedule reconciliation by the durable token link.
@@ -2185,6 +2210,15 @@ fn patch_event(event: &mut Event, action: &Action, fields: &[SyncField]) {
     if fields.contains(&SyncField::ScheduledEnd) {
         set_event_end(event, planned_end(action.planned.as_ref()));
     }
+    if fields.contains(&SyncField::Title) {
+        event.summary(&action.name);
+    }
+    if fields.contains(&SyncField::Description) {
+        event.remove_description();
+        if let Some(value) = &action.description {
+            event.description(value);
+        }
+    }
 }
 
 fn patch_todo(todo: &mut Todo, action: &Action, fields: &[SyncField]) {
@@ -2904,7 +2938,7 @@ mod tests {
     }
 
     #[test]
-    fn one_off_vevent_reconciles_schedule_only() {
+    fn one_off_vevent_reconciles_schedule_name_and_description_only() {
         let uid = "event@example.com";
         let plan = parse_ics(
             &format!(
@@ -2930,6 +2964,14 @@ mod tests {
         let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
         store.stamp(id, SCHEDULED_AT_FIELD, &base_time).unwrap();
         store.stamp(id, SCHEDULED_END_FIELD, &base_time).unwrap();
+        store.stamp(id, TITLE_FIELD, &"Local title").unwrap();
+        store
+            .stamp(
+                id,
+                DESCRIPTION_FIELD,
+                &Some("Local description".to_string()),
+            )
+            .unwrap();
 
         let entry = plan_one_off_sync(&model_with(action), &store, &[plan])
             .unwrap()
@@ -2937,11 +2979,73 @@ mod tests {
             .remove(0);
         assert!(matches!(entry.scheduled_at, Reconcile::TakeCalendar(_)));
         assert!(matches!(entry.scheduled_end, Reconcile::TakeCalendar(_)));
+        assert_eq!(
+            entry.title,
+            Reconcile::TakeCalendar("Calendar display".into())
+        );
+        assert_eq!(
+            entry.description,
+            Reconcile::TakeCalendar(Some("Calendar display description".into()))
+        );
         assert_eq!(entry.state, Reconcile::NoOp);
-        assert_eq!(entry.title, Reconcile::NoOp);
-        assert_eq!(entry.description, Reconcile::NoOp);
         assert_eq!(entry.priority, Reconcile::NoOp);
         assert_eq!(entry.contexts, Reconcile::NoOp);
+    }
+
+    #[test]
+    fn one_off_vevent_without_a_merge_base_keeps_the_action_name() {
+        let uid = "event@example.com";
+        let plan = parse_ics(
+            &format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:Calendar display\r\nDTSTART:20260421T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            ),
+            Path::new("event.ics"),
+        )
+        .unwrap()
+        .remove(0);
+        let id = Uuid::now_v7();
+        let action = Action {
+            id,
+            plan_id: Some(plan.plan.id),
+            name: "Local title".into(),
+            planned: with_planned_start(None, Some(t(21))),
+            ..Default::default()
+        };
+        let store = PlansSyncStore::new(Path::new("/tmp/plans"));
+
+        let entry = plan_one_off_sync(&model_with(action), &store, &[plan])
+            .unwrap()
+            .entries
+            .remove(0);
+        assert_eq!(entry.title, Reconcile::TakeAction("Local title".into()));
+        assert_eq!(entry.description, Reconcile::Converged(None));
+    }
+
+    #[test]
+    fn vevent_mirror_patch_writes_name_and_description() {
+        let uid = "event@example.com";
+        let source = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:Old\r\nDESCRIPTION:Old description\r\nDTSTART:20260421T100000Z\r\nX-VENDOR-KEEP:yes\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let action = Action {
+            name: "New".into(),
+            description: Some("New description".into()),
+            planned: with_planned_start(None, Some(t(21))),
+            ..Default::default()
+        };
+
+        let output = render_action_mirror(
+            Some(&source),
+            uid,
+            &action,
+            &[SyncField::Title, SyncField::Description],
+            PlanComponentKind::VEvent,
+        )
+        .unwrap();
+        assert!(output.contains("SUMMARY:New\r\n"));
+        assert!(output.contains("DESCRIPTION:New description"));
+        assert!(!output.contains("Old"));
+        assert!(output.contains("X-VENDOR-KEEP:yes"));
     }
 
     #[test]
