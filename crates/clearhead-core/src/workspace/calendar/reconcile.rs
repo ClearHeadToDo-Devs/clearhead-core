@@ -2163,7 +2163,7 @@ pub fn render_action_mirror(
                 calendar.push(event);
             }
         }
-        return Ok(calendar.to_string());
+        return Ok(super::ics_write::write(calendar));
     };
 
     let mut calendar: Calendar = content
@@ -2196,7 +2196,7 @@ pub fn render_action_mirror(
             "linked one-off Plan does not contain {component_kind} UID {uid}"
         )));
     }
-    Ok(calendar.to_string())
+    Ok(super::ics_write::write(calendar))
 }
 
 fn patch_event(event: &mut Event, action: &Action, fields: &[SyncField]) {
@@ -3187,6 +3187,31 @@ mod tests {
         assert!(output.contains("SUMMARY:New"));
         assert!(output.contains("X-APPLE-SORT-ORDER:7"));
         assert!(output.contains("BEGIN:VALARM"));
+    }
+
+    #[test]
+    fn a_one_off_rename_keeps_the_peers_alarm_free_of_dtstamp_and_escapes_text() {
+        let id = Uuid::new_v4();
+        let source = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//phone//EN\r\nBEGIN:VEVENT\r\nUID:{id}\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261210T090000Z\r\nSUMMARY:Old\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nDESCRIPTION:Alarm\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let action = Action {
+            id,
+            name: "Call Sam, then Kim; done".into(),
+            ..Default::default()
+        };
+        let output = render_action_mirror(
+            Some(&source),
+            &id.to_string(),
+            &action,
+            &[SyncField::Title],
+            PlanComponentKind::VEvent,
+        )
+        .unwrap();
+        let alarm = &output[output.find("BEGIN:VALARM").unwrap()..output.find("END:VALARM").unwrap()];
+        assert!(!alarm.contains("DTSTAMP"), "{output}");
+        assert!(output.contains("SUMMARY:Call Sam\\, then Kim\\; done"), "{output}");
+        assert_eq!(output.matches("DTSTAMP").count(), 1, "{output}");
     }
 
     #[test]

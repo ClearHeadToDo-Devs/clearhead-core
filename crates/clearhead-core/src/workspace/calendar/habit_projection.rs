@@ -218,7 +218,7 @@ fn render_habit_master(
 
     let mut calendar = Calendar::new();
     calendar.push(event);
-    let mut content = calendar.to_string();
+    let mut content = super::ics_write::write(calendar);
     if let Some(offset) = fixed {
         const FOOTER: &str = "END:VCALENDAR\r\n";
         let body = content.strip_suffix(FOOTER).expect("calendar footer");
