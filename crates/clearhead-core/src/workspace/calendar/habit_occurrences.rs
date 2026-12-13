@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use icalendar::{Calendar, Component, Event};
+use chrono::NaiveDateTime;
+use icalendar::{Calendar, Component, Event, Property};
 use uuid::Uuid;
 
 use crate::domain::Action;
@@ -30,6 +31,48 @@ pub(super) fn slot_key(calendar: &Calendar, event: &Event) -> Result<SlotKey, St
         ),
     };
     canonical_slot(frame, &value).map(|slot| slot.key)
+}
+
+/// The inverse of `slot_key`: the RECURRENCE-ID naming an original slot, in
+/// the form of the master's DTSTART (RFC 5545 3.8.4.4).
+pub(super) fn recurrence_id(
+    calendar: &Calendar,
+    master: &Event,
+    key: &str,
+) -> Result<Property, String> {
+    let start = master
+        .properties()
+        .get("DTSTART")
+        .ok_or("missing calendar DTSTART")?;
+    let (prefix, slot) = key.split_once(':').ok_or("invalid slot key")?;
+    let compact = |text: &str| text.replace(['-', ':'], "");
+    let value = match (prefix, start.params().get("TZID")) {
+        ("D" | "F", _) | ("U", None) => compact(slot),
+        ("U", Some(_)) => {
+            let utc = NaiveDateTime::parse_from_str(slot, "%Y-%m-%dT%H:%M:%SZ")
+                .map_err(|_| format!("unsupported slot {key}"))?;
+            let offset = read_bound(calendar, start)?
+                .offset
+                .ok_or("zoned DTSTART without an offset")?;
+            utc.checked_add_offset(offset)
+                .ok_or("slot outside supported date range")?
+                .format("%Y%m%dT%H%M%S")
+                .to_string()
+        }
+        _ => return Err(format!("invalid slot key {key}")),
+    };
+    let mut property = Property::new("RECURRENCE-ID", value);
+    for parameter in start.params().values() {
+        property.append_parameter(parameter.clone());
+    }
+    // A zone whose offset changes between DTSTART and the slot names another
+    // instant; hold it rather than write an override for the wrong slot.
+    let mut probe = Event::new();
+    probe.append_property(property.clone());
+    if slot_key(calendar, &probe)?.as_str() != key {
+        return Err(format!("cannot name slot {key} in the series' time zone"));
+    }
+    Ok(property)
 }
 
 pub(super) fn overlay(

@@ -1071,3 +1071,131 @@ fn floating_and_utc_anchors_keep_their_value_forms() {
         assert!(!event.contains("VTIMEZONE"), "{event}");
     }
 }
+
+/// The VEVENT holding `line`, as its sorted lines.
+fn component_with<'a>(ics: &'a str, line: &str) -> Vec<&'a str> {
+    let found: Vec<_> = meaning(ics)
+        .into_iter()
+        .filter(|component| component.contains(&"BEGIN:VEVENT") && component.contains(&line))
+        .collect();
+    assert_eq!(found.len(), 1, "one VEVENT with {line} in:\n{ics}");
+    found.into_iter().next().unwrap()
+}
+
+fn update_occurrence(env: &TestEnv, key: &str, args: &[&str]) {
+    let id = format!("#{}", native_occurrence(env, key).id);
+    env.command()
+        .args(["update", "action", &id])
+        .args(args)
+        .assert()
+        .success();
+}
+
+#[test]
+fn a_local_occurrence_rename_reaches_the_calendar_as_an_override_of_its_slot_in_every_frame() {
+    for (block, key, recurrence, start) in [
+        (
+            "2026-11-09",
+            "D:2026-11-10",
+            "RECURRENCE-ID;VALUE=DATE:20261110",
+            "DTSTART;VALUE=DATE:20261110",
+        ),
+        (
+            "2026-11-09T09:00/2026-11-09T10:00",
+            "F:2026-11-10T09:00:00",
+            "RECURRENCE-ID:20261110T090000",
+            "DTSTART:20261110T090000",
+        ),
+        (
+            "2026-11-09T09:00Z/2026-11-09T10:00Z",
+            "U:2026-11-10T09:00:00Z",
+            "RECURRENCE-ID:20261110T090000Z",
+            "DTSTART:20261110T090000Z",
+        ),
+        (
+            "2026-11-09T09:00+05:30/2026-11-09T10:00+05:30",
+            "U:2026-11-10T03:30:00Z",
+            "RECURRENCE-ID;TZID=ClearHead-UTC+0530:20261110T090000",
+            "DTSTART;TZID=ClearHead-UTC+0530:20261110T090000",
+        ),
+    ] {
+        let (env, path, definition) = series_fixture(block, "$Original body$");
+        assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);
+        let master = component_with(
+            &fs::read_to_string(&path).unwrap(),
+            "RRULE:FREQ=DAILY;COUNT=3",
+        )
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+        update_occurrence(&env, key, &["--name", "Local rename"]);
+        let local = native_occurrence(&env, key);
+        env.command()
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stdout(contains("push"));
+        let written = fs::read_to_string(&path).unwrap();
+        let occurrence = component_with(&written, recurrence);
+        assert!(occurrence.contains(&"SUMMARY:Local rename"), "{written}");
+        assert!(
+            occurrence.contains(&"DESCRIPTION:Original body"),
+            "{written}"
+        );
+        assert!(occurrence.contains(&start), "{written}");
+        assert!(
+            !occurrence.iter().any(|line| line.starts_with("RRULE")),
+            "{written}"
+        );
+        assert_eq!(
+            component_with(&written, "RRULE:FREQ=DAILY;COUNT=3"),
+            master.iter().map(String::as_str).collect::<Vec<_>>(),
+            "the master is unchanged"
+        );
+        assert_eq!(native_occurrence(&env, key), local);
+        let neighbour = key.replace("2026-11-10", "2026-11-09");
+        assert_eq!(native_occurrence(&env, &neighbour).name, "Review");
+        assert_eq!(
+            fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+            definition
+        );
+        assert_series_stable(&env);
+    }
+}
+
+#[test]
+fn a_local_occurrence_description_or_block_edit_reaches_the_calendar_as_an_override() {
+    for (args, expected) in [
+        (["--description", "Local body"], "DESCRIPTION:Local body"),
+        (
+            ["--scheduled-at", "2026-11-10T11:00/2026-11-10T12:00"],
+            "DTSTART:20261110T110000",
+        ),
+    ] {
+        let (env, path, _) = series_fixture("2026-11-09T09:00/2026-11-09T10:00", "$Original body$");
+        assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);
+        update_occurrence(&env, "F:2026-11-10T09:00:00", &args);
+        let local = native_occurrence(&env, "F:2026-11-10T09:00:00");
+        env.command().args(["sync", "calendar"]).assert().success();
+        let written = fs::read_to_string(&path).unwrap();
+        let occurrence = component_with(&written, "RECURRENCE-ID:20261110T090000");
+        assert!(occurrence.contains(&expected), "{written}");
+        assert!(occurrence.contains(&"SUMMARY:Review"), "{written}");
+        assert_eq!(native_occurrence(&env, "F:2026-11-10T09:00:00"), local);
+        assert_series_stable(&env);
+    }
+}
+
+#[test]
+fn a_calendar_series_rename_leaves_existing_occurrences_alone() {
+    let (env, path, _) = series_fixture("2026-11-09", "");
+    assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);
+    let peer = fs::read_to_string(&path)
+        .unwrap()
+        .replace("SUMMARY:Review", "SUMMARY:Phone series rename");
+    fs::write(&path, &peer).unwrap();
+    env.command().args(["sync", "calendar"]).assert().success();
+    assert_eq!(native_occurrence(&env, "D:2026-11-10").name, "Review");
+    assert_eq!(fs::read_to_string(&path).unwrap(), peer);
+    assert_series_stable(&env);
+}

@@ -11,7 +11,7 @@ use crate::domain::habit_slots::occurrence_id;
 use crate::domain::{Action, Habit};
 use crate::workspace::MarkdownCharter;
 
-use super::habit_occurrences::{overlay, pending_overrides, slot_key};
+use super::habit_occurrences::{overlay, pending_overrides, recurrence_id, slot_key};
 use crate::reference::ReferenceEntity;
 use crate::workspace::WorkspaceError;
 use crate::workspace::actions::{
@@ -139,6 +139,8 @@ impl SeriesFields {
 struct ObservedSeries {
     id: Uuid,
     habit_id: Uuid,
+    /// An occurrence's original slot key; None for the series master.
+    slot: Option<String>,
     recurrence_id: Option<Property>,
     uid: String,
     path: PathBuf,
@@ -245,6 +247,7 @@ impl HabitSeriesInput {
         self.observed.push(ObservedSeries {
             id: habit.definition.id,
             habit_id: habit.definition.id,
+            slot: None,
             recurrence_id: None,
             uid: event.get_uid().ok_or("missing calendar UID")?.to_owned(),
             path: path.to_path_buf(),
@@ -353,6 +356,7 @@ impl HabitSeriesInput {
             self.observed.push(ObservedSeries {
                 id: action.id,
                 habit_id: id,
+                slot: Some(lineage.occurrence_key.clone()),
                 recurrence_id: event
                     .and_then(|e| e.properties().get("RECURRENCE-ID"))
                     .cloned(),
@@ -397,43 +401,58 @@ impl HabitSeriesInput {
         Ok(self
             .observed
             .iter()
-            .map(|series| HabitSeriesEntry {
-                habit_id: series.habit_id,
-                action_id: (series.id != series.habit_id).then_some(series.id),
-                name: series.local.title.clone(),
-                title: reconcile(
-                    &series.local.title,
-                    titles.get(&series.id),
-                    Some(&series.peer.title),
-                ),
-                recurrence: reconcile_by(
-                    &series.local.rule,
-                    rules.get(&series.id),
-                    Some(&series.peer.rule),
-                    |left, right| equivalent_rules(left, right),
-                ),
-                description: reconcile_by(
-                    &series.local.description,
-                    descriptions.get(&series.id),
-                    Some(&series.peer.description),
-                    equivalent_descriptions,
-                ),
-                // An unreadable field is held, not treated as a missing
-                // resource (which would publish the local value).
-                block: series.peer.block.as_ref().map_or(Reconcile::NoOp, |block| {
-                    reconcile_by(
-                        &series.local.block,
-                        blocks.get(&series.id),
-                        Some(block),
-                        SeriesBlock::equivalent,
-                    )
-                }),
-                exceptions: reconcile_by(
-                    &series.local.exceptions,
-                    exceptions.get(&series.id),
-                    Some(&series.peer.exceptions),
-                    SeriesExceptions::equivalent,
-                ),
+            .map(|series| {
+                // The calendar shows an occurrence without an override as it was
+                // last agreed: series edits never reach existing occurrences
+                // (process.md), and a local edit differs from that base.
+                let unedited = series.slot.is_some() && series.recurrence_id.is_none();
+                let peer_block = if unedited {
+                    blocks.get(&series.id).or(series.peer.block.as_ref())
+                } else {
+                    series.peer.block.as_ref()
+                };
+                HabitSeriesEntry {
+                    habit_id: series.habit_id,
+                    action_id: (series.id != series.habit_id).then_some(series.id),
+                    name: series.local.title.clone(),
+                    title: reconcile(
+                        &series.local.title,
+                        titles.get(&series.id),
+                        Some(shown(unedited, titles.get(&series.id), &series.peer.title)),
+                    ),
+                    recurrence: reconcile_by(
+                        &series.local.rule,
+                        rules.get(&series.id),
+                        Some(&series.peer.rule),
+                        |left, right| equivalent_rules(left, right),
+                    ),
+                    description: reconcile_by(
+                        &series.local.description,
+                        descriptions.get(&series.id),
+                        Some(shown(
+                            unedited,
+                            descriptions.get(&series.id),
+                            &series.peer.description,
+                        )),
+                        equivalent_descriptions,
+                    ),
+                    // An unreadable field is held, not treated as a missing
+                    // resource (which would publish the local value).
+                    block: peer_block.map_or(Reconcile::NoOp, |block| {
+                        reconcile_by(
+                            &series.local.block,
+                            blocks.get(&series.id),
+                            Some(block),
+                            SeriesBlock::equivalent,
+                        )
+                    }),
+                    exceptions: reconcile_by(
+                        &series.local.exceptions,
+                        exceptions.get(&series.id),
+                        Some(&series.peer.exceptions),
+                        SeriesExceptions::equivalent,
+                    ),
+                }
             })
             .filter(|entry| entry.outcomes() != [OutcomeKind::NoOp; 5])
             .collect())
@@ -528,7 +547,7 @@ impl HabitSeriesInput {
                 let source = calendars
                     .entry(series.calendar.location.clone())
                     .or_insert_with(|| series.calendar.source.clone());
-                *source = edit_event(source, &series.uid, series.recurrence_id.as_ref(), entry)?;
+                *source = edit_event(source, series, entry)?;
             }
         }
         effects.extend(calendars.into_iter().map(|(path, source)| Effect::Write {
@@ -586,6 +605,12 @@ fn habit_sidecar<'a>(
         .as_object_mut()
         .ok_or_else(|| WorkspaceError::Parse("invalid Habit sidecar".into()))?;
     Ok((path, facts))
+}
+
+/// What the calendar shows: the merge base for an occurrence it has no
+/// override for, otherwise the observed peer value.
+fn shown<'a, T>(unedited: bool, base: Option<&'a T>, peer: &'a T) -> &'a T {
+    if unedited { base.unwrap_or(peer) } else { peer }
 }
 
 fn equivalent_rules(left: &str, right: &str) -> bool {
@@ -697,15 +722,35 @@ fn patch_text(source: &str, entries: &[&HabitSeriesEntry]) -> Result<String, Wor
     Ok(updated)
 }
 
-/// Edit the series master, or the override at `recurrence_id`, through the
-/// calendar library. Every other component keeps its meaning (Decision 9).
+/// Edit the series master or an occurrence's override through the calendar
+/// library, creating the override when the calendar has none yet. Every other
+/// component keeps its meaning (Decision 9).
 fn edit_event(
     source: &str,
-    uid: &str,
-    recurrence_id: Option<&Property>,
+    series: &ObservedSeries,
     entry: &HabitSeriesEntry,
 ) -> Result<String, WorkspaceError> {
     let mut calendar: Calendar = source.parse().map_err(WorkspaceError::Parse)?;
+    let mut recurrence = series.recurrence_id.clone();
+    if recurrence.is_none()
+        && let Some(slot) = &series.slot
+    {
+        let occurrence = new_override(&calendar, series, slot).map_err(WorkspaceError::Parse)?;
+        recurrence = occurrence.properties().get("RECURRENCE-ID").cloned();
+        calendar.push(occurrence);
+        add_fixed_zone(&mut calendar, &series.local.block)?;
+    }
+    edit_component(&mut calendar, &series.uid, recurrence.as_ref(), entry)?;
+    Ok(write(calendar))
+}
+
+/// Apply an entry's local wins to the event at `(uid, recurrence_id)`.
+fn edit_component(
+    calendar: &mut Calendar,
+    uid: &str,
+    recurrence_id: Option<&Property>,
+    entry: &HabitSeriesEntry,
+) -> Result<(), WorkspaceError> {
     let event = calendar
         .events_mut()
         .find(|event| {
@@ -763,21 +808,67 @@ fn edit_event(
             exceptions.properties().map_err(WorkspaceError::Parse)?,
         );
     }
-    if let Reconcile::TakeAction(block) = &entry.block
-        && let Some(offset) = block.planned.start.offset
-        && block.frame == fixed_tzid(offset)
-        && !calendar.components.iter().any(|component| {
-            matches!(component, CalendarComponent::Other(zone)
-                if zone.component_kind() == "VTIMEZONE"
-                    && zone.property_value("TZID") == Some(block.frame.as_str()))
+    if let Reconcile::TakeAction(block) = &entry.block {
+        add_fixed_zone(calendar, block)?;
+    }
+    Ok(())
+}
+
+/// An override for an occurrence the calendar so far shows only through its
+/// master: the master's other properties (alarms, extensions) with the
+/// occurrence's own name, description and block, at its original slot.
+fn new_override(calendar: &Calendar, series: &ObservedSeries, slot: &str) -> Result<Event, String> {
+    let master = calendar
+        .events()
+        .find(|event| {
+            event.get_uid() == Some(series.uid.as_str())
+                && event.property_value("RECURRENCE-ID").is_none()
         })
-    {
+        .ok_or("the series has no master event")?;
+    let mut occurrence = master.clone();
+    for key in [
+        "RRULE",
+        "EXRULE",
+        "RDATE",
+        "EXDATE",
+        "DTSTART",
+        "DTEND",
+        "DURATION",
+        "SUMMARY",
+        "DESCRIPTION",
+    ] {
+        occurrence.remove_property(key);
+        occurrence.remove_multi_property(key);
+    }
+    occurrence.append_property(recurrence_id(calendar, master, slot)?);
+    occurrence.summary(&series.local.title);
+    if let Some(body) = &series.local.description {
+        occurrence.description(body);
+    }
+    for property in series.local.block.properties()? {
+        occurrence.append_property(property);
+    }
+    Ok(occurrence)
+}
+
+/// Define a ClearHead fixed-offset zone the first time a block written in it
+/// reaches this calendar.
+fn add_fixed_zone(calendar: &mut Calendar, block: &SeriesBlock) -> Result<(), WorkspaceError> {
+    let Some(offset) = block.planned.start.offset else {
+        return Ok(());
+    };
+    let defined = calendar.components.iter().any(|component| {
+        matches!(component, CalendarComponent::Other(zone)
+            if zone.component_kind() == "VTIMEZONE"
+                && zone.property_value("TZID") == Some(block.frame.as_str()))
+    });
+    if block.frame == fixed_tzid(offset) && !defined {
         let zone: CalendarComponent = fixed_timezone(offset)
             .parse()
             .map_err(WorkspaceError::Parse)?;
         calendar.components.push(zone);
     }
-    Ok(write(calendar))
+    Ok(())
 }
 
 fn apply_patches(source: &str, mut patches: Vec<(Range<usize>, String)>) -> String {
@@ -843,7 +934,9 @@ mod tests {
 
     #[test]
     fn a_series_edit_keeps_alarms_overrides_exceptions_and_extensions() {
-        let written = edit_event(&resource(), UID, None, &rename("Weekly, review")).unwrap();
+        let mut calendar: Calendar = resource().parse().unwrap();
+        edit_component(&mut calendar, UID, None, &rename("Weekly, review")).unwrap();
+        let written = write(calendar);
         let calendar: Calendar = written.parse().unwrap();
         let master = calendar
             .events()
