@@ -12,7 +12,7 @@ use clearhead_core::domain::habit_slots::{SlotKey, occurrence_id};
 use clearhead_core::workspace::action_files::{
     ActionFileRole, actions_anchor, classify_action_file,
 };
-use clearhead_core::workspace::calendar::habit_occurrences::apply_pending_override;
+use clearhead_core::workspace::calendar::habit_occurrences::take_pending_override;
 use clearhead_core::workspace::calendar::habit_series::stamp_occurrence_base;
 use clearhead_core::workspace::calendar::sync_store::{
     PlansSyncStore, decode_plans_sync_store, encode_plans_sync_store,
@@ -209,7 +209,7 @@ impl CatchUp<'_> {
             self.result.occurrences += batch.occurrences.len();
             for occurrence in batch.occurrences {
                 let mut tree = occurrence.actions().to_vec();
-                apply_pending_override(&mut tree[0], metadata.extra.get("habits"))
+                take_pending_override(&mut tree[0], metadata.extra.get_mut("habits"))
                     .map_err(WorkspaceError::Actions)?;
                 stamp_occurrence_base(&mut self.store, &tree[0])?;
                 metadata

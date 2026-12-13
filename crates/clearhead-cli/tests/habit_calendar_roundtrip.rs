@@ -804,6 +804,13 @@ fn a_future_override_survives_sync_and_applies_when_the_original_slot_arrives() 
     fs::remove_file(&path).unwrap();
     assert_eq!(materialize(&env, "2026-11-10T12:00:00Z"), 1);
     assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 1);
+    // The occurrence now carries the edit, so the sidecar no longer holds it.
+    let facts: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&sidecar).unwrap()).unwrap();
+    assert!(
+        facts["habits"][SERIES].get("pending_overrides").is_none(),
+        "{facts}"
+    );
     let changed = native_occurrence(&env, "D:2026-11-11");
     assert_eq!(changed.name, "Future rename");
     assert_eq!(changed.description.as_deref(), Some("Future body"));

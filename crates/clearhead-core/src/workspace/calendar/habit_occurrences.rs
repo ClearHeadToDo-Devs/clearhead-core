@@ -102,17 +102,30 @@ pub(super) fn overlay(
 
 /// Apply a retained edit to a newly stamped root, never to its template steps.
 /// The original native lineage remains unchanged even when DTSTART moves.
-pub fn apply_pending_override(
+/// Apply the calendar edit waiting for this occurrence's slot and remove it
+/// from the Habit's facts: once the occurrence exists, it carries the edit.
+pub fn take_pending_override(
     action: &mut Action,
-    habits: Option<&serde_json::Value>,
+    habits: Option<&mut serde_json::Value>,
 ) -> Result<(), String> {
-    let Some(lineage) = &action.native_occurrence else {
+    let Some(lineage) = action.native_occurrence.clone() else {
         return Ok(());
     };
-    let pending = pending_overrides(habits, lineage.habit_id)?;
-    let Some(source) = pending.get(&lineage.occurrence_key) else {
+    let Some(facts) = habits.and_then(|h| h.get_mut(lineage.habit_id.to_string())) else {
         return Ok(());
     };
+    let mut pending = facts_pending(Some(facts))?;
+    let Some(source) = pending.remove(&lineage.occurrence_key) else {
+        return Ok(());
+    };
+    let facts = facts
+        .as_object_mut()
+        .ok_or("invalid Habit sidecar: expected an object")?;
+    if pending.is_empty() {
+        facts.remove("pending_overrides");
+    } else {
+        facts.insert("pending_overrides".into(), serde_json::json!(pending));
+    }
     let calendar: Calendar = source.parse()?;
     let event = calendar
         .components
@@ -129,8 +142,11 @@ pub fn pending_overrides(
     habits: Option<&serde_json::Value>,
     id: Uuid,
 ) -> Result<BTreeMap<String, String>, String> {
-    habits
-        .and_then(|habits| habits.get(id.to_string()))
+    facts_pending(habits.and_then(|habits| habits.get(id.to_string())))
+}
+
+fn facts_pending(facts: Option<&serde_json::Value>) -> Result<BTreeMap<String, String>, String> {
+    facts
         .and_then(|facts| facts.get("pending_overrides"))
         .map(|value| {
             serde_json::from_value(value.clone())
