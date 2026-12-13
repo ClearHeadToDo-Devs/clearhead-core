@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::NaiveDateTime;
+use chrono::{NaiveDateTime, TimeZone};
 use icalendar::{Calendar, Component, Event, Property};
 use uuid::Uuid;
 
@@ -48,16 +48,18 @@ pub(super) fn recurrence_id(
     let compact = |text: &str| text.replace(['-', ':'], "");
     let value = match (prefix, start.params().get("TZID")) {
         ("D" | "F", _) | ("U", None) => compact(slot),
-        ("U", Some(_)) => {
+        ("U", Some(tzid)) => {
             let utc = NaiveDateTime::parse_from_str(slot, "%Y-%m-%dT%H:%M:%SZ")
                 .map_err(|_| format!("unsupported slot {key}"))?;
-            let offset = read_bound(calendar, start)?
-                .offset
-                .ok_or("zoned DTSTART without an offset")?;
-            utc.checked_add_offset(offset)
-                .ok_or("slot outside supported date range")?
-                .format("%Y%m%dT%H%M%S")
-                .to_string()
+            let wall = match tzid.value().parse::<chrono_tz::Tz>() {
+                Ok(zone) => zone.from_utc_datetime(&utc).naive_local(),
+                // A ClearHead fixed-offset zone has one offset throughout.
+                Err(_) => read_bound(calendar, start)?
+                    .offset
+                    .and_then(|offset| utc.checked_add_offset(offset))
+                    .ok_or("zoned DTSTART without an offset")?,
+            };
+            wall.format("%Y%m%dT%H%M%S").to_string()
         }
         _ => return Err(format!("invalid slot key {key}")),
     };

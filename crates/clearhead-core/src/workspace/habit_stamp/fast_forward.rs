@@ -4,12 +4,11 @@ use chrono::{DateTime, FixedOffset};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::domain::habit_recurrence::text_slots;
 use crate::domain::habit_slots::{SlotKey, occurrence_id};
 use crate::workspace::WorkspaceError;
 use crate::workspace::sidecar::CharterMetadata;
 
-use super::{StampSource, habit_from_root, text_exclusions};
+use super::{StampSource, habit_from_root, habit_schedule};
 
 #[derive(Debug)]
 pub struct FastForward {
@@ -48,9 +47,16 @@ pub fn fast_forward_text_habit(
     let habit = habit_from_root(root, &source.doc.actions);
     habit.validate().map_err(|error| refuse("E002", &error))?;
     let anchor = root.planned.expect("validated Habit").start;
-    let mut excluded = text_exclusions(anchor, metadata.extra.get("habits"), habit_id)
-        .map_err(|error| refuse("habit-exclusions", &error))?;
-    let slots = text_slots(anchor, &habit.recurrence_rule, now)
+    let schedule = habit_schedule(
+        anchor,
+        &habit.recurrence_rule,
+        metadata.extra.get("habits"),
+        habit_id,
+    )
+    .map_err(|error| refuse("habit-exclusions", &error))?;
+    let mut excluded = schedule.excluded().clone();
+    let slots = schedule
+        .slots(now)
         .map_err(|error| refuse("slot-time", &error))?;
     let mut additions = Vec::new();
     let mut next_slot = None;
@@ -67,7 +73,7 @@ pub fn fast_forward_text_habit(
     }
     let skipped = additions.len();
     if skipped != 0 {
-        // Shapes have already passed text_exclusions. Edit only EXDATE to
+        // Shapes have already passed habit_schedule. Edit only EXDATE to
         // preserve existing properties, notes and extension fields.
         metadata
             .extra

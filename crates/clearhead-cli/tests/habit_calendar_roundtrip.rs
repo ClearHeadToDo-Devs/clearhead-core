@@ -1199,3 +1199,60 @@ fn a_calendar_series_rename_leaves_existing_occurrences_alone() {
     assert_eq!(fs::read_to_string(&path).unwrap(), peer);
     assert_series_stable(&env);
 }
+
+/// A series the phone keeps in an IANA zone: pull its zone, then catch up.
+fn la_series(env: &TestEnv, path: &std::path::Path) {
+    let peer = fs::read_to_string(path).unwrap().replace(
+        "DTSTART:20261030T090000",
+        "DTSTART;TZID=America/Los_Angeles:20261030T090000\r\nDTEND;TZID=America/Los_Angeles:20261030T100000",
+    );
+    fs::write(path, &peer).unwrap();
+    env.command().args(["sync", "calendar"]).assert().success();
+}
+
+#[test]
+fn an_iana_series_generates_occurrences_and_an_occurrence_rename_keeps_its_zone_across_dst() {
+    let (env, path, _) = series_fixture("2026-10-30T09:00", "");
+    la_series(&env, &path);
+    assert_eq!(materialize(&env, "2026-11-03T20:00:00Z"), 3);
+    // 2026-11-01 is after the fall-back: 09:00 PST is 17:00Z.
+    let key = "U:2026-11-01T17:00:00Z";
+    assert_eq!(
+        native_occurrence(&env, key).planned.unwrap().to_string(),
+        "2026-11-01T09:00:00-08:00/2026-11-01T10:00:00-08:00"
+    );
+    update_occurrence(&env, key, &["--name", "Local rename"]);
+    env.command().args(["sync", "calendar"]).assert().success();
+    let written = fs::read_to_string(&path).unwrap();
+    let occurrence = component_with(
+        &written,
+        "RECURRENCE-ID;TZID=America/Los_Angeles:20261101T090000",
+    );
+    assert!(occurrence.contains(&"SUMMARY:Local rename"), "{written}");
+    assert!(
+        occurrence.contains(&"DTSTART;TZID=America/Los_Angeles:20261101T090000"),
+        "{written}"
+    );
+    assert_series_stable(&env);
+}
+
+#[test]
+fn a_date_the_phone_adds_to_a_series_becomes_an_occurrence() {
+    let (env, path, _) = series_fixture("2026-10-30T09:00", "");
+    la_series(&env, &path);
+    let peer = fs::read_to_string(&path).unwrap().replace(
+        "RRULE:",
+        "RDATE;TZID=America/Los_Angeles:20261105T090000\r\nRRULE:",
+    );
+    fs::write(&path, &peer).unwrap();
+    env.command().args(["sync", "calendar"]).assert().success();
+    assert_eq!(materialize(&env, "2026-11-06T00:00:00Z"), 4);
+    assert_eq!(
+        native_occurrence(&env, "U:2026-11-05T17:00:00Z")
+            .planned
+            .unwrap()
+            .to_string(),
+        "2026-11-05T09:00:00-08:00/2026-11-05T10:00:00-08:00"
+    );
+    assert_series_stable(&env);
+}

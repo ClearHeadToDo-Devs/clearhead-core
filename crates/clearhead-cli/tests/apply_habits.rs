@@ -307,7 +307,7 @@ fn cli_reports_backlog_and_replays_the_remaining_slots() {
 }
 
 #[test]
-fn calendar_only_schedule_does_not_silently_fall_back_to_the_text_rule() {
+fn a_recorded_zone_its_anchor_contradicts_is_refused_not_ignored() {
     let env = TestEnv::new();
     env.write_actions(
         DEFINITION,
@@ -322,9 +322,9 @@ fn calendar_only_schedule_does_not_silently_fall_back_to_the_text_rule() {
         .args(["apply", "habits"])
         .assert()
         .failure()
-        .stderr(
-            contains("review.habits.actions:1:").and(contains("not supported by text catch-up")),
-        );
+        .stderr(contains("review.habits.actions:1:").and(contains(
+            "Habit time frame 'Europe/Paris' does not match its @ anchor",
+        )));
     assert_eq!(snapshot_tree(&env.data_dir), before);
 }
 

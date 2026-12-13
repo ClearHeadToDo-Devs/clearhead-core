@@ -19,7 +19,7 @@ use clearhead_core::workspace::calendar::sync_store::{
 };
 use clearhead_core::workspace::habit_files::habits_from_actions;
 use clearhead_core::workspace::habit_stamp::{
-    CatchUpBatch, CatchUpInput, StampSource, plan_text_catch_up, text_exclusions,
+    CatchUpBatch, CatchUpInput, StampSource, habit_schedule, plan_catch_up, plan_habit_catch_up,
 };
 use clearhead_core::workspace::predecessors::PredecessorScope;
 use clearhead_core::workspace::sidecar::{CharterMetadata, OccurrenceLineage, render_sidecar};
@@ -272,26 +272,39 @@ impl CatchUp<'_> {
         } else {
             None
         };
-        let excluded = match root.planned {
-            Some(planned) => text_exclusions(planned.start, metadata.extra.get("habits"), root.id)
-                .map_err(WorkspaceError::Actions)?,
-            None => HashSet::new(), // Core reports the missing anchor.
+        let schedule = root
+            .planned
+            .map(|planned| {
+                habit_schedule(
+                    planned.start,
+                    &habit.recurrence_rule,
+                    metadata.extra.get("habits"),
+                    root.id,
+                )
+            })
+            .transpose()
+            .map_err(WorkspaceError::Actions)?;
+        let excluded = schedule
+            .as_ref()
+            .map(|schedule| schedule.excluded().clone())
+            .unwrap_or_default();
+        let input = CatchUpInput {
+            source,
+            habit_id: root.id,
+            named_template: template
+                .as_ref()
+                .map(|(path, doc)| StampSource::new(path, doc)),
+            scope: &self.scope,
+            charter_id,
+            occupied: &self.occupied,
+            excluded: &excluded,
+            budget: self.budget - self.result.occurrences,
         };
-        plan_text_catch_up(
-            CatchUpInput {
-                source,
-                habit_id: root.id,
-                named_template: template
-                    .as_ref()
-                    .map(|(path, doc)| StampSource::new(path, doc)),
-                scope: &self.scope,
-                charter_id,
-                occupied: &self.occupied,
-                excluded: &excluded,
-                budget: self.budget - self.result.occurrences,
-            },
-            &self.now,
-        )
+        match &schedule {
+            Some(schedule) => plan_habit_catch_up(input, schedule, &self.now),
+            // Core reports the missing anchor.
+            None => plan_catch_up(input, std::iter::empty()),
+        }
     }
 }
 

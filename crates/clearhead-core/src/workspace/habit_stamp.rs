@@ -5,7 +5,7 @@ mod fast_forward;
 mod schedule;
 
 pub use catch_up::{
-    CatchUpBatch, CatchUpInput, plan_catch_up, plan_text_catch_up, text_exclusions,
+    CatchUpBatch, CatchUpInput, habit_schedule, plan_catch_up, plan_habit_catch_up,
 };
 pub use fast_forward::{FastForward, fast_forward_text_habit};
 

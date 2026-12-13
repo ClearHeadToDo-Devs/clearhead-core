@@ -845,10 +845,28 @@ fn new_override(calendar: &Calendar, series: &ObservedSeries, slot: &str) -> Res
     if let Some(body) = &series.local.description {
         occurrence.description(body);
     }
-    for property in series.local.block.properties()? {
+    for property in override_block(calendar, master, &series.local.block)?.properties()? {
         occurrence.append_property(property);
     }
     Ok(occurrence)
+}
+
+/// The occurrence's block in the series' IANA zone when the series has one,
+/// so the phone shows the same zone; otherwise its written frame.
+fn override_block(
+    calendar: &Calendar,
+    master: &Event,
+    block: &SeriesBlock,
+) -> Result<SeriesBlock, String> {
+    let zoned = SeriesBlock::peer(calendar, master)
+        .ok()
+        .filter(|series| series.frame.parse::<chrono_tz::Tz>().is_ok())
+        .map(|series| SeriesBlock {
+            planned: block.planned,
+            frame: series.frame,
+        })
+        .filter(|zoned| zoned.properties().is_ok());
+    Ok(zoned.unwrap_or_else(|| block.clone()))
 }
 
 /// Define a ClearHead fixed-offset zone the first time a block written in it
