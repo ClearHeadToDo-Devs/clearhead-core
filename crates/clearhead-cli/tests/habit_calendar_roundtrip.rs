@@ -13,6 +13,26 @@ fn series_fixture(block: &str, description: &str) -> (TestEnv, std::path::PathBu
     (env, path, text)
 }
 
+/// Each component's lines in any order: a calendar write keeps meaning, not
+/// property order (clearhead-core Decision 9).
+fn meaning(ics: &str) -> Vec<Vec<&str>> {
+    let (mut open, mut closed): (Vec<Vec<&str>>, _) = (Vec::new(), Vec::new());
+    for line in ics.lines() {
+        if line.starts_with("BEGIN:") {
+            open.push(vec![line]);
+        } else if line.starts_with("END:") {
+            let mut component = open.pop().expect("END without BEGIN");
+            component.sort_unstable();
+            closed.push(component);
+        } else {
+            open.last_mut()
+                .expect("line outside a component")
+                .push(line);
+        }
+    }
+    closed
+}
+
 fn assert_series_stable(env: &TestEnv) {
     let before = snapshot_tree(&env.data_dir);
     env.command()
@@ -507,8 +527,8 @@ fn series_merges_a_local_rename_and_calendar_rule_edit_independently() {
         local.replace("FREQ=DAILY;COUNT=2", "FREQ=WEEKLY;COUNT=4")
     );
     assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        peer.replace("SUMMARY:Review", "SUMMARY:Weekly review")
+        meaning(&fs::read_to_string(&path).unwrap()),
+        meaning(&peer.replace("SUMMARY:Review", "SUMMARY:Weekly review"))
     );
     assert!(!env.data_dir.join("charters/next.actions").exists());
     sync()

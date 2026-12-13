@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use icalendar::{Calendar, Component, Event, Property};
+use icalendar::{Calendar, CalendarComponent, Component, Event, Property};
 use uuid::Uuid;
 
 use crate::domain::habit_slots::occurrence_id;
@@ -23,6 +23,7 @@ use crate::workspace::resource::{Effect, ResourceLocation};
 pub use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::habit_fields::{description, equivalent_descriptions, facts};
 use super::habit_time::{fixed_timezone, fixed_tzid};
+use super::ics_write::write;
 use super::reconcile::{
     OutcomeKind, PlanResourceState, Reconcile, kind, reconcile, reconcile_by, stamp_agreed,
 };
@@ -273,7 +274,6 @@ impl HabitSeriesInput {
         let mut pending = previous_pending.clone();
         let mut overrides = BTreeMap::new();
         let mut held = BTreeSet::new();
-        let source_events = event_spans(&resource.source);
         for (index, event) in calendar
             .components
             .iter()
@@ -310,18 +310,25 @@ impl HabitSeriesInput {
                     slot.as_str()
                 ));
             }
-            // Retain the source spelling, including zone definitions. The
-            // calendar writer injects random UIDs/timestamps into those blocks.
-            let retained = apply_patches(
-                &resource.source,
-                source_events
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, _)| *other != index)
-                    .map(|(_, (span, _))| (span.clone(), String::new()))
-                    .collect(),
-            );
-            pending.insert(slot.as_str().to_owned(), retained);
+            // Keep zones and calendar properties with this override alone.
+            let mut retained = calendar.clone();
+            let mut position = 0;
+            retained.components.retain(|component| {
+                component.as_event().is_none() || {
+                    position += 1;
+                    position - 1 == index
+                }
+            });
+            let retained = write(retained);
+            // An override written by an earlier release keeps its spelling
+            // while its meaning is unchanged.
+            let unchanged = previous_pending
+                .get(slot.as_str())
+                .and_then(|old| old.parse::<Calendar>().ok())
+                .is_some_and(|old| write(old) == retained);
+            if !unchanged {
+                pending.insert(slot.as_str().to_owned(), retained);
+            }
         }
         for sourced in &charter.actions {
             let action = &sourced.action;
@@ -521,7 +528,7 @@ impl HabitSeriesInput {
                 let source = calendars
                     .entry(series.calendar.location.clone())
                     .or_insert_with(|| series.calendar.source.clone());
-                *source = patch_master(source, &series.uid, series.recurrence_id.as_ref(), entry)?;
+                *source = edit_event(source, &series.uid, series.recurrence_id.as_ref(), entry)?;
             }
         }
         effects.extend(calendars.into_iter().map(|(path, source)| Effect::Write {
@@ -690,69 +697,51 @@ fn patch_text(source: &str, entries: &[&HabitSeriesEntry]) -> Result<String, Wor
     Ok(updated)
 }
 
-/// Replace only the master property lines (including folds). The calendar
-/// codec would otherwise reserialize nested zones and alarms with added fields.
-fn patch_master(
+/// Edit the series master, or the override at `recurrence_id`, through the
+/// calendar library. Every other component keeps its meaning (Decision 9).
+fn edit_event(
     source: &str,
     uid: &str,
     recurrence_id: Option<&Property>,
     entry: &HabitSeriesEntry,
 ) -> Result<String, WorkspaceError> {
-    let properties = master_properties(source, uid, recurrence_id);
-    let mut patches = Vec::new();
+    let mut calendar: Calendar = source.parse().map_err(WorkspaceError::Parse)?;
+    let event = calendar
+        .events_mut()
+        .find(|event| {
+            event.get_uid() == Some(uid) && event.properties().get("RECURRENCE-ID") == recurrence_id
+        })
+        .ok_or_else(|| {
+            WorkspaceError::Parse(format!("Habit {} has no calendar event", entry.habit_id))
+        })?;
     for (key, outcome) in [("SUMMARY", &entry.title), ("RRULE", &entry.recurrence)] {
         let Reconcile::TakeAction(value) = outcome else {
             continue;
         };
-        let span = properties
-            .get(key)
-            .and_then(|spans| spans.first())
-            .ok_or_else(|| {
-                WorkspaceError::Parse(format!(
-                    "Habit {} master has no {key} to patch",
-                    entry.habit_id
-                ))
-            })?;
-        let original = &source[span.clone()];
-        let property = read_property(original).map_err(WorkspaceError::Parse)?;
+        let original = event.properties().get(key).ok_or_else(|| {
+            WorkspaceError::Parse(format!(
+                "Habit {} master has no {key} to patch",
+                entry.habit_id
+            ))
+        })?;
         let mut replacement = Property::new(key, value);
-        for parameter in property.params().values() {
+        for parameter in original.params().values() {
             replacement.append_parameter(parameter.clone());
         }
-        let line: String = replacement
-            .try_into()
-            .map_err(|error: std::fmt::Error| WorkspaceError::Parse(error.to_string()))?;
-        let line = if original.ends_with("\r\n") {
-            line
-        } else {
-            line.replace("\r\n", "\n")
-        };
-        patches.push((span.clone(), line));
+        event.append_property(replacement);
     }
-    let insertion = properties
-        .get("UID")
-        .and_then(|spans| spans.first())
-        .ok_or_else(|| WorkspaceError::Parse("Habit master has no UID".into()))?
-        .start;
-    let newline = if source.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut additions = String::new();
-    let mut replace = |keys: &[&str], replacements: Vec<Property>| -> Result<(), WorkspaceError> {
+    let mut replace = |keys: &[&str], replacements: Vec<Property>| {
         for key in keys {
-            if let Some(spans) = properties.get(*key) {
-                patches.extend(spans.iter().cloned().map(|span| (span, String::new())));
-            }
+            event.remove_property(key);
+            event.remove_multi_property(key);
         }
         for property in replacements {
-            let line: String = property
-                .try_into()
-                .map_err(|e: std::fmt::Error| WorkspaceError::Parse(e.to_string()))?;
-            additions.push_str(&line.replace("\r\n", newline));
+            if matches!(property.key(), "EXDATE" | "RDATE") {
+                event.append_multi_property(property);
+            } else {
+                event.append_property(property);
+            }
         }
-        Ok(())
     };
     if let Reconcile::TakeAction(body) = &entry.description {
         replace(
@@ -760,115 +749,35 @@ fn patch_master(
             body.iter()
                 .map(|body| Property::new("DESCRIPTION", body))
                 .collect(),
-        )?;
+        );
     }
     if let Reconcile::TakeAction(block) = &entry.block {
         replace(
             &["DTSTART", "DTEND"],
             block.properties().map_err(WorkspaceError::Parse)?,
-        )?;
+        );
     }
     if let Reconcile::TakeAction(exceptions) = &entry.exceptions {
         replace(
             &["EXDATE", "RDATE"],
             exceptions.properties().map_err(WorkspaceError::Parse)?,
-        )?;
-    }
-    if !additions.is_empty() {
-        patches.push((insertion..insertion, additions));
+        );
     }
     if let Reconcile::TakeAction(block) = &entry.block
         && let Some(offset) = block.planned.start.offset
         && block.frame == fixed_tzid(offset)
-        && !source
-            .lines()
-            .any(|line| line == format!("TZID:{}", block.frame))
-    {
-        let end = source
-            .rfind("END:VCALENDAR")
-            .ok_or_else(|| WorkspaceError::Parse("missing calendar footer".into()))?;
-        patches.push((end..end, fixed_timezone(offset).replace("\r\n", newline)));
-    }
-    Ok(apply_patches(source, patches))
-}
-
-fn read_property(source: &str) -> Result<Property, String> {
-    icalendar::parser::unfold(source).parse()
-}
-
-fn master_properties(
-    source: &str,
-    uid: &str,
-    recurrence_id: Option<&Property>,
-) -> BTreeMap<String, Vec<Range<usize>>> {
-    event_spans(source)
-        .into_iter()
-        .find_map(|(_, properties)| {
-            let property = |key: &str| {
-                properties
-                    .get(key)
-                    .and_then(|spans| spans.first())
-                    .and_then(|span| read_property(&source[span.clone()]).ok())
-            };
-            (property("RECURRENCE-ID").as_ref() == recurrence_id
-                && property("UID").is_some_and(|property| property.value() == uid))
-            .then_some(properties)
+        && !calendar.components.iter().any(|component| {
+            matches!(component, CalendarComponent::Other(zone)
+                if zone.component_kind() == "VTIMEZONE"
+                    && zone.property_value("TZID") == Some(block.frame.as_str()))
         })
-        .unwrap_or_default()
-}
-
-type EventSpans = (Range<usize>, BTreeMap<String, Vec<Range<usize>>>);
-
-/// Locate source spans in an already parsed calendar, including folded lines
-/// and nested alarms. Both patching and retention keep all other bytes intact;
-/// this does not decode or serialize calendar values.
-fn event_spans(source: &str) -> Vec<EventSpans> {
-    let mut events = Vec::new();
-    let mut event_start = 0;
-    let mut offset = 0;
-    let mut lines = source.split_inclusive('\n').peekable();
-    let mut event_depth = 0usize;
-    let mut properties = BTreeMap::new();
-    while let Some(line) = lines.next() {
-        let start = offset;
-        offset += line.len();
-        while lines
-            .peek()
-            .is_some_and(|line| line.starts_with([' ', '\t']))
-        {
-            offset += lines.next().unwrap().len();
-        }
-        let first = line.trim_end_matches(['\r', '\n']);
-        if event_depth == 0 {
-            if first.eq_ignore_ascii_case("BEGIN:VEVENT") {
-                event_start = start;
-                event_depth = 1;
-            }
-            continue;
-        }
-        let key = first
-            .split([';', ':'])
-            .next()
-            .unwrap_or_default()
-            .to_ascii_uppercase();
-        match key.as_str() {
-            "BEGIN" => event_depth += 1,
-            "END" => {
-                event_depth -= 1;
-                if event_depth == 0 {
-                    events.push((event_start..offset, std::mem::take(&mut properties)));
-                }
-            }
-            _ if event_depth == 1 => {
-                properties
-                    .entry(key)
-                    .or_insert_with(Vec::new)
-                    .push(start..offset);
-            }
-            _ => {}
-        }
+    {
+        let zone: CalendarComponent = fixed_timezone(offset)
+            .parse()
+            .map_err(WorkspaceError::Parse)?;
+        calendar.components.push(zone);
     }
-    events
+    Ok(write(calendar))
 }
 
 fn apply_patches(source: &str, mut patches: Vec<(Range<usize>, String)>) -> String {
@@ -878,4 +787,81 @@ fn apply_patches(source: &str, mut patches: Vec<(Range<usize>, String)>) -> Stri
         updated.replace_range(span, &replacement);
     }
     updated
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const UID: &str = "01951111-0000-7000-8000-000000000061";
+
+    fn resource() -> String {
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//ClearHead//edit_event//EN",
+            "BEGIN:VEVENT",
+            &format!("UID:{UID}"),
+            "DTSTAMP:20261101T000000Z",
+            "DTSTART:20261105T090000",
+            "SUMMARY;LANGUAGE=en:Review",
+            "RRULE:FREQ=DAILY;COUNT=4",
+            "EXDATE:20261107T090000",
+            "EXDATE:20261108T090000",
+            "X-PEER;X-SOURCE=phone:keep\\, this",
+            "BEGIN:VALARM",
+            "TRIGGER:-PT10M",
+            "ACTION:DISPLAY",
+            "DESCRIPTION:Reminder",
+            "END:VALARM",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            &format!("UID:{UID}"),
+            "DTSTAMP:20261101T000000Z",
+            "RECURRENCE-ID:20261106T090000",
+            "DTSTART:20261106T110000",
+            "SUMMARY:Moved slot",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ]
+        .join("\r\n")
+    }
+
+    fn rename(title: &str) -> HabitSeriesEntry {
+        HabitSeriesEntry {
+            habit_id: Uuid::parse_str(UID).unwrap(),
+            action_id: None,
+            name: title.into(),
+            title: Reconcile::TakeAction(title.into()),
+            recurrence: Reconcile::NoOp,
+            description: Reconcile::NoOp,
+            block: Reconcile::NoOp,
+            exceptions: Reconcile::NoOp,
+        }
+    }
+
+    #[test]
+    fn a_series_edit_keeps_alarms_overrides_exceptions_and_extensions() {
+        let written = edit_event(&resource(), UID, None, &rename("Weekly, review")).unwrap();
+        let calendar: Calendar = written.parse().unwrap();
+        let master = calendar
+            .events()
+            .find(|event| event.property_value("RECURRENCE-ID").is_none())
+            .unwrap();
+        assert_eq!(master.get_summary(), Some("Weekly, review"));
+        let summary = &master.properties()["SUMMARY"];
+        assert_eq!(summary.params()["LANGUAGE"].value(), "en");
+        assert_eq!(master.multi_properties()["EXDATE"].len(), 2, "{written}");
+        assert_eq!(master.property_value("X-PEER"), Some("keep, this"));
+        let alarm = &master.components()[0];
+        assert_eq!(alarm.property_value("TRIGGER"), Some("-PT10M"));
+        assert!(alarm.property_value("DTSTAMP").is_none(), "{written}");
+        let moved = calendar
+            .events()
+            .find(|event| event.property_value("RECURRENCE-ID").is_some())
+            .unwrap();
+        assert_eq!(moved.get_summary(), Some("Moved slot"));
+        assert_eq!(written.matches("DTSTAMP:").count(), 2, "{written}");
+    }
 }
