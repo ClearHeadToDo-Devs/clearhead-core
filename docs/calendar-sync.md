@@ -1,0 +1,122 @@
+# How calendar sync works
+
+A map of ClearHead's calendar sync for people changing it. What sync must do is
+in the specifications (`ics_schedule_spec.md`, `process.md` § Plans and §
+Habits); this page says how the code does it. "Platform Decision" means
+`docs/DECISIONS.md` in the platform repository; "Core Decision" means this
+repository's.
+
+## The picture
+
+```
+ phone / khal ⇄ CalDAV server ⇄ vdirsyncer ⇄  plans/<charter>/*.ics   ⇄  clearhead sync calendar  ⇄  charters/*.actions
+                (outside ClearHead)            (the "plans vdir")          (three-way merge)            *.habits.actions
+                                                                                    │                        sidecars .<charter>.json
+                                                                                    └── sync/plans.json (merge bases)
+```
+
+ClearHead never talks to a server. It reconciles two local copies of the same
+things, the `.ics` files in the plans vdir and the workspace text, and
+vdirsyncer moves the `.ics` files to and from the phone.
+
+## Two kinds of calendar resource
+
+Habits and Actions mirror calendar events (platform Decision 64):
+
+| Resource | Workspace side | Identity | Code |
+| --- | --- | --- | --- |
+| **One-off event** | a scheduled Action (its `@` block) | UID = the Action's UUID, or a foreign UID linked through the store's `uid` field | `plan_one_off_sync` (reconcile.rs) |
+| **Recurring event** (VEVENT with RRULE) and its RECURRENCE-ID overrides | a Habit line in `<charter>.habits.actions`; each override ↔ one occurrence Action | UID = the Habit's UUID, or a foreign UID in the sidecar's `habits.<id>.uid`; an occurrence is (Habit UUID, original slot) | `habit_projection.rs` (find, export), `habit_series.rs` (merge) |
+
+## Two operations, never one
+
+- **`clearhead sync calendar`** merges fields between `.ics` and text. It
+  never creates Habit occurrences.
+- **`clearhead apply habits`** (catch-up) creates an occurrence Action for every
+  arrived slot of every open Habit, in bounded batches, and reports a backlog.
+  `--fast-forward <habit>` skips due slots by recording EXDATEs. Separate on
+  purpose: Core Decision 8.
+
+Catch-up reads only local facts: the Habit's `R:` and `@`, plus the series zone,
+EXDATE and RDATE the calendar recorded in the sidecar. `HabitSchedule`
+(`domain/habit_recurrence.rs`) expands them in the series frame (DATE,
+floating, offset or IANA zone, with the spec's DST rules), and
+`habit_stamp/` stamps each slot's template tree.
+
+## One sync run, in order
+
+The CLI's `prepare_calendar_sync` (`clearhead-cli/src/filesystem/calendar.rs`)
+drives a run; Core decides each step:
+
+1. **Observe.** Inventory the workspace and plans vdir, read every `.ics`, load
+   the workspace and the store. A store with history but an empty vdir refuses
+   (a lost calendar must not delete work) unless `--force-delete`.
+2. **Match Habits.** `plan_habit_exports` matches each Habit to its resource by
+   UID, plans creation of missing ones, and reads each series and its overrides
+   into `HabitSeriesInput`.
+3. **Link one-offs.** Each one-off `.ics` either matches the Action linked to
+   it or is a new event: it gets a new Action UUID and is imported into its
+   charter (`SyncImport`). A linked Action whose event vanished, or whose `@`
+   was removed, unlinks.
+4. **Plan.** `plan_one_off_sync` and `HabitSeriesInput::plan` give each field a
+   `Reconcile` outcome (below), collected in one `SyncReport`. `--conflict`
+   choices resolve conflicts here.
+5. **Prepare.** `prepare_sync` (reconcile.rs) turns the report into one
+   `EffectBatch`: text edits, `.ics` writes, sidecar and store updates. Habit
+   work goes through `HabitSeriesInput::prepare`.
+6. **Deliver.** The CLI checks nothing changed since step 1, then writes the
+   batch. `--dry-run` stops after step 5.
+
+## The merge rule
+
+Every field reconciles on its own against the **merge base**, the value both
+sides last agreed on, kept in `sync/plans.json` per native UUID and field:
+
+| Workspace vs base | Calendar vs base | Outcome |
+| --- | --- | --- |
+| same | same | `NoOp` |
+| changed | same | `TakeAction` (push) |
+| same | changed | `TakeCalendar` (pull) |
+| changed | changed, equal | `Converged` |
+| changed | changed, different | `Conflict`; nothing written for that field |
+| no base | | equal values converge, different values conflict |
+
+`stamp_agreed` advances a base only on an agreed outcome, so a conflict keeps
+asking. One field's conflict does not block another field's safe change.
+An occurrence with no override is compared against its base, not against the
+series: series edits never reach existing occurrences (`process.md` § Habits).
+A local edit to such an occurrence creates its override.
+
+Calendar-editable fields: name, description, the `@` block, recurrence and
+exceptions. State, priority, contexts, hierarchy, dependencies and `:`
+windows stay local (`ics_schedule_spec.md` § Field authority).
+
+## Where state lives
+
+| File | Holds | If lost |
+| --- | --- | --- |
+| `plans/<charter>/*.ics` | the calendar side | restored by the phone through vdirsyncer |
+| `charters/*.actions`, `*.habits.actions` | the workspace side | it is the work |
+| `charters/.<charter>.json` sidecar | durable links: a one-off's link, occurrence lineage, and per Habit its `uid`, `frame`, `exdate`, `rdate`, `pending_overrides` | identities and calendar-only facts are lost |
+| `sync/plans.json` | merge bases only | reconstructible: the next sync sees no bases and converges or conflicts |
+
+A pending override is a phone edit to a Habit slot not yet materialized; it
+waits in the sidecar and applies when catch-up stamps that slot.
+
+## Writing `.ics`
+
+Core Decision 9: a write keeps meaning, not bytes. A write parses the resource
+with icalendar, edits the component, and writes it with `ics_write::write`:
+Core escapes TEXT and quotes parameters, because the library's typed formatter
+would add DTSTAMP to alarms and zones.
+
+## Glossary
+
+- **Master / override**: a recurring event's base component / a same-UID
+  component with RECURRENCE-ID changing one occurrence.
+- **Slot / slot key**: an occurrence's original time and its canonical string
+  (`D:`, `F:`, `U:`), the occurrence's identity whatever its current time.
+- **Lineage**: an occurrence Action's link to (Habit, slot), kept on the Action.
+- **Series frame**: the time form a series is written in (DATE, floating,
+  UTC offset or IANA zone); slots expand and key in it.
+- **Merge base**: the last value both sides agreed on, per field.

@@ -43,7 +43,7 @@ calendar networking, and query-engine hosting are outside this crate.
 | Host-neutral semantic configuration | `src/config.rs` |
 | `.actions` parsing, trust, linting, formatting, and patching | `src/workspace/actions/` |
 | Charter, sidecar, template, and archive representations | `src/workspace/` |
-| Recurrence, VTODO codecs, reconciliation, and deviations | `src/workspace/calendar/` |
+| Recurrence, VTODO codecs, reconciliation, and deviations ([how calendar sync works](calendar-sync.md)) | `src/workspace/calendar/` |
 | Snapshot-to-workspace assembly and diagnosis | `src/workspace/store/` |
 | Logical resources, revisions, preconditions, and effects | `src/workspace/resource.rs` |
 | Multi-operation transaction planning | `src/workspace/transaction.rs` |
