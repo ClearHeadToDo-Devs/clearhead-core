@@ -188,7 +188,6 @@ mod reconciliation {
                         codec_migrations: vec![],
                         templates: vec![],
                         observed_resources: vec![],
-                        now: instant("2036-12-05T00:00:00Z"),
                         store_location: location("sync/plans.json"),
                         store_expected: ExpectedResource::Missing,
                     };

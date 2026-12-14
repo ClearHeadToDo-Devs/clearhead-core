@@ -613,7 +613,6 @@ fn prepare_calendar_sync(
             codec_migrations,
             templates,
             observed_resources,
-            now,
             store_location,
             store_expected,
         },

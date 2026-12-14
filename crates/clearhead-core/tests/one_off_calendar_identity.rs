@@ -66,7 +66,6 @@ fn linked_one_off_resource_never_materializes_a_recurring_token() {
             codec_migrations: vec![],
             templates: vec![],
             observed_resources: vec![],
-            now: "2026-12-05T00:00:00Z".parse().unwrap(),
             store_location: location("sync/plans.json"),
             store_expected: ExpectedResource::Missing,
         };

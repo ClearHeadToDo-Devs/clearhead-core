@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-use super::expand::{next_active_slot, render_occurrence};
 use super::habit_series::{HabitSeriesEntry, HabitSeriesInput};
 use super::ics::{
     ICSPlan, OccurrenceActionFields, PlanActionProjection, action_to_vtodo, parse_ics,
@@ -31,11 +30,8 @@ use crate::workspace::charter::MarkdownCharter;
 use crate::workspace::resource::{
     Effect, EffectBatch, ExpectedResource, ResourceLocation, ResourcePrecondition,
 };
-use crate::workspace::sidecar::{
-    ActionMeta, ActionPlanLink, CharterMetadata, OccurrenceSnapshot, render_sidecar,
-};
+use crate::workspace::sidecar::{ActionPlanLink, CharterMetadata, render_sidecar};
 use crate::workspace::store::{Workspace, WorkspaceError};
-use crate::workspace::templates::instantiate_template;
 use crate::workspace::{OutputFormat, SourcedAction, format};
 
 type Time = Option<DateTime<Local>>;
@@ -112,9 +108,6 @@ pub struct SyncEntry {
     pub action_id: Uuid,
     /// Original interoperable UID, which may not itself be a UUID.
     pub uid: String,
-    /// Canonical original slot when this entry reconciles a materialized
-    /// recurring occurrence. One-off Plan entries leave this absent.
-    pub occurrence_key: Option<String>,
     pub name: String,
     pub scheduled_at: Reconcile<Time>,
     pub scheduled_end: Reconcile<Time>,
@@ -412,7 +405,6 @@ pub fn plan_one_off_sync(
             report.entries.push(SyncEntry {
                 action_id: action.id,
                 uid: action.id.to_string(),
-                occurrence_key: None,
                 name: action.name.clone(),
                 scheduled_at: Reconcile::TakeAction(planned_start(action.planned.as_ref())),
                 scheduled_end: Reconcile::TakeAction(planned_end(action.planned.as_ref())),
@@ -486,7 +478,6 @@ pub fn plan_one_off_sync(
         let entry = SyncEntry {
             action_id: action.id,
             uid,
-            occurrence_key: None,
             name: action.name.clone(),
             scheduled_at: reconcile(
                 &planned_start(action.planned.as_ref()),
@@ -841,7 +832,6 @@ pub struct CalendarSyncPreparationInput {
     pub codec_migrations: Vec<SyncCodecMigration>,
     pub templates: Vec<SyncPlanTemplate>,
     pub observed_resources: Vec<ResourcePrecondition>,
-    pub now: DateTime<Local>,
     pub store_location: ResourceLocation,
     pub store_expected: ExpectedResource,
 }
@@ -865,108 +855,13 @@ pub fn prepare_sync(
         habit_writes,
         habit_series,
         codec_migrations,
-        templates,
+        templates: _,
         observed_resources,
-        now,
         store_location,
         store_expected,
     } = input;
     let mut changes = apply_report(&mut workspace, &mut store, report)?;
     let mut dirty_sidecars = HashSet::new();
-    let mut resolved_occurrences = Vec::new();
-    // A terminal VTODO occurrence edit — whether pulled from the peer or pushed
-    // from a raw Action edit — crosses the same crystallization boundary as the
-    // explicit completion command. Snapshot lineage onto the active sidecar so
-    // normal archival carries it forward, clear the live link, then let the
-    // single-token stamper advance from the completed deviation.
-    for entry in report
-        .entries
-        .iter()
-        .filter(|entry| entry.occurrence_key.is_some())
-    {
-        if matches!(entry.state, Reconcile::NoOp | Reconcile::Conflict { .. }) {
-            continue;
-        }
-        let Some((charter_idx, action_idx)) = locate_action(&workspace.charters, entry.action_id)
-        else {
-            continue;
-        };
-        let action = &workspace.charters[charter_idx].actions[action_idx].action;
-        if !is_resolved(action.state) {
-            continue;
-        }
-        let (Some(plan_id), Some(slot_key)) =
-            (action.plan_id, action.external_occurrence_key.clone())
-        else {
-            continue;
-        };
-        let Some(plan) = workspace
-            .charters
-            .iter()
-            .find_map(|charter| charter.plans.iter().find(|plan| plan.plan.id == plan_id))
-        else {
-            return Err(WorkspaceError::Parse(format!(
-                "terminal occurrence {} has no recurring Plan {plan_id}",
-                entry.action_id
-            )));
-        };
-        let actions_file = workspace.charters[charter_idx]
-            .actions_file
-            .clone()
-            .ok_or_else(|| {
-                WorkspaceError::Parse(format!(
-                    "terminal occurrence {} has no actions file",
-                    entry.action_id
-                ))
-            })?;
-        let resource = action_resources
-            .iter_mut()
-            .find(|resource| resource.actions_file == actions_file)
-            .ok_or_else(|| {
-                WorkspaceError::Parse(format!(
-                    "terminal occurrence sidecar evidence is missing for {}",
-                    actions_file.display()
-                ))
-            })?;
-        freeze_occurrence_link(
-            resource
-                .sidecar
-                .actions
-                .entry(entry.action_id.to_string())
-                .or_default(),
-            occurrence_snapshot(plan, &slot_key, planned_start(action.planned.as_ref())),
-        );
-        dirty_sidecars.insert(actions_file);
-        resolved_occurrences.push((
-            charter_idx,
-            plan.clone(),
-            parse_occurrence_key(&slot_key).ok_or_else(|| {
-                WorkspaceError::Parse(format!(
-                    "terminal occurrence {} has invalid canonical slot {slot_key}",
-                    entry.action_id
-                ))
-            })?,
-        ));
-    }
-    for (charter_idx, plan, floor) in resolved_occurrences {
-        if let Some(actions_file) = stage_prepared_plan_token(
-            &mut workspace.charters[charter_idx],
-            &mut store,
-            &plan,
-            Some(floor),
-            &templates,
-            now,
-        )? {
-            changes.dirty_actions.insert(actions_file);
-        }
-    }
-    ensure_active_occurrences_prepared(
-        &mut workspace.charters,
-        &mut store,
-        &mut changes.dirty_actions,
-        &templates,
-        now,
-    )?;
     let mut effects = Vec::new();
     let unlink_ids = plan_unlinks
         .iter()
@@ -1118,9 +1013,6 @@ pub fn prepare_sync(
                     actions_file.display()
                 ))
             })?;
-        if link_staged_occurrences(charter, &mut resource.sidecar) {
-            dirty_sidecars.insert(actions_file.clone());
-        }
         effects.push(Effect::Write {
             path: resource.location.clone(),
             bytes: render_actions(&charter.actions)?.into_bytes(),
@@ -1287,234 +1179,6 @@ pub fn prepare_sync(
             conflict: tally.conflict,
         },
     ))
-}
-
-/// Frozen lineage for one resolved occurrence of `plan`.
-fn occurrence_snapshot(
-    plan: &super::ics::ICSPlan,
-    slot_key: &str,
-    scheduled_at: Option<DateTime<Local>>,
-) -> OccurrenceSnapshot {
-    OccurrenceSnapshot {
-        plan_id: plan.plan.id,
-        plan_uid: plan.plan.external_id.clone(),
-        occurrence_key: slot_key.to_string(),
-        plan_title: plan.plan.name.clone(),
-        scheduled_at,
-        rrule: plan.plan.recurrence.as_ref().map(|recurrence| {
-            let text = recurrence.to_string();
-            text.strip_prefix("R:").unwrap_or(&text).to_string()
-        }),
-        template: plan.plan.template_name.clone(),
-        extra: Default::default(),
-    }
-}
-
-/// Replace a resolved occurrence's live Plan link with its frozen snapshot, so
-/// the sidecar holds exactly one form of the link. An existing snapshot wins.
-fn freeze_occurrence_link(meta: &mut ActionMeta, snapshot: OccurrenceSnapshot) {
-    meta.plan = None;
-    meta.occurrence
-        .get_or_insert(crate::workspace::sidecar::OccurrenceLineage::Legacy(
-            snapshot,
-        ));
-}
-
-/// Record every materialized occurrence staged in `charter` as a durable Plan
-/// link in its sidecar, returning whether the sidecar changed. A resolved
-/// occurrence already carries its frozen snapshot and is never relinked.
-fn link_staged_occurrences(charter: &MarkdownCharter, sidecar: &mut CharterMetadata) -> bool {
-    let mut changed = false;
-    let links = occurrence_links(charter.actions.iter().map(|sourced| &sourced.action));
-    for (occurrence_id, (plan_id, slot_key)) in links {
-        let Some(uid) = charter
-            .plans
-            .iter()
-            .find(|plan| plan.plan.id == plan_id)
-            .and_then(|plan| plan.plan.external_id.clone())
-        else {
-            continue;
-        };
-        let meta = sidecar
-            .actions
-            .entry(occurrence_id.to_string())
-            .or_default();
-        let link = ActionPlanLink {
-            uid,
-            occurrence_key: Some(slot_key),
-            extra: meta
-                .plan
-                .as_ref()
-                .map(|link| link.extra.clone())
-                .unwrap_or_default(),
-        };
-        if meta.occurrence.is_none() && meta.plan.as_ref() != Some(&link) {
-            meta.plan = Some(link);
-            changed = true;
-        }
-    }
-    changed
-}
-
-/// A resolved occurrence no longer holds the token — the next may be stamped.
-fn is_resolved(state: ActionState) -> bool {
-    matches!(state, ActionState::Completed | ActionState::Cancelled)
-}
-
-/// Ensure every recurring plan carries exactly one live (unresolved) materialized
-/// occurrence — the single token.
-///
-/// For a plan with no live token, render its active slot ([`next_active_slot`],
-/// the next upcoming occurrence) and stage it: a real `.actions` line under the
-/// plan's own charter, carrying its `(plan_id, slot)` link so the completion hook
-/// can later target the master deviation. Mutated action files are recorded in
-/// `dirty_actions`; the caller records the links in their sidecars
-/// ([`link_staged_occurrences`]) and stages everything into one atomic batch.
-///
-/// Idempotent by construction: a plan whose token already exists unresolved is
-/// skipped, and a deterministic occurrence id already present (in any state) is
-/// never duplicated. A token resolved *outside* the completion hook (e.g. a raw
-/// `[x]` edit) reads as not-live, so sync re-stamps the next slot — the safety net
-/// under the eager completion path. Returns the number of tokens stamped.
-fn ensure_active_occurrences_prepared(
-    charters: &mut [MarkdownCharter],
-    store: &mut PlansSyncStore,
-    dirty_actions: &mut HashSet<PathBuf>,
-    templates: &[SyncPlanTemplate],
-    now: DateTime<Local>,
-) -> Result<usize, WorkspaceError> {
-    let mut stamped = 0;
-
-    for charter_idx in 0..charters.len() {
-        let plans = charters[charter_idx].plans.clone();
-        for plan in &plans {
-            let has_live_token = charters.iter().any(|charter| {
-                charter.actions.iter().any(|sourced| {
-                    let action = &sourced.action;
-                    action.plan_id == Some(plan.plan.id)
-                        && action.external_occurrence_key.is_some()
-                        && !is_resolved(action.state)
-                })
-            });
-            if has_live_token {
-                continue;
-            }
-            if let Some(actions_file) = stage_prepared_plan_token(
-                &mut charters[charter_idx],
-                store,
-                plan,
-                None,
-                templates,
-                now,
-            )? {
-                dirty_actions.insert(actions_file);
-                stamped += 1;
-            }
-        }
-    }
-    Ok(stamped)
-}
-
-fn stage_prepared_plan_token(
-    charter: &mut MarkdownCharter,
-    store: &mut PlansSyncStore,
-    plan: &super::ics::ICSPlan,
-    floor: Option<DateTime<Local>>,
-    templates: &[SyncPlanTemplate],
-    now: DateTime<Local>,
-) -> Result<Option<PathBuf>, WorkspaceError> {
-    if plan.plan.recurrence.is_none() {
-        return Ok(None);
-    }
-    let Some(uid) = plan.plan.external_id.as_deref() else {
-        return Ok(None);
-    };
-    let Some(slot) = next_active_slot(plan, floor, now) else {
-        return Ok(None);
-    };
-    let occurrence = render_occurrence(plan, uid, slot);
-    let occurrence_id = occurrence.id;
-    if charter
-        .actions
-        .iter()
-        .any(|action| action.action.id == occurrence_id)
-    {
-        return Ok(None);
-    }
-    // The slot key is the link the sidecar records for this token.
-    if occurrence.external_occurrence_key.is_none() {
-        return Err(WorkspaceError::Parse(format!(
-            "rendered Plan {} occurrence has no occurrence key",
-            plan.plan.id
-        )));
-    }
-    let actions_file = charter.actions_file.clone().ok_or_else(|| {
-        WorkspaceError::Parse(format!(
-            "charter {} carries plans but has no actions_file to stamp into",
-            charter.id
-        ))
-    })?;
-    charter.actions.push(SourcedAction {
-        action: occurrence.clone(),
-        source_metadata: None,
-    });
-
-    if plan.plan.template_name.is_some()
-        && let Some(template) = templates
-            .iter()
-            .find(|template| template.plan_id == plan.plan.id)
-    {
-        if template.steps.len() != template.generated_ids.len() {
-            return Err(WorkspaceError::Parse(format!(
-                "Plan {} template identity count does not match its steps",
-                plan.plan.id
-            )));
-        }
-        let generated_ids = template
-            .steps
-            .iter()
-            .map(|step| step.id)
-            .zip(template.generated_ids.iter().copied())
-            .collect::<HashMap<_, _>>();
-        for step in instantiate_template(
-            &template.steps,
-            |source_id| generated_ids[&source_id],
-            Some(occurrence_id),
-        ) {
-            charter.actions.push(SourcedAction {
-                action: step,
-                source_metadata: None,
-            });
-        }
-    }
-    store.stamp(
-        occurrence_id,
-        SCHEDULED_AT_FIELD,
-        &planned_start(occurrence.planned.as_ref()),
-    )?;
-    store.stamp(
-        occurrence_id,
-        SCHEDULED_END_FIELD,
-        &planned_end(occurrence.planned.as_ref()),
-    )?;
-    if plan.component_kind == PlanComponentKind::VTodo {
-        store.stamp(occurrence_id, STATE_FIELD, &occurrence.state)?;
-        store.stamp(occurrence_id, TITLE_FIELD, &occurrence.name)?;
-        store.stamp(occurrence_id, DESCRIPTION_FIELD, &occurrence.description)?;
-        store.stamp(occurrence_id, PRIORITY_FIELD, &occurrence.priority)?;
-        store.stamp(
-            occurrence_id,
-            CONTEXTS_FIELD,
-            &normalized_contexts(occurrence.contexts.clone()),
-        )?;
-    }
-    Ok(Some(actions_file))
-}
-
-fn parse_occurrence_key(key: &str) -> Option<DateTime<Local>> {
-    chrono::NaiveDateTime::parse_from_str(key, "%Y%m%dT%H%M%SZ")
-        .ok()
-        .map(|naive| naive.and_utc().with_timezone(&Local))
 }
 
 fn locate_import_charter(
@@ -1860,7 +1524,6 @@ fn render_actions(actions: &[SourcedAction]) -> Result<String, WorkspaceError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::calendar::ics::canonical_occurrence_key;
     use chrono::TimeZone;
 
     fn t(day: u32) -> DateTime<Local> {
@@ -1893,7 +1556,6 @@ mod tests {
         SyncEntry {
             action_id: Uuid::parse_str(action_id).unwrap(),
             uid: action_id.to_string(),
-            occurrence_key: None,
             name: "Clash".into(),
             scheduled_at: Reconcile::NoOp,
             scheduled_end: Reconcile::NoOp,
@@ -2027,7 +1689,6 @@ mod tests {
             codec_migrations: vec![],
             templates: vec![],
             observed_resources: vec![],
-            now: t(20),
             store_location,
             store_expected: ExpectedResource::Missing,
         };
@@ -2085,7 +1746,7 @@ mod tests {
         let mut sidecar = CharterMetadata::default();
         sidecar.actions.insert(
             action_id.to_string(),
-            ActionMeta {
+            crate::workspace::sidecar::ActionMeta {
                 plan: Some(ActionPlanLink {
                     uid: "foreign@example.com".into(),
                     occurrence_key: None,
@@ -2139,7 +1800,6 @@ mod tests {
             codec_migrations: vec![],
             templates: vec![],
             observed_resources: vec![],
-            now: t(20),
             store_location: store_location.clone(),
             store_expected: ExpectedResource::Revision(crate::workspace::ResourceRevision::new(
                 "store-revision",
@@ -2633,244 +2293,6 @@ mod tests {
 
     // ---- ensure_active_occurrences: single-token stamping ----
 
-    /// One charter holding one weekly recurring plan, no materialized actions yet.
-    /// Returns the charters, the plan id, and its UID.
-    #[cfg(feature = "formatting")]
-    fn weekly_charter(dtstart: DateTime<Local>) -> (Vec<MarkdownCharter>, Uuid, String) {
-        use crate::domain::{Plan, Recurrence};
-        use std::collections::{BTreeMap, BTreeSet};
-
-        let plan_id = Uuid::now_v7();
-        let uid = "review@example.com".to_string();
-        let plan = Plan {
-            id: plan_id,
-            name: "weekly review".into(),
-            external_id: Some(uid.clone()),
-            dtstart: Some(dtstart),
-            recurrence: Some(Recurrence {
-                frequency: "weekly".into(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let ics = crate::workspace::calendar::ics::ICSPlan {
-            path: PathBuf::from("review.ics"),
-            plan,
-            component_kind: crate::config::PlanComponentKind::VTodo,
-            schedule_end: None,
-            task_fields: None,
-            exdates: BTreeSet::new(),
-            overrides: BTreeMap::new(),
-        };
-        let charter = MarkdownCharter {
-            base: None,
-            habits: vec![],
-            habits_file: None,
-            habit_sources: Default::default(),
-            id: Uuid::now_v7(),
-            id_source: crate::workspace::CharterIdSource::Ephemeral,
-            title: "health".into(),
-            description: None,
-            alias: None,
-            parent: None,
-            objectives: None,
-            state: None,
-            plans: vec![ics],
-            actions: Vec::new(),
-            md_file: None,
-            actions_file: Some(PathBuf::from("health.actions")),
-            plans_dir: PathBuf::from("weekly"),
-        };
-        (vec![charter], plan_id, uid)
-    }
-
-    #[cfg(feature = "formatting")]
-    #[test]
-    fn staging_one_off_plan_never_creates_an_occurrence_token() {
-        for component in [PlanComponentKind::VEvent, PlanComponentKind::VTodo] {
-            for floor in [None, Some(t(5))] {
-                let (mut charters, _, _) = weekly_charter(t(20));
-                let mut plan = charters[0].plans[0].clone();
-                plan.component_kind = component;
-                plan.plan.recurrence = None;
-                let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
-
-                let staged = stage_prepared_plan_token(
-                    &mut charters[0],
-                    &mut store,
-                    &plan,
-                    floor,
-                    &[],
-                    t(5),
-                )
-                .unwrap();
-
-                assert!(staged.is_none(), "{component:?}, floor {floor:?}");
-                assert!(charters[0].actions.is_empty());
-                assert!(store.actions.is_empty());
-            }
-        }
-    }
-
-    #[cfg(feature = "formatting")]
-    #[test]
-    fn stamps_one_token_then_is_idempotent() {
-        let dtstart = t(5);
-        let now = t(20);
-        let (mut charters, plan_id, uid) = weekly_charter(dtstart);
-        let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
-        let mut dirty = HashSet::new();
-        let n = ensure_active_occurrences_prepared(&mut charters, &mut store, &mut dirty, &[], now)
-            .unwrap();
-        assert_eq!(n, 1, "a fresh recurring plan gets exactly one token");
-        assert_eq!(charters[0].actions.len(), 1);
-
-        let occ = &charters[0].actions[0].action;
-        assert!(!is_resolved(occ.state));
-        let slot = planned_start(occ.planned.as_ref()).unwrap();
-        assert!(
-            slot >= now,
-            "the token is the next upcoming slot, never a past one"
-        );
-        let key = canonical_occurrence_key(slot);
-        assert_eq!(
-            occ.id,
-            crate::workspace::calendar::ics::occurrence_action_id(&uid, &key)
-        );
-        assert_eq!(occurrence_links([occ]).get(&occ.id), Some(&(plan_id, key)));
-        assert!(dirty.contains(Path::new("health.actions")));
-
-        // Second run while the token is live and unresolved → nothing new.
-        let again =
-            ensure_active_occurrences_prepared(&mut charters, &mut store, &mut dirty, &[], now)
-                .unwrap();
-        assert_eq!(again, 0, "idempotent while the token is live");
-        assert_eq!(charters[0].actions.len(), 1);
-    }
-
-    #[cfg(feature = "formatting")]
-    #[test]
-    fn staged_token_links_in_the_sidecar_until_frozen() {
-        let (mut charters, _, uid) = weekly_charter(t(5));
-        let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
-        ensure_active_occurrences_prepared(
-            &mut charters,
-            &mut store,
-            &mut HashSet::new(),
-            &[],
-            t(20),
-        )
-        .unwrap();
-        let token = charters[0].actions[0].action.clone();
-        let key = token.id.to_string();
-
-        let mut sidecar = CharterMetadata::default();
-        assert!(link_staged_occurrences(&charters[0], &mut sidecar));
-        assert_eq!(
-            sidecar.actions[&key].plan,
-            Some(ActionPlanLink {
-                uid,
-                occurrence_key: token.external_occurrence_key.clone(),
-                extra: Default::default(),
-            })
-        );
-        assert!(
-            !link_staged_occurrences(&charters[0], &mut sidecar),
-            "an unchanged link is not rewritten"
-        );
-
-        let plan = charters[0].plans[0].clone();
-        let slot = token.external_occurrence_key.clone().unwrap();
-        let meta = sidecar.actions.get_mut(&key).unwrap();
-        freeze_occurrence_link(
-            meta,
-            occurrence_snapshot(&plan, &slot, planned_start(token.planned.as_ref())),
-        );
-        assert!(meta.plan.is_none() && meta.occurrence.is_some());
-        assert!(
-            !link_staged_occurrences(&charters[0], &mut sidecar),
-            "a frozen occurrence is never relinked"
-        );
-    }
-
-    #[cfg(feature = "formatting")]
-    #[test]
-    fn each_recurring_plan_gets_its_own_live_token() {
-        let (mut charters, first_plan_id, _) = weekly_charter(t(5));
-        let mut second_plan = charters[0].plans[0].clone();
-        second_plan.plan.id = Uuid::now_v7();
-        second_plan.plan.external_id = Some("second-review@example.com".to_string());
-        second_plan.path = PathBuf::from("second-review.ics");
-        let second_plan_id = second_plan.plan.id;
-        charters[0].plans.push(second_plan);
-
-        let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
-        let mut dirty = HashSet::new();
-        let first_plan = charters[0].plans[0].clone();
-        stage_prepared_plan_token(&mut charters[0], &mut store, &first_plan, None, &[], t(20))
-            .unwrap()
-            .expect("first plan token should stamp");
-
-        let stamped =
-            ensure_active_occurrences_prepared(&mut charters, &mut store, &mut dirty, &[], t(20))
-                .unwrap();
-
-        assert_eq!(stamped, 1, "only the second plan still needs a token");
-        let linked_plans: HashSet<_> =
-            occurrence_links(charters[0].actions.iter().map(|sourced| &sourced.action))
-                .into_values()
-                .map(|(plan_id, _)| plan_id)
-                .collect();
-        assert_eq!(linked_plans, HashSet::from([first_plan_id, second_plan_id]));
-    }
-
-    #[cfg(feature = "formatting")]
-    #[test]
-    fn resolved_token_advances_by_jump_forward() {
-        // Safety net: a token resolved outside the completion hook (a raw `[x]`
-        // edit) reads as not-live, so a later sync stamps the next slot >= now,
-        // jumping past whatever was missed. Exactly one live token at all times.
-        let dtstart = t(5);
-        let (mut charters, _plan_id, _uid) = weekly_charter(dtstart);
-        let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
-        let mut dirty = HashSet::new();
-        ensure_active_occurrences_prepared(&mut charters, &mut store, &mut dirty, &[], t(6))
-            .unwrap();
-        let first_slot = planned_start(charters[0].actions[0].action.planned.as_ref()).unwrap();
-        charters[0].actions[0].action.state = ActionState::Completed; // resolved by hand
-        charters[0].actions.push(SourcedAction {
-            action: Action {
-                name: "unrelated open action".to_string(),
-                ..Action::default()
-            },
-            source_metadata: None,
-        });
-
-        let now_later = first_slot + chrono::Duration::days(1);
-        let n = ensure_active_occurrences_prepared(
-            &mut charters,
-            &mut store,
-            &mut dirty,
-            &[],
-            now_later,
-        )
-        .unwrap();
-        assert_eq!(n, 1, "no live token → the next slot is stamped");
-        assert_eq!(charters[0].actions.len(), 3);
-        let live_tokens: Vec<_> = charters[0]
-            .actions
-            .iter()
-            .filter(|sa| {
-                planned_start(sa.action.planned.as_ref()).is_some() && !is_resolved(sa.action.state)
-            })
-            .collect();
-        assert_eq!(live_tokens.len(), 1, "exactly one live token at any time");
-        assert!(
-            planned_start(live_tokens[0].action.planned.as_ref()).unwrap() > first_slot,
-            "advanced forward, not backward"
-        );
-    }
-
     #[cfg(feature = "formatting")]
     #[test]
     fn occurrence_tokens_and_grafted_steps_are_excluded_from_standalone_sync() {
@@ -2930,90 +2352,5 @@ mod tests {
             pushed.contains(&standalone),
             "an ordinary dated action still reconciles"
         );
-    }
-
-    #[cfg(feature = "formatting")]
-    #[test]
-    fn templated_plan_stamps_root_plus_grafted_steps() {
-        // The templated lane: `template:` adds a step-forest beneath the same
-        // synthesized occurrence root the atomic lane stamps. One root token
-        // (carrying the occurrence identity + Plan link), with the template's own
-        // roots grafted as its children.
-        let (mut charters, plan_id, uid) = weekly_charter(t(5));
-        charters[0].plans[0].plan.template_name = Some("weekly-review".into());
-        let steps = crate::parse_actions(
-            "[ ] Review the inbox #01970000-0000-7000-0000-000000000001\n\
-             [ ] Reflect on the week #01970000-0000-7000-0000-000000000002\n",
-        )
-        .unwrap();
-        let template = SyncPlanTemplate {
-            plan_id,
-            generated_ids: vec![Uuid::now_v7(), Uuid::now_v7()],
-            steps,
-        };
-
-        let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
-        let mut dirty = HashSet::new();
-        let n = ensure_active_occurrences_prepared(
-            &mut charters,
-            &mut store,
-            &mut dirty,
-            &[template],
-            t(20),
-        )
-        .unwrap();
-        assert_eq!(n, 1, "one plan → one token stamped");
-
-        // Root token: carries the occurrence identity + Plan link, is parentless.
-        let acts = &charters[0].actions;
-        assert_eq!(acts.len(), 3, "one synthesized root + two grafted steps");
-        let root = acts
-            .iter()
-            .find(|sa| sa.action.plan_id == Some(plan_id))
-            .expect("the stamped occurrence root");
-        assert!(
-            root.action.parent_id.is_none(),
-            "the occurrence root is a root"
-        );
-        let slot = planned_start(root.action.planned.as_ref()).unwrap();
-        let key = canonical_occurrence_key(slot);
-        assert_eq!(
-            root.action.id,
-            crate::workspace::calendar::ics::occurrence_action_id(&uid, &key)
-        );
-        assert_eq!(
-            occurrence_links([&root.action]).get(&root.action.id),
-            Some(&(plan_id, key))
-        );
-
-        // The template's roots graft *beneath* the occurrence root.
-        let steps: Vec<_> = acts
-            .iter()
-            .filter(|sa| sa.action.parent_id == Some(root.action.id))
-            .collect();
-        assert_eq!(steps.len(), 2, "both template steps grafted under the root");
-        let names: HashSet<&str> = steps.iter().map(|sa| sa.action.name.as_str()).collect();
-        assert!(names.contains("Review the inbox"));
-        assert!(names.contains("Reflect on the week"));
-    }
-
-    #[cfg(feature = "formatting")]
-    #[test]
-    fn atomic_plan_stamps_a_childless_root() {
-        // The atomic lane is the templated lane minus the template: a plan with no
-        // `template_name` stamps exactly the synthesized root, no children — and a
-        // *named-but-missing* template must degrade to the same, never fail the sync.
-        let (mut charters, plan_id, _uid) = weekly_charter(t(5));
-        charters[0].plans[0].plan.template_name = Some("does-not-exist".into());
-
-        let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
-        let mut dirty = HashSet::new();
-        let n =
-            ensure_active_occurrences_prepared(&mut charters, &mut store, &mut dirty, &[], t(20))
-                .unwrap();
-
-        assert_eq!(n, 1, "a missing template still stamps the root token");
-        assert_eq!(charters[0].actions.len(), 1, "no phantom children grafted");
-        assert_eq!(charters[0].actions[0].action.plan_id, Some(plan_id));
     }
 }
