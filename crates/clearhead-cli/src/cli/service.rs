@@ -1,3 +1,5 @@
+use std::io::IsTerminal;
+
 use anyhow::Context;
 use tracing::{debug, info, warn};
 
@@ -104,6 +106,24 @@ pub fn sync_calendar(
 ) -> anyhow::Result<()> {
     ctx.require_source_integrity("sync calendar")?;
     let choice = conflict_choice(conflict, action);
+    let mut options = options;
+
+    // In a terminal, ask for each proposal no flag answered (Decision 56,
+    // amended 2026-12-14); otherwise they are deferred and listed.
+    if !dry_run && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        let preview = clearhead_cli::filesystem::preview_calendar_sync_with_options(
+            &ctx.data_dir,
+            choice.as_ref(),
+            ctx.config.plan_component,
+            options.clone(),
+        )?;
+        super::kind_prompt::ask(
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+            &preview.report.kind_changes,
+            &mut options.answers,
+        )?;
+    }
 
     if dry_run {
         let preview = clearhead_cli::filesystem::preview_calendar_sync_with_options(
@@ -200,84 +220,6 @@ fn exit_if_unresolved(conflicts: usize, kind_changes: usize) {
     }
 }
 
-fn state_word(state: clearhead_core::ActionState) -> &'static str {
-    use clearhead_core::ActionState::*;
-    match state {
-        NotStarted => "not started",
-        InProgress => "in progress",
-        Completed => "completed",
-        BlockedOrAwaiting => "blocked",
-        Cancelled => "cancelled",
-    }
-}
-
-/// A proposal with the effects `process.md` asks a person to review.
-fn render_kind_change(change: &clearhead_core::workspace::calendar::kind_change::KindChange) {
-    use clearhead_core::workspace::calendar::kind_change::KindDirection;
-    let list = |items: &[(uuid::Uuid, String)]| {
-        if items.is_empty() {
-            "none".to_owned()
-        } else {
-            items
-                .iter()
-                .map(|(id, name)| format!("{name} #{id}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        }
-    };
-    println!(
-        "kind change proposed, {}: {} #{} at {}",
-        change.direction, change.name, change.id, change.location
-    );
-    println!("  resulting block: {}", change.block);
-    match change.direction {
-        KindDirection::OneOffToRecurring => {
-            println!("  becomes a Habit with the same id; its first occurrence gets its own id");
-            println!(
-                "  children (become its template): {}",
-                list(&change.children)
-            );
-            println!(
-                "  waiting on it (will wait on its first occurrence): {}",
-                list(&change.waiting)
-            );
-        }
-        KindDirection::RecurringToOneOff => {
-            match change.open_occurrences.split_last() {
-                Some((newest, older)) => println!(
-                    "  completes the Habit; open occurrence #{newest} ({}) becomes the one-off Action at {}, {} older open occurrence(s) stay open",
-                    change.occurrence_block.as_deref().unwrap_or("no block"),
-                    change.block,
-                    older.len()
-                ),
-                None => println!(
-                    "  ends the Habit; with no open occurrence, it becomes the one-off Action, keeping #{} and its template steps as children",
-                    change.id
-                ),
-            }
-            println!("  template steps: {}", list(&change.children));
-            println!("  waiting on it: {}", list(&change.waiting));
-        }
-    }
-    let contexts = if change.contexts.is_empty() {
-        "none".to_owned()
-    } else {
-        change
-            .contexts
-            .iter()
-            .map(|c| format!("+{c}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    println!(
-        "  state {}, priority {}, contexts {contexts}",
-        state_word(change.state),
-        change
-            .priority
-            .map_or_else(|| "none".to_owned(), |p| p.to_string())
-    );
-}
-
 fn render_sync_report(report: &clearhead_core::SyncReport) {
     for warning in &report.warnings {
         eprintln!("{}", warning);
@@ -320,7 +262,7 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
         );
     }
     for change in &report.kind_changes {
-        render_kind_change(change);
+        print!("{}", super::kind_prompt::render(change));
     }
     for (id, name) in &report.kind_converted {
         println!("pull calendar → kind change accepted, now a Habit: {name} #{id}");

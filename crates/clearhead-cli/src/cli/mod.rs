@@ -6,6 +6,7 @@ pub mod export;
 pub mod file;
 mod habits;
 pub mod init;
+mod kind_prompt;
 pub mod locate;
 mod merge;
 pub mod notes;

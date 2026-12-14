@@ -588,18 +588,40 @@ Backfill action-created telemetry records for existing actions.
 .PP
 .B clearhead sync calendar
 [\fB\-\-dry\-run\fR]
-[\fB\-\-conflict\fR \fIaction|calendar\fR]
+[\fB\-\-conflict\fR \fIaction|calendar\fR [\fB\-\-action\fR \fIref\fR]]
+[\fB\-\-accept\fR \fIref\fR]...
+[\fB\-\-revert\fR \fIref\fR]...
+[\fB\-\-accept\-all\fR]
+[\fB\-\-force\-delete\fR]
 .PP
 Reconcile one-off Actions and recurring Habits with Plan resources in the
 configured vdir.  VEVENT is the schedule-only profile; VTODO additionally
 synchronizes supported task fields.  Calendar-created Plans adopt or create
 native Actions, a recurring event no Habit claims becomes a Habit, and a
-recurring VTODO or a synced one-off made recurring on the calendar is left
-untouched with a warning.  Calendar deletion unschedules Actions rather than
-deleting them, and a
+recurring VTODO is left untouched with a warning.  Calendar deletion
+unschedules Actions rather than deleting them, and a
 configured codec change migrates each master plus its recurrence overrides as
 one guarded write.  Dry-run reports codec migration before any bytes change.
 No CalDAV server or transport implementation is assumed.
+.PP
+An event that gains or loses its recurrence on the calendar is a \fIkind
+change\fR, proposed with its effects and never applied silently.
+\fB\-\-accept\fR \fIref\fR and \fB\-\-revert\fR \fIref\fR answer the
+proposal \fIref\fR names (\fB'#\fR\fIuuid or prefix\fR\fB'\fR or
+\fBurn:uuid:\fR\fIuuid\fR); both repeat.  \fB\-\-accept\-all\fR accepts
+every proposal no answer names.  Accepting a one-off made recurring makes it a
+Habit with the same id; accepting a Habit made one-off ends it, and its newest
+open occurrence (or, with none open, the Habit itself) becomes the one-off.
+Reverting restores the event as it was at the last sync and changes nothing
+locally.
+.PP
+When standard input and output are both terminals and \fB\-\-dry\-run\fR is
+not given, sync prints each proposal no flag answered, with its effects, and
+asks \fBaccept, revert or defer? [a/r/D]\fR.  A blank line or the end of
+input defers.  Otherwise, and for every deferred proposal, nothing changes for
+it, it is listed with its id, and sync exits 2, as it does for an unresolved
+conflict; the next sync asks again.  \fB\-\-force\-delete\fR accepts an
+emptied calendar as deletion evidence instead of refusing to sync.
 .\" --------------------------------------------------------------------
 .SS "start \(em launch services"
 .PP

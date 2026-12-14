@@ -89,6 +89,14 @@ are resolved against the proposals in `KindAnswers::resolve`; a reference that
 names no proposal stops the run. `--accept-all` accepts every proposal no
 answer names, in both directions.
 
+In a terminal (stdin and stdout both, `std::io::IsTerminal`) and without
+`--dry-run`, `sync calendar` first runs the dry-run planner with the flags'
+answers, then prints each proposal still unanswered and asks accept, revert or
+defer (`cli/kind_prompt.rs`). The answers join the flags' as `#<id>`
+references, and the sync runs as if they had been typed as flags. A blank line
+or the end of input defers; anything else asks again. Off a terminal nothing
+asks: unanswered proposals are deferred, listed and exit 2, as before.
+
 One-off → recurring:
 
 - **Accept** (`convert` in `habit_adoption.rs`) moves the Action's line and
