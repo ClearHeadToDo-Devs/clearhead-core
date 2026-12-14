@@ -31,6 +31,16 @@ pub struct PlanResourceState {
     pub expected: ExpectedResource,
 }
 
+/// What adoption found among the calendar resources.
+#[derive(Debug, Default)]
+pub struct SeriesAdoption {
+    pub habits: Vec<HabitAdoption>,
+    /// Recurring resources sync must leave untouched, with the Plan id their
+    /// UID derives: a recurring VTODO, or a one-off made recurring.
+    pub held: Vec<(ResourceLocation, Uuid)>,
+    pub warnings: Vec<String>,
+}
+
 /// One recurring event taken in as a new Habit.
 #[derive(Debug, Clone)]
 pub struct HabitAdoption {
@@ -56,13 +66,18 @@ pub(super) fn habit_uid(id: Uuid, metadata: Option<&Value>) -> String {
 /// (keyed by collection, as `plan_habit_exports` reads them). An event with
 /// history is left alone: an Action already links to it or the store has
 /// merge bases for it, so taking it in again could duplicate or resurrect work.
+///
+/// Two kinds are held, with a warning, for sync to leave untouched: a
+/// recurring VTODO (not part of this calendar integration, `workspace.md`),
+/// and a one-off a linked Action still owns that became recurring on the
+/// calendar (a kind change, never silently applied: `process.md`).
 pub fn adopt_series(
     workspace: &mut Workspace,
     resources: &[PlanResourceState],
     sidecars: &mut BTreeMap<PathBuf, Value>,
     store: &PlansSyncStore,
     mut new_id: impl FnMut() -> Uuid,
-) -> (Vec<HabitAdoption>, Vec<String>) {
+) -> SeriesAdoption {
     let claimed: HashSet<String> = workspace
         .charters
         .iter()
@@ -80,18 +95,43 @@ pub fn adopt_series(
         .flat_map(|charter| charter.actions.iter().filter_map(|a| a.action.plan_id))
         .chain(store.actions.keys().copied())
         .collect();
-    let mut adoptions = Vec::new();
-    let mut warnings = Vec::new();
+    let one_offs: HashSet<Uuid> = workspace
+        .charters
+        .iter()
+        .flat_map(|charter| &charter.actions)
+        .filter(|a| a.action.external_occurrence_key.is_none())
+        .filter_map(|a| a.action.plan_id)
+        .collect();
+    let mut found = SeriesAdoption::default();
     for resource in resources {
         let Ok(calendar) = resource.source.parse::<Calendar>() else {
             continue;
         };
-        let Some(uid) = recurring_uid(&calendar) else {
+        let Some((uid, event)) = recurring_master(&calendar) else {
             continue;
         };
-        if claimed.contains(uid)
-            || history.contains(&plan_id_from_ics_uid(uid))
-            || Uuid::parse_str(uid).is_ok_and(|id| history.contains(&id))
+        if claimed.contains(uid) {
+            continue;
+        }
+        let plan_id = plan_id_from_ics_uid(uid);
+        let location = &resource.location;
+        let held = if one_offs.contains(&plan_id) {
+            Some(format!(
+                "one-off {uid} at {location} became recurring on the calendar; held until kind changes are supported, its Action stays linked and unchanged"
+            ))
+        } else if !event {
+            Some(format!(
+                "recurring task {uid} at {location} left alone: only recurring events sync, as Habits"
+            ))
+        } else {
+            None
+        };
+        if let Some(warning) = held {
+            found.held.push((location.clone(), plan_id));
+            found.warnings.push(warning);
+            continue;
+        }
+        if history.contains(&plan_id) || Uuid::parse_str(uid).is_ok_and(|id| history.contains(&id))
         {
             continue;
         }
@@ -106,26 +146,32 @@ pub fn adopt_series(
                     .or_insert_with(|| json!({}))
                     .as_object_mut()
                     .map(|habits| habits.insert(adoption.id.to_string(), adoption.facts.clone()));
-                adoptions.push(adoption);
+                found.habits.push(adoption);
             }
-            Err(error) => warnings.push(format!(
+            Err(error) => found.warnings.push(format!(
                 "recurring event {uid} not taken in as a Habit at {}: {error}",
                 resource.location
             )),
         }
     }
-    (adoptions, warnings)
+    found
 }
 
-/// The UID of a resource's recurring VEVENT master, if it has one.
-fn recurring_uid(calendar: &Calendar) -> Option<&str> {
+/// The UID of a resource's recurring master, and whether it is a VEVENT
+/// (otherwise a VTODO).
+fn recurring_master(calendar: &Calendar) -> Option<(&str, bool)> {
     calendar
         .components
         .iter()
-        .filter_map(CalendarComponent::as_event)
-        .find(|e| e.property_value("RECURRENCE-ID").is_none())
-        .filter(|e| e.property_value("RRULE").is_some())
-        .and_then(|e| e.get_uid())
+        .find_map(|component| match component {
+            CalendarComponent::Event(e) if recurring(e) => Some((e.get_uid()?, true)),
+            CalendarComponent::Todo(t) if recurring(t) => Some((t.get_uid()?, false)),
+            _ => None,
+        })
+}
+
+fn recurring(master: &impl Component) -> bool {
+    master.property_value("RECURRENCE-ID").is_none() && master.property_value("RRULE").is_some()
 }
 
 /// The charter owning `plans/<collection>/<resource>.ics`.

@@ -299,18 +299,22 @@ fn prepare_calendar_sync(
         sync_action_resources(&workspace, &SyncReport::default(), &mounts, Vec::new())?;
     let mut metadata = habit_sync_metadata(&workspace, &action_resources);
     let calendar_states = plan_resource_states(&observation.resources)?;
-    let (adoptions, adoption_warnings) = adopt_series(
+    let found = adopt_series(
         &mut workspace,
         &calendar_states,
         &mut metadata,
         &store,
         Uuid::now_v7,
     );
-    let adopted: Vec<_> = adoptions.iter().map(|a| (a.id, a.name.clone())).collect();
+    let adopted: Vec<_> = found
+        .habits
+        .iter()
+        .map(|a| (a.id, a.name.clone()))
+        .collect();
     let mut habit_exports =
         plan_habit_exports(&workspace, &calendar_states, &metadata, now.to_utc())?;
-    habit_exports.warnings.extend(adoption_warnings);
-    for adoption in &adoptions {
+    habit_exports.warnings.extend(found.warnings);
+    for adoption in &found.habits {
         let location = ResourceLocation::workspace(logical_path(
             &Path::new("charters").join(&adoption.habits_file),
         )?);
@@ -321,20 +325,22 @@ fn prepare_calendar_sync(
             });
         }
     }
-    habit_exports.series.adopt(adoptions);
-    // Native Habit resources are not inputs to the legacy one-token planner,
-    // one-off import, or configured codec migration.
+    habit_exports.series.adopt(found.habits);
+    // Native Habit resources and held recurring ones are not inputs to the
+    // legacy one-token planner, one-off import, or configured codec migration.
+    let held_plan_ids: HashSet<Uuid> = found.held.iter().map(|(_, id)| *id).collect();
+    let skipped: HashSet<&ResourceLocation> = habit_exports
+        .existing
+        .iter()
+        .chain(found.held.iter().map(|(location, _)| location))
+        .collect();
     observation
         .resources
-        .retain(|resource| !habit_exports.existing.contains(&resource.location));
+        .retain(|resource| !skipped.contains(&resource.location));
     for charter in &mut workspace.charters {
         charter.plans.retain(|plan| {
             let path = Path::new("plans").join(&plan.path);
-            !logical_path(&path).is_ok_and(|p| {
-                habit_exports
-                    .existing
-                    .contains(&ResourceLocation::workspace(p))
-            })
+            !logical_path(&path).is_ok_and(|p| skipped.contains(&ResourceLocation::workspace(p)))
         });
     }
     let (habit_export_ids, habit_writes): (Vec<_>, Vec<_>) =
@@ -432,7 +438,8 @@ fn prepare_calendar_sync(
         let Some(plan_id) = action.plan_id else {
             continue;
         };
-        if action.external_occurrence_key.is_some() {
+        // A held resource is still on the calendar: not a deletion.
+        if action.external_occurrence_key.is_some() || held_plan_ids.contains(&plan_id) {
             continue;
         }
         let calendar_location = linked_locations.get(&action.id).cloned();
@@ -1161,7 +1168,6 @@ pub fn read_plans_sync_store(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Timelike;
     use clearhead_core::workspace::parse_actions;
 
     #[test]
@@ -1625,96 +1631,6 @@ mod tests {
         sync_calendar_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
         assert_eq!(std::fs::read_to_string(&resource).unwrap(), todo);
     }
-
-    #[test]
-    fn recurring_vtodo_terminal_pull_snapshots_lineage_and_advances_once() {
-        let temp = tempfile::tempdir().unwrap();
-        let project = temp.path().join("project");
-        let plans_root = project.join(".clearhead/plans");
-        let actions = project.join(".clearhead/charters/inbox.actions");
-        let resource = plans_root.join("inbox/series.ics");
-        std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
-        std::fs::write(&actions, "").unwrap();
-        let anchor = Local::now()
-            .with_timezone(&chrono::Utc)
-            .with_nanosecond(0)
-            .unwrap()
-            .with_second(0)
-            .unwrap()
-            + chrono::Duration::hours(1);
-        let key = anchor.format("%Y%m%dT%H%M%SZ").to_string();
-        std::fs::write(
-            &resource,
-            format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:series-task@example.com\r\nSUMMARY:Series task\r\nDTSTART:{key}\r\nRRULE:FREQ=DAILY\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"),
-        )
-        .unwrap();
-        sync_calendar_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
-        let first = parse_actions(&std::fs::read_to_string(&actions).unwrap()).unwrap();
-        let completed_id = first[0].id;
-        let completed_at = (anchor + chrono::Duration::minutes(5))
-            .format("%Y%m%dT%H%M%SZ")
-            .to_string();
-        let source = std::fs::read_to_string(&resource)
-            .unwrap()
-            .replace(
-                "END:VCALENDAR",
-                &format!("BEGIN:VTODO\r\nUID:series-task@example.com\r\nRECURRENCE-ID:{key}\r\nSUMMARY:Series task\r\nDTSTART:{key}\r\nSTATUS:COMPLETED\r\nCOMPLETED:{completed_at}\r\nEND:VTODO\r\nEND:VCALENDAR"),
-            );
-        std::fs::write(&resource, source).unwrap();
-
-        sync_calendar_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
-
-        let parsed = parse_actions(&std::fs::read_to_string(&actions).unwrap()).unwrap();
-        assert_eq!(
-            parsed
-                .iter()
-                .filter(|action| action.id == completed_id)
-                .count(),
-            1
-        );
-        assert_eq!(
-            parsed
-                .iter()
-                .find(|action| action.id == completed_id)
-                .unwrap()
-                .state,
-            ActionState::Completed
-        );
-        assert_eq!(
-            parsed
-                .iter()
-                .filter(|action| action.state == ActionState::NotStarted)
-                .count(),
-            1,
-            "exactly one next token is stamped"
-        );
-        let sidecar = parse_sidecar(
-            &std::fs::read_to_string(actions.parent().unwrap().join(".inbox.json")).unwrap(),
-        )
-        .unwrap();
-        assert!(matches!(
-            &sidecar.actions[&completed_id.to_string()].occurrence,
-            Some(clearhead_core::workspace::sidecar::OccurrenceLineage::Legacy(snapshot))
-                if snapshot.occurrence_key == key
-        ));
-        assert!(
-            sidecar.actions[&completed_id.to_string()].plan.is_none(),
-            "the frozen snapshot replaces the live link"
-        );
-        let model = crate::filesystem::load_domain_model(&project).unwrap();
-        assert_eq!(occurrence_links(model.all_actions()).len(), 1);
-
-        sync_calendar_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
-        assert_eq!(
-            parse_actions(&std::fs::read_to_string(&actions).unwrap())
-                .unwrap()
-                .len(),
-            2,
-            "repeat sync does not advance twice"
-        );
-    }
-
     #[test]
     fn action_schedule_clearing_removes_and_unlinks_both_codecs() {
         for (index, component_kind) in [PlanComponentKind::VEvent, PlanComponentKind::VTodo]

@@ -693,7 +693,10 @@ Backfill action-created telemetry records for existing actions.
 Reconcile one-off and recurring Action realizations with Plan resources in the
 configured vdir.  VEVENT is the schedule-only profile; VTODO additionally
 synchronizes supported task fields.  Calendar-created Plans adopt or create
-native Actions, calendar deletion unschedules rather than deletes them, and a
+native Actions, a recurring event no Habit claims becomes a Habit, and a
+recurring VTODO or a synced one-off made recurring on the calendar is left
+untouched with a warning.  Calendar deletion unschedules Actions rather than
+deleting them, and a
 configured codec change migrates each master plus its recurrence overrides as
 one guarded write.  Dry-run reports codec migration before any bytes change.
 No CalDAV server or transport implementation is assumed.

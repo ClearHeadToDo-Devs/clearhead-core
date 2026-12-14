@@ -1346,3 +1346,73 @@ fn a_recurring_event_a_habit_already_claims_is_not_taken_in_again() {
     assert_eq!(fs::read_to_string(&sidecar).ok(), before);
     assert!(path.exists());
 }
+
+/// Sync twice and check each run warns with `warning` and changes nothing.
+fn assert_held(env: &TestEnv, warning: &str) {
+    let before = snapshot_tree(&env.data_dir);
+    for _ in 0..2 {
+        env.command()
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stderr(contains(warning))
+            .stdout(predicates::prelude::PredicateBooleanExt::not(contains(
+                "new habit",
+            )));
+        assert_eq!(snapshot_tree(&env.data_dir), before);
+    }
+}
+
+const PHONE_TASK_SERIES: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//phone//EN\r\nBEGIN:VTODO\r\nUID:phone-task@example\r\nDTSTAMP:20261001T000000Z\r\nDTSTART:20261030T090000Z\r\nDUE:20261030T100000Z\r\nRRULE:FREQ=DAILY;COUNT=5\r\nSUMMARY:Water plants\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+
+#[test]
+fn a_recurring_task_on_the_calendar_is_left_alone_with_a_warning() {
+    let env = TestEnv::new();
+    env.write_actions("next.actions", "");
+    let path = env.data_dir.join("plans/next/phone-task.ics");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // An already-synced calendar, so the store and collection name exist.
+    env.command().args(["sync", "calendar"]).assert().success();
+    fs::write(&path, PHONE_TASK_SERIES).unwrap();
+
+    assert_held(&env, "plans/next/phone-task.ics");
+    assert_eq!(fs::read_to_string(&path).unwrap(), PHONE_TASK_SERIES);
+    assert!(!env.data_dir.join("charters/next.habits.actions").exists());
+}
+
+#[test]
+fn a_synced_one_off_event_made_recurring_on_the_phone_is_held_with_its_action_linked() {
+    const ACTION: &str = "01951111-0000-7000-8000-0000000000a1";
+    let env = TestEnv::new();
+    env.write_actions(
+        "next.actions",
+        &format!("[ ] Dentist @2026-11-10T09:00:00Z/2026-11-10T10:00:00Z #{ACTION}\n"),
+    );
+    env.command().args(["sync", "calendar"]).assert().success();
+    let path = env.data_dir.join(format!("plans/next/{ACTION}.ics"));
+    let one_off = fs::read_to_string(&path).unwrap();
+    assert!(one_off.contains("BEGIN:VEVENT"), "{one_off}");
+    let recurring = one_off.replacen(
+        "\r\nSUMMARY:",
+        "\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:",
+        1,
+    );
+    fs::write(&path, &recurring).unwrap();
+    let actions = fs::read_to_string(env.data_dir.join("charters/next.actions")).unwrap();
+
+    assert_held(&env, "one-off");
+    assert_eq!(fs::read_to_string(&path).unwrap(), recurring);
+    assert_eq!(
+        fs::read_to_string(env.data_dir.join("charters/next.actions")).unwrap(),
+        actions
+    );
+    let action = clearhead_cli::filesystem::load_domain_model(&env.data_dir)
+        .unwrap()
+        .all_actions()
+        .into_iter()
+        .find(|action| action.id.to_string() == ACTION)
+        .unwrap()
+        .clone();
+    assert!(action.plan_id.is_some() && action.planned.is_some());
+    assert!(!env.data_dir.join("charters/next.habits.actions").exists());
+}
