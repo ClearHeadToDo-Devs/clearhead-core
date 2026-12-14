@@ -550,23 +550,10 @@ pub enum PreparedTransactionOutcome {
 /// Fold a normalized transaction over already-loaded state and render its
 /// speculative resource effects. No filesystem or ambient host path is used.
 pub fn prepare_transaction(
-    model: TransactionModel,
-    operations: &[NormalizedOperation],
-    now: DateTime<Local>,
-    dry_run: bool,
-) -> Result<(EffectBatch, PreparedTransactionOutcome), TransactionError> {
-    prepare_transaction_with_occurrences(model, operations, now, dry_run, None)
-}
-
-/// Close and occurrence resolution share one speculative fold and one delivery.
-pub fn prepare_transaction_with_occurrences(
     mut model: TransactionModel,
     operations: &[NormalizedOperation],
     now: DateTime<Local>,
     dry_run: bool,
-    mut occurrences: Option<
-        &mut super::calendar::reconcile::MaterializedOccurrencePreparationInput,
-    >,
 ) -> Result<(EffectBatch, PreparedTransactionOutcome), TransactionError> {
     require_actions_formatting().map_err(TransactionError::Request)?;
     for file in &model.files {
@@ -576,8 +563,6 @@ pub fn prepare_transaction_with_occurrences(
         }
     }
 
-    let mut occurrence_effects = std::collections::BTreeMap::new();
-    let mut occurrence_preconditions = std::collections::BTreeMap::new();
     let mut folded = Vec::new();
     let mut failure = None;
     for (index, operation) in operations.iter().enumerate() {
@@ -586,59 +571,6 @@ pub fn prepare_transaction_with_occurrences(
             Err(error) => {
                 failure = Some((index, error));
                 break;
-            }
-        }
-        if let Some(context) = occurrences.as_deref_mut() {
-            // Keep the loaded, hydrated workspace in step with each single operation.
-            for charter in &mut context.workspace.charters {
-                for sourced in &mut charter.actions {
-                    if let Some(action) = model
-                        .files
-                        .iter()
-                        .flat_map(|f| &f.active)
-                        .find(|a| a.id == sourced.action.id)
-                    {
-                        let plan_id = sourced.action.plan_id;
-                        let key = sourced.action.external_occurrence_key.clone();
-                        sourced.action = action.clone();
-                        sourced.action.plan_id = plan_id;
-                        sourced.action.external_occurrence_key = key;
-                    }
-                }
-            }
-            let op = match operation {
-                NormalizedOperation::Complete { .. } => {
-                    Some(crate::OccurrenceOp::Complete { at: now })
-                }
-                NormalizedOperation::Cancel { .. } => Some(crate::OccurrenceOp::Skip),
-                _ => None,
-            };
-            if let Some(op) = op {
-                context.occurrence_id = operation.target();
-                context.operation = op;
-                let (batch, changed) =
-                    super::calendar::reconcile::fold_materialized_occurrence_resolution(context)
-                        .map_err(|e| TransactionError::Request(e.to_string()))?;
-                if changed {
-                    for effect in batch.effects() {
-                        if let Effect::Write { path, .. } = effect {
-                            occurrence_effects.insert(path.clone(), effect.clone());
-                        }
-                    }
-                    for condition in batch.preconditions() {
-                        occurrence_preconditions.insert(condition.path.clone(), condition.clone());
-                    }
-                    for file in &mut model.files {
-                        if let Some(charter) = context.workspace.charters.iter().find(|c| {
-                            c.actions_file.as_ref().is_some_and(|p| {
-                                format!("charters/{}", p.display()) == file.source_path.as_str()
-                            })
-                        }) {
-                            file.active =
-                                charter.actions.iter().map(|a| a.action.clone()).collect();
-                        }
-                    }
-                }
             }
         }
     }
@@ -681,10 +613,8 @@ pub fn prepare_transaction_with_occurrences(
         ));
     }
 
-    let mut effects: Vec<_> = occurrence_effects.into_values().filter(|effect| {
-        !matches!(effect, Effect::Write { path, .. } if model.files.iter().any(|f| ResourceLocation::workspace(f.source_path.clone()) == *path))
-    }).collect();
-    let mut preconditions: Vec<_> = occurrence_preconditions.into_values().collect();
+    let mut effects = Vec::new();
+    let mut preconditions = Vec::new();
     for file in &model.files {
         if file.active_dirty {
             effects.push(Effect::Write {

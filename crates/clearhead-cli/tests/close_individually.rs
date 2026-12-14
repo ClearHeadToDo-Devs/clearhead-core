@@ -524,52 +524,6 @@ fn orient_reads_active_completions_and_releases_successors() {
 }
 
 #[test]
-fn occurrence_closed_in_place_keeps_plan_link_through_archive() {
-    let env = TestEnv::new();
-    env.write_actions("health.actions", "");
-    env.write_text("plans/health/run.ics", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:run@example.com\r\nSUMMARY:Run\r\nDTSTART:20260101T080000Z\r\nRRULE:FREQ=DAILY\r\nEND:VTODO\r\nEND:VCALENDAR\r\n");
-    clearhead_cli::filesystem::sync_calendar(&env.data_dir, None).unwrap();
-    let path = env.data_dir.join("charters/health.actions");
-    let token = read_actions(&path).unwrap()[0].clone();
-    env.command()
-        .arg("transact")
-        .write_stdin(format!(
-            r#"{{"operations":[{{"op":"complete-action","target":"urn:uuid:{}"}}]}}"#,
-            token.id
-        ))
-        .assert()
-        .success();
-    assert!(
-        read_actions(&path)
-            .unwrap()
-            .iter()
-            .any(|a| a.id == token.id && a.state == ActionState::Completed)
-    );
-    let sidecar_path = env.data_dir.join("charters/.health.json");
-    let sidecar: Value = serde_json::from_slice(&fs::read(sidecar_path).unwrap()).unwrap();
-    let record = &sidecar["actions"][token.id.to_string()]["occurrence"];
-    assert_eq!(record["plan_uid"], "run@example.com");
-    assert!(record["occurrence_key"].is_string());
-    env.command()
-        .args(["archive", "action", &format!("#{}", token.id)])
-        .assert()
-        .success();
-    let moved: Value = serde_json::from_slice(
-        &fs::read(env.data_dir.join("charters/.health.completed.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        &moved["actions"][token.id.to_string()]["occurrence"],
-        record
-    );
-    assert!(
-        fs::read_to_string(env.data_dir.join("plans/health/run.ics"))
-            .unwrap()
-            .contains("RECURRENCE-ID")
-    );
-}
-
-#[test]
 fn unarchive_reopen_flags_are_composable() {
     for cascade in [false, true] {
         let env = setup("[x]", "[_]");

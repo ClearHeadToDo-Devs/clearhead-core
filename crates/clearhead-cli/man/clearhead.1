@@ -395,10 +395,6 @@ nothing. As with complete, an archived target already Cancelled with every
 member closed succeeds without writing, including in \fB\-\-dry-run\fR;
 other archived targets refuse as \fBarchived\fR, naming \fBunarchive\fR and
 the root. Cascades write only the active file.
-.PP
-Materialized recurring occurrences resolve in the shared close: closure,
-calendar deviation, frozen Plan link in the line's sidecar, and the next token
-commit together. Forcing a closed target closed does not resolve again.
 .\" --------------------------------------------------------------------
 .SS "reopen and unarchive"
 .PP
@@ -408,8 +404,7 @@ commit together. Forcing a closed target closed does not resolve again.
 Reopen one closed active line as NotStarted and clear its date. A single reopen
 refuses an open target. With \fB\-\-cascade\fR reopen all closed members,
 walking through open ones without changing them; nothing closed writes nothing.
-Archived targets are refused, naming \fBunarchive\fR and the root. Reopening
-does not undo an occurrence deviation.
+Archived targets are refused, naming \fBunarchive\fR and the root.
 .PP
 .B clearhead unarchive action
 \fIroot\fR [\fB\-\-reopen\fR [\fB\-\-cascade\fR]] [\fB\-\-dry-run\fR]

@@ -114,6 +114,8 @@ The shared close resolves occurrences only on the open-to-closed transition:
 state, deviation, frozen Plan link in the line's sidecar, and next token commit
 together. Forcing a closed target closed never resolves again; reopen does not
 undo a deviation. Update rejects closed active lines in either delivery path.
+(2026-12-14: occurrence resolution left close with the old recurring-Plan path;
+close now commits only the line's own state. Habit occurrences are plain lines.)
 
 Archive and unarchive alone move whole root trees and their sidecar entries,
 without changing states or dates. A single archive requires a fully closed tree;

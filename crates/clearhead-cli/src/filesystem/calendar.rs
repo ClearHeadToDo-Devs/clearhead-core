@@ -8,7 +8,6 @@ use uuid::Uuid;
 
 use clearhead_core::PlanComponentKind;
 use clearhead_core::domain::{ActionState, DomainModel};
-use clearhead_core::workspace::OccurrenceOp;
 use clearhead_core::workspace::calendar::habit_adoption::{PlanResourceState, adopt_series};
 use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
@@ -19,21 +18,17 @@ use clearhead_core::workspace::calendar::plans::{
     infer_plan_charter_name_for_workspace, infer_plan_parent_for_workspace,
 };
 use clearhead_core::workspace::calendar::reconcile::{
-    AppliedSync, CalendarSyncPreparationInput, MaterializedOccurrenceArchiveState,
-    MaterializedOccurrencePreparationInput, SyncActionResourceState, SyncCodecMigration,
+    AppliedSync, CalendarSyncPreparationInput, SyncActionResourceState, SyncCodecMigration,
     SyncConflictChoice, SyncImport, SyncLifecycleEntry, SyncLifecycleKind, SyncMirrorResourceState,
     SyncPlanLink, SyncPlanTemplate, SyncPlanUnlink, SyncReport, occurrence_links,
-    plan_one_off_sync, plan_recurring_occurrence_sync, prepare_materialized_occurrence_resolution,
-    prepare_sync, sync_import_actions_file,
+    plan_one_off_sync, plan_recurring_occurrence_sync, prepare_sync, sync_import_actions_file,
 };
 use clearhead_core::workspace::calendar::sync_store::{PlansSyncStore, decode_plans_sync_store};
 use clearhead_core::workspace::resource::{
     Effect, EffectBatch, ExpectedResource, MountInventory, ReadPlan, ResourceLocation,
     ResourcePrecondition, ResourceRevision, WorkspaceMounts, WorkspacePath,
 };
-use clearhead_core::workspace::{
-    WorkspaceError, completed_actions_path, parse_actions, parse_sidecar, sidecar_path,
-};
+use clearhead_core::workspace::{WorkspaceError, parse_sidecar, sidecar_path};
 use clearhead_core::{Plan, action_mirror_path};
 
 use crate::filesystem::mounts::NativeWorkspaceMounts;
@@ -633,140 +628,6 @@ fn prepare_calendar_sync(
     })
 }
 
-/// Resolve one closed materialized recurring token through native mounted delivery.
-pub fn resolve_materialized_occurrence(
-    workspace_root: &Path,
-    occurrence_id: Uuid,
-    operation: &OccurrenceOp,
-    now: chrono::DateTime<Local>,
-) -> Result<bool, WorkspaceError> {
-    let mounts = NativeWorkspaceMounts::resolve(workspace_root);
-    let (mut input, inventory) = occurrence_transaction_input(workspace_root, now)?;
-    input.occurrence_id = occurrence_id;
-    input.operation = operation.clone();
-    input.archive = materialized_occurrence_archive(&input.workspace, &mounts, occurrence_id)?;
-    let (batch, changed) = prepare_materialized_occurrence_resolution(input)?;
-    if changed {
-        validate_occurrence_inventory(&mounts, &inventory)?;
-        super::deliver(&mounts, &batch)?;
-    }
-    Ok(changed)
-}
-
-pub(super) fn validate_occurrence_inventory(
-    mounts: &NativeWorkspaceMounts,
-    inventory: &clearhead_core::workspace::resource::WorkspaceMounts<MountInventory>,
-) -> Result<(), WorkspaceError> {
-    if mounts.inventory()? != *inventory {
-        return Err(WorkspaceError::Actions(
-            "plans vdir changed while materialized occurrence was being prepared".into(),
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn occurrence_transaction_input(
-    workspace_root: &Path,
-    now: chrono::DateTime<Local>,
-) -> Result<
-    (
-        MaterializedOccurrencePreparationInput,
-        clearhead_core::workspace::resource::WorkspaceMounts<MountInventory>,
-    ),
-    WorkspaceError,
-> {
-    let mounts = NativeWorkspaceMounts::resolve(workspace_root);
-    let inventory = mounts.inventory()?;
-    let workspace = crate::filesystem::mounts::load_workspace_model(workspace_root)?;
-    let observation = observe_calendar_resources(workspace_root)?;
-    if observation.inventory != inventory.workspace {
-        return Err(WorkspaceError::Actions(
-            "plans vdir changed while materialized occurrence was being read".into(),
-        ));
-    }
-
-    let plans_root = mounts.plans_root();
-    let store_path = WorkspacePath::new("sync/plans.json")
-        .map_err(|error| WorkspaceError::Actions(error.to_string()))?;
-    let store_location = ResourceLocation::workspace(store_path);
-    let store_expected = expected_resource(&mounts, &store_location)?;
-    let store = read_plans_sync_store(workspace_root, &plans_root)?;
-    let plan_resources = plan_resource_states(&observation.resources)?;
-    let action_resources =
-        sync_action_resources(&workspace, &SyncReport::default(), &mounts, Vec::new())?;
-    let templates = sync_plan_templates(&workspace, &mounts.workspace)?;
-    let observed_resources = sync_read_preconditions(&mounts, &inventory)?;
-    Ok((
-        MaterializedOccurrencePreparationInput {
-            workspace,
-            store,
-            occurrence_id: Uuid::nil(),
-            operation: OccurrenceOp::Skip,
-            now,
-            plan_resources,
-            action_resources,
-            templates,
-            archive: None,
-            observed_resources,
-            store_location,
-            store_expected,
-        },
-        inventory,
-    ))
-}
-
-fn materialized_occurrence_archive(
-    workspace: &clearhead_core::workspace::Workspace,
-    mounts: &NativeWorkspaceMounts,
-    occurrence_id: Uuid,
-) -> Result<Option<MaterializedOccurrenceArchiveState>, WorkspaceError> {
-    for charter in &workspace.charters {
-        let Some(actions_file) = &charter.actions_file else {
-            continue;
-        };
-        let completed = completed_actions_path(actions_file);
-        let completed_location =
-            ResourceLocation::workspace(logical_path(&Path::new("charters").join(&completed))?);
-        let completed_path = mounts.physical_path(&completed_location)?;
-        let content = match std::fs::read_to_string(completed_path) {
-            Ok(content) => content,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        };
-        let Some(action) = parse_actions(&content)
-            .map_err(WorkspaceError::Actions)?
-            .into_iter()
-            .find(|action| action.id == occurrence_id)
-        else {
-            continue;
-        };
-        let sidecar = sidecar_path(&completed);
-        let sidecar_location =
-            ResourceLocation::workspace(logical_path(&Path::new("charters").join(sidecar))?);
-        let sidecar_path = mounts.physical_path(&sidecar_location)?;
-        let (metadata, sidecar_expected) = match std::fs::read(&sidecar_path) {
-            Ok(bytes) => (
-                parse_sidecar(
-                    std::str::from_utf8(&bytes)
-                        .map_err(|error| WorkspaceError::Parse(error.to_string()))?,
-                )?,
-                ExpectedResource::Revision(super::revision(&bytes)),
-            ),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                (Default::default(), ExpectedResource::Missing)
-            }
-            Err(error) => return Err(error.into()),
-        };
-        return Ok(Some(MaterializedOccurrenceArchiveState {
-            action,
-            metadata,
-            sidecar_location,
-            sidecar_expected,
-        }));
-    }
-    Ok(None)
-}
-
 fn habit_sync_metadata(
     workspace: &clearhead_core::workspace::Workspace,
     resources: &[SyncActionResourceState],
@@ -1301,6 +1162,7 @@ pub fn read_plans_sync_store(
 mod tests {
     use super::*;
     use chrono::Timelike;
+    use clearhead_core::workspace::parse_actions;
 
     #[test]
     fn collection_displaynames_come_from_the_charter_alias() {

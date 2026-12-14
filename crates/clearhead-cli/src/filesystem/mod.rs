@@ -22,9 +22,8 @@ pub use calendar::{
     CalendarSyncPreview, CalendarSyncResult, delete_plan_file, observe_calendar_resources,
     plans_sync_store_path, preview_calendar_sync_with_component,
     preview_calendar_sync_with_options, read_calendar_resources, read_ics_file,
-    read_plans_sync_store, resolve_materialized_occurrence, sync_calendar,
-    sync_calendar_with_component, sync_calendar_with_options, write_collection_displaynames,
-    write_plan_file,
+    read_plans_sync_store, sync_calendar, sync_calendar_with_component, sync_calendar_with_options,
+    write_collection_displaynames, write_plan_file,
 };
 pub use discovery::{ManifestSourceType, WorkspaceManifestEntry, collect_workspace_manifest};
 pub use doctor::{
@@ -329,8 +328,7 @@ pub fn transition_action_result(
         }]
     };
     let now = Local::now();
-    let (batch, result) =
-        prepare_native_transaction(workspace_root, model, &operations, now, dry_run)?;
+    let (batch, result) = prepare_native_transaction(model, &operations, now, dry_run)?;
     let mut transaction = map_outcome(root, result.clone());
     let outcomes = match result {
         PreparedTransactionOutcome::Rejected { error, .. } => return Err(error.into()),
@@ -367,7 +365,6 @@ pub fn transition_action_result(
 }
 
 fn prepare_native_transaction(
-    workspace_root: &Path,
     model: TransactionModel,
     operations: &[clearhead_core::workspace::transaction::NormalizedOperation],
     now: chrono::DateTime<Local>,
@@ -379,20 +376,8 @@ fn prepare_native_transaction(
     ),
     WorkspaceError,
 > {
-    let (mut context, inventory) = calendar::occurrence_transaction_input(workspace_root, now)?;
-    let prepared = clearhead_core::workspace::transaction::prepare_transaction_with_occurrences(
-        model,
-        operations,
-        now,
-        dry_run,
-        Some(&mut context),
-    )
-    .map_err(|e| WorkspaceError::Actions(e.to_string()))?;
-    calendar::validate_occurrence_inventory(
-        &NativeWorkspaceMounts::resolve(workspace_root),
-        &inventory,
-    )?;
-    Ok(prepared)
+    clearhead_core::workspace::transaction::prepare_transaction(model, operations, now, dry_run)
+        .map_err(|e| WorkspaceError::Actions(e.to_string()))
 }
 
 fn action_state(
@@ -628,8 +613,7 @@ pub fn transact(
     std::fs::create_dir_all(data_root.join("charters"))?;
 
     let model = load_target_files(workspace_root, data_root, &target_ids)?;
-    let (batch, outcome) =
-        prepare_native_transaction(workspace_root, model, &operations, Local::now(), dry_run)?;
+    let (batch, outcome) = prepare_native_transaction(model, &operations, Local::now(), dry_run)?;
 
     if !batch.is_empty() {
         deliver(&mounts, &batch)?;

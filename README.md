@@ -55,9 +55,7 @@ to the requested state (a matching target keeps its date); descendants already
 closed keep their states and dates. Cancel mirrors complete. Reopen cascades
 preserve open members. A cascade with nothing to do succeeds without writes.
 `transact` folds single `complete-action`, `cancel-action`, `reopen-action`, and
-`update-action` operations in order and commits all their effects together,
-including occurrence deviations, frozen Plan links, and the next token.
-Reopening does not undo an occurrence's deviation.
+`update-action` operations in order and commits all their effects together.
 
 Only archive/unarchive move lines and their sidecar entries, always by whole
 root tree. Both refuse a child and name its root. Reopen refuses archived lines

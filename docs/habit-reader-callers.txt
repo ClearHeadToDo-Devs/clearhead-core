@@ -19,7 +19,7 @@
 17 crates/clearhead-cli/src/filesystem/action_files.rs
 61 crates/clearhead-cli/src/filesystem/archive_charter.rs
 5 crates/clearhead-cli/src/filesystem/archive_facts.rs
-58 crates/clearhead-cli/src/filesystem/calendar.rs
+56 crates/clearhead-cli/src/filesystem/calendar.rs
 1 crates/clearhead-cli/src/filesystem/discovery.rs
 7 crates/clearhead-cli/src/filesystem/doctor.rs
 3 crates/clearhead-cli/src/filesystem/durability.rs
@@ -73,4 +73,4 @@
 1 crates/clearhead-core/src/workspace/store/load.rs
 23 crates/clearhead-core/src/workspace/store/pathing.rs
 3 crates/clearhead-core/src/workspace/templates.rs
-16 crates/clearhead-core/src/workspace/transaction.rs
+13 crates/clearhead-core/src/workspace/transaction.rs
