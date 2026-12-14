@@ -19,7 +19,7 @@
 17 crates/clearhead-cli/src/filesystem/action_files.rs
 61 crates/clearhead-cli/src/filesystem/archive_charter.rs
 5 crates/clearhead-cli/src/filesystem/archive_facts.rs
-50 crates/clearhead-cli/src/filesystem/calendar.rs
+44 crates/clearhead-cli/src/filesystem/calendar.rs
 1 crates/clearhead-cli/src/filesystem/discovery.rs
 7 crates/clearhead-cli/src/filesystem/doctor.rs
 3 crates/clearhead-cli/src/filesystem/durability.rs
@@ -55,7 +55,7 @@
 1 crates/clearhead-core/src/workspace/archive_charter.rs
 6 crates/clearhead-core/src/workspace/calendar/habit_adoption.rs
 8 crates/clearhead-core/src/workspace/calendar/habit_series.rs
-39 crates/clearhead-core/src/workspace/calendar/reconcile.rs
+37 crates/clearhead-core/src/workspace/calendar/reconcile.rs
 5 crates/clearhead-core/src/workspace/calendar/sync_store.rs
 5 crates/clearhead-core/src/workspace/charter.rs
 7 crates/clearhead-core/src/workspace/habit_files.rs

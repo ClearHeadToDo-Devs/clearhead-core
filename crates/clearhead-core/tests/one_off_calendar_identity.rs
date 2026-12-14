@@ -64,7 +64,6 @@ fn linked_one_off_resource_never_materializes_a_recurring_token() {
             habit_writes: vec![],
             habit_series: Default::default(),
             codec_migrations: vec![],
-            templates: vec![],
             observed_resources: vec![],
             store_location: location("sync/plans.json"),
             store_expected: ExpectedResource::Missing,

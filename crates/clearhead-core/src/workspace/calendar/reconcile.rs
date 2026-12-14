@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use super::habit_series::{HabitSeriesEntry, HabitSeriesInput};
 use super::ics::{
-    ICSPlan, OccurrenceActionFields, PlanActionProjection, action_to_vtodo, parse_ics,
-    plan_id_from_ics_uid, render_occurrence_action, scheduled_end, set_event_end, set_todo_end,
+    ICSPlan, PlanActionProjection, action_to_vtodo, parse_ics, plan_id_from_ics_uid, scheduled_end,
+    set_event_end, set_todo_end,
 };
 use super::sync_store::{
     CONTEXTS_FIELD, DESCRIPTION_FIELD, PRIORITY_FIELD, PlansSyncStore, SCHEDULED_AT_FIELD,
@@ -518,25 +518,18 @@ fn reconcile_event_text<T: PartialEq + Clone>(
     reconcile(action, base, Some(calendar))
 }
 
-/// The ids of every materialized occurrence token **and its grafted subtree**.
+/// The ids of every Habit occurrence **and its stamped subtree**.
 ///
-/// A token root is any action carrying an occurrence link (see
-/// [`occurrence_links`]); its grafted
-/// template steps are its descendants by `parent_id`. Together they are the actions
-/// the plans vdir represents through the master (RRULE occurrence + completion
-/// deviations) or keeps purely local — so one-off reconciliation excludes them
-/// from standalone creation. Returns an empty set when no tokens are stamped, the
-/// non-recurring common case.
+/// An occurrence root is any action with native occurrence lineage; its
+/// template steps are its descendants by `parent_id`. The Habit's series
+/// resource represents them, so one-off reconciliation excludes them from
+/// standalone creation. Returns an empty set when there are none.
 fn occurrence_subtree_ids(model: &DomainModel) -> HashSet<Uuid> {
     let actions = model.all_actions();
-    let roots: HashSet<_> = occurrence_links(actions.iter().copied())
-        .into_keys()
-        .chain(
-            actions
-                .iter()
-                .filter(|action| action.native_occurrence.is_some())
-                .map(|action| action.id),
-        )
+    let roots: HashSet<_> = actions
+        .iter()
+        .filter(|action| action.native_occurrence.is_some())
+        .map(|action| action.id)
         .collect();
     if roots.is_empty() {
         return HashSet::new();
@@ -546,7 +539,7 @@ fn occurrence_subtree_ids(model: &DomainModel) -> HashSet<Uuid> {
 
     let mut owned = HashSet::new();
     for action in &actions {
-        // Walk the parent chain; if it reaches a token root the action is part of
+        // Walk the parent chain; if it reaches an occurrence root the action is part of
         // that occurrence's subtree. The chain is a finite tree, so this terminates.
         let mut cursor = Some(action.id);
         while let Some(id) = cursor {
@@ -558,24 +551,6 @@ fn occurrence_subtree_ids(model: &DomainModel) -> HashSet<Uuid> {
         }
     }
     owned
-}
-
-/// Materialized recurring occurrences among `actions`, as `occurrence id ->
-/// (Plan id, canonical slot key)`.
-///
-/// The link is durable sidecar metadata hydrated onto the Action, so an
-/// occurrence stays linked until resolution replaces the link with its frozen
-/// [`OccurrenceSnapshot`].
-pub fn occurrence_links<'a>(
-    actions: impl IntoIterator<Item = &'a Action>,
-) -> HashMap<Uuid, (Uuid, String)> {
-    actions
-        .into_iter()
-        .filter_map(|action| {
-            let slot = action.external_occurrence_key.clone()?;
-            Some((action.id, (action.plan_id?, slot)))
-        })
-        .collect()
 }
 
 fn normalized_contexts(mut contexts: Option<Vec<String>>) -> Option<Vec<String>> {
@@ -797,14 +772,6 @@ pub struct SyncCodecMigration {
     pub component_kind: PlanComponentKind,
 }
 
-/// Parsed template steps and host-supplied identities for one possible Plan token.
-#[derive(Clone, Debug)]
-pub struct SyncPlanTemplate {
-    pub plan_id: Uuid,
-    pub steps: Vec<Action>,
-    pub generated_ids: Vec<Uuid>,
-}
-
 /// Immutable host evidence and explicit nondeterministic inputs for sync preparation.
 pub struct SyncPlanLink {
     pub action_id: Uuid,
@@ -830,7 +797,6 @@ pub struct CalendarSyncPreparationInput {
     pub habit_writes: Vec<SyncCalendarWrite>,
     pub habit_series: HabitSeriesInput,
     pub codec_migrations: Vec<SyncCodecMigration>,
-    pub templates: Vec<SyncPlanTemplate>,
     pub observed_resources: Vec<ResourcePrecondition>,
     pub store_location: ResourceLocation,
     pub store_expected: ExpectedResource,
@@ -855,7 +821,6 @@ pub fn prepare_sync(
         habit_writes,
         habit_series,
         codec_migrations,
-        templates: _,
         observed_resources,
         store_location,
         store_expected,
@@ -1081,14 +1046,10 @@ pub fn prepare_sync(
         // VEVENT -> VTODO introduces the richer profile. Seed it from the
         // reconciled native Action in this same transaction so the next sync
         // cannot mistake codec defaults for peer edits.
-        if migration.component_kind == PlanComponentKind::VTodo {
-            let uid = migration
-                .plan
-                .external_id
-                .clone()
-                .unwrap_or_else(|| migration.plan.id.to_string());
-            if migration.plan.recurrence.is_none() {
-                if let Some((charter_idx, action_idx)) = workspace
+        if migration.component_kind == PlanComponentKind::VTodo
+            && migration.plan.recurrence.is_none()
+            && let Some((charter_idx, action_idx)) =
+                workspace
                     .charters
                     .iter()
                     .enumerate()
@@ -1099,48 +1060,27 @@ pub fn prepare_sync(
                             .position(|action| action.action.plan_id == Some(migration.plan.id))
                             .map(|action_idx| (charter_idx, action_idx))
                     })
-                {
-                    rendered = render_action_mirror(
-                        Some(&rendered),
-                        &uid,
-                        &workspace.charters[charter_idx].actions[action_idx].action,
-                        &[
-                            SyncField::ScheduledAt,
-                            SyncField::ScheduledEnd,
-                            SyncField::State,
-                            SyncField::Title,
-                            SyncField::Description,
-                            SyncField::Priority,
-                            SyncField::Contexts,
-                        ],
-                        PlanComponentKind::VTodo,
-                    )?;
-                }
-            } else {
-                let links = occurrence_links(
-                    workspace
-                        .charters
-                        .iter()
-                        .flat_map(|charter| charter.actions.iter().map(|sourced| &sourced.action)),
-                );
-                for (occurrence_id, (plan_id, slot_key)) in links {
-                    if plan_id != migration.plan.id {
-                        continue;
-                    }
-                    if let Some((charter_idx, action_idx)) =
-                        locate_action(&workspace.charters, occurrence_id)
-                    {
-                        rendered = render_occurrence_action(
-                            &rendered,
-                            &uid,
-                            &slot_key,
-                            &workspace.charters[charter_idx].actions[action_idx].action,
-                            PlanComponentKind::VTodo,
-                            OccurrenceActionFields::all(),
-                        )?;
-                    }
-                }
-            }
+        {
+            let uid = migration
+                .plan
+                .external_id
+                .clone()
+                .unwrap_or_else(|| migration.plan.id.to_string());
+            rendered = render_action_mirror(
+                Some(&rendered),
+                &uid,
+                &workspace.charters[charter_idx].actions[action_idx].action,
+                &[
+                    SyncField::ScheduledAt,
+                    SyncField::ScheduledEnd,
+                    SyncField::State,
+                    SyncField::Title,
+                    SyncField::Description,
+                    SyncField::Priority,
+                    SyncField::Contexts,
+                ],
+                PlanComponentKind::VTodo,
+            )?;
         }
         rendered_mirrors.insert(migration.location, rendered);
     }
@@ -1687,7 +1627,6 @@ mod tests {
             habit_writes: vec![],
             habit_series: HabitSeriesInput::default(),
             codec_migrations: vec![],
-            templates: vec![],
             observed_resources: vec![],
             store_location,
             store_expected: ExpectedResource::Missing,
@@ -1798,7 +1737,6 @@ mod tests {
             habit_writes: vec![],
             habit_series: HabitSeriesInput::default(),
             codec_migrations: vec![],
-            templates: vec![],
             observed_resources: vec![],
             store_location: store_location.clone(),
             store_expected: ExpectedResource::Revision(crate::workspace::ResourceRevision::new(
@@ -2128,9 +2066,28 @@ mod tests {
         assert!(output.contains("X-VENDOR-KEEP:yes"));
     }
 
+    fn habit_occurrence(id: Uuid, planned: Option<DateTime<Local>>) -> Action {
+        Action {
+            id,
+            name: "Weekly Review".into(),
+            planned: with_planned_start(None, planned),
+            native_occurrence: Some(crate::domain::NativeOccurrence {
+                habit_id: Uuid::now_v7(),
+                occurrence_key: "U:2026-04-20T17:00:00Z".into(),
+                plan_title: "Weekly Review".into(),
+                plan_uid: None,
+                scheduled_at: None,
+                rrule: None,
+                template: None,
+                extra: Default::default(),
+            }),
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn one_off_planner_excludes_recurring_plans_and_occurrence_actions() {
-        let mut recurring = parse_ics(
+    fn one_off_planner_excludes_recurring_plans_and_habit_occurrences() {
+        let recurring = parse_ics(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:series@example.com\r\nSUMMARY:Series\r\nDTSTART:20260421T100000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
             Path::new("series.ics"),
         )
@@ -2146,26 +2103,21 @@ mod tests {
             plan_one_off_sync(
                 &model_with(recurring_action),
                 &PlansSyncStore::new(Path::new("/tmp/plans")),
-                &[recurring.clone()],
+                std::slice::from_ref(&recurring),
             )
             .unwrap()
             .entries
             .is_empty()
         );
 
-        recurring.plan.recurrence = None;
-        let occurrence = Action {
-            plan_id: Some(recurring.plan.id),
-            external_occurrence_key: Some("20260421T100000Z".into()),
-            name: "Occurrence".into(),
-            planned: with_planned_start(None, recurring.plan.dtstart),
-            ..Default::default()
-        };
+        // A scheduled Habit occurrence has no Plan link, yet never pushes as a
+        // new one-off: its series resource represents it.
+        let occurrence = habit_occurrence(Uuid::now_v7(), recurring.plan.dtstart);
         assert!(
             plan_one_off_sync(
                 &model_with(occurrence),
                 &PlansSyncStore::new(Path::new("/tmp/plans")),
-                &[recurring],
+                &[],
             )
             .unwrap()
             .entries
@@ -2295,28 +2247,19 @@ mod tests {
 
     #[cfg(feature = "formatting")]
     #[test]
-    fn occurrence_tokens_and_grafted_steps_are_excluded_from_standalone_sync() {
-        // The materialized-token seal: an occurrence token (has a Plan link) and
-        // its grafted template steps (its subtree) must never push as standalone
-        // VTODOs — the master + deviations already represent the slot. An ordinary
-        // dated action alongside them still syncs.
+    fn habit_occurrences_and_their_steps_are_excluded_from_standalone_sync() {
+        // A Habit occurrence and its stamped template steps (its subtree) must
+        // never push as standalone one-offs: the Habit's series resource
+        // represents the slot. An ordinary dated action alongside them still syncs.
         let token = Uuid::now_v7();
         let step = Uuid::now_v7();
         let standalone = Uuid::now_v7();
-        let plan_id = Uuid::now_v7();
 
         let model = DomainModel {
             objectives: vec![],
             charters: vec![crate::domain::Charter {
                 actions: vec![
-                    Action {
-                        id: token,
-                        name: "Weekly Review".into(),
-                        planned: with_planned_start(None, Some(t(20))),
-                        plan_id: Some(plan_id),
-                        external_occurrence_key: Some("20260420T170000Z".into()),
-                        ..Default::default()
-                    },
+                    habit_occurrence(token, Some(t(20))),
                     Action {
                         id: step,
                         parent_id: Some(token),
@@ -2342,11 +2285,11 @@ mod tests {
 
         assert!(
             !pushed.contains(&token),
-            "the occurrence token must not leak to the vdir"
+            "the Habit occurrence must not leak to the vdir"
         );
         assert!(
             !pushed.contains(&step),
-            "the grafted step must stay local, not leak to the vdir"
+            "its step must stay local, not leak to the vdir"
         );
         assert!(
             pushed.contains(&standalone),

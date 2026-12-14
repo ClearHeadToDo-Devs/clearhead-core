@@ -11,7 +11,7 @@ use clearhead_core::domain::{ActionState, DomainModel};
 use clearhead_core::workspace::calendar::habit_adoption::{PlanResourceState, adopt_series};
 use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
-    ICSPlan, PlanActionProjection, calendar_component_uids, parse_ics, plan_id_from_ics_uid,
+    ICSPlan, PlanActionProjection, calendar_component_uids, parse_ics,
     render_plan_resource_with_component,
 };
 use clearhead_core::workspace::calendar::plans::{
@@ -20,8 +20,8 @@ use clearhead_core::workspace::calendar::plans::{
 use clearhead_core::workspace::calendar::reconcile::{
     AppliedSync, CalendarSyncPreparationInput, SyncActionResourceState, SyncCodecMigration,
     SyncConflictChoice, SyncImport, SyncLifecycleEntry, SyncLifecycleKind, SyncMirrorResourceState,
-    SyncPlanLink, SyncPlanTemplate, SyncPlanUnlink, SyncReport, occurrence_links,
-    plan_one_off_sync, prepare_sync, sync_import_actions_file,
+    SyncPlanLink, SyncPlanUnlink, SyncReport, plan_one_off_sync, prepare_sync,
+    sync_import_actions_file,
 };
 use clearhead_core::workspace::calendar::sync_store::{PlansSyncStore, decode_plans_sync_store};
 use clearhead_core::workspace::resource::{
@@ -249,12 +249,10 @@ fn prepare_calendar_sync(
     let store_location = ResourceLocation::workspace(store_path);
     let store_expected = expected_resource(&mounts, &store_location)?;
     let store = read_plans_sync_store(workspace_root, &plans_root)?;
-    // The store has no collection paths. History evidence is store UIDs plus
-    // persisted occurrence links of synced Actions (legacy recurrence may only
-    // store schedule bases). Only a matching observed event proves synced data
-    // survived, never current charter ownership. Legacy master history and
-    // occurrence links identify events by the Plan ID derived from their UID.
-    let mut historied_uids = store
+    // The store has no collection paths. History evidence is its keys and
+    // UIDs. Only a matching observed event proves synced data survived, never
+    // current charter ownership.
+    let historied_uids = store
         .actions
         .iter()
         .flat_map(|(id, fields)| {
@@ -266,25 +264,14 @@ fn prepare_calendar_sync(
             )
         })
         .collect::<HashSet<_>>();
-    historied_uids.extend(
-        occurrence_links(
-            workspace
-                .charters
-                .iter()
-                .flat_map(|charter| charter.actions.iter().map(|action| &action.action)),
-        )
-        .into_iter()
-        .filter(|(id, _)| store.actions.contains_key(id))
-        .map(|(_, (plan_id, _))| plan_id.to_string()),
-    );
     let mut populated_history = false;
     for resource in &observation.resources {
         let source = std::str::from_utf8(&resource.bytes)
             .map_err(|error| WorkspaceError::Parse(error.to_string()))?;
-        if calendar_component_uids(source)?.iter().any(|uid| {
-            historied_uids.contains(uid)
-                || historied_uids.contains(&plan_id_from_ics_uid(uid).to_string())
-        }) {
+        if calendar_component_uids(source)?
+            .iter()
+            .any(|uid| historied_uids.contains(uid))
+        {
             populated_history = true;
             break;
         }
@@ -326,8 +313,8 @@ fn prepare_calendar_sync(
         }
     }
     habit_exports.series.adopt(found.habits);
-    // Native Habit resources and held recurring ones are not inputs to the
-    // legacy one-token planner, one-off import, or configured codec migration.
+    // Native Habit resources and held recurring ones are not inputs to one-off
+    // import or configured codec migration.
     let held_plan_ids: HashSet<Uuid> = found.held.iter().map(|(_, id)| *id).collect();
     let skipped: HashSet<&ResourceLocation> = habit_exports
         .existing
@@ -337,12 +324,6 @@ fn prepare_calendar_sync(
     observation
         .resources
         .retain(|resource| !skipped.contains(&resource.location));
-    for charter in &mut workspace.charters {
-        charter.plans.retain(|plan| {
-            let path = Path::new("plans").join(&plan.path);
-            !logical_path(&path).is_ok_and(|p| skipped.contains(&ResourceLocation::workspace(p)))
-        });
-    }
     let (habit_export_ids, habit_writes): (Vec<_>, Vec<_>) =
         habit_exports.creations.into_iter().unzip();
     observed_resources.extend(habit_writes.iter().map(|write| ResourcePrecondition {
@@ -585,7 +566,6 @@ fn prepare_calendar_sync(
     }
 
     let action_resources = sync_action_resources(&workspace, &report, &mounts, action_resources)?;
-    let templates = sync_plan_templates(&workspace, &mounts.workspace)?;
     let mut habit_series = habit_exports.series;
     habit_series.texts = habit_series
         .pull_paths(&report.habit_series)
@@ -611,7 +591,6 @@ fn prepare_calendar_sync(
             habit_writes,
             habit_series,
             codec_migrations,
-            templates,
             observed_resources,
             store_location,
             store_expected,
@@ -895,47 +874,6 @@ fn expected_resource(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(ExpectedResource::Missing),
         Err(error) => Err(error.into()),
     }
-}
-
-fn sync_plan_templates(
-    workspace: &clearhead_core::workspace::Workspace,
-    data_root: &Path,
-) -> Result<Vec<SyncPlanTemplate>, WorkspaceError> {
-    let scope = std::cell::LazyCell::new(|| {
-        clearhead_core::workspace::predecessors::PredecessorScope::new(&workspace.charters)
-    });
-    let mut templates = Vec::new();
-    for charter in &workspace.charters {
-        let Some(actions_file) = &charter.actions_file else {
-            continue;
-        };
-        let actions_path = data_root.join("charters").join(actions_file);
-        let charter_dir = actions_path
-            .parent()
-            .unwrap_or_else(|| Path::new(data_root));
-        for plan in &charter.plans {
-            let Some(template_name) = plan.plan.template_name.as_deref() else {
-                continue;
-            };
-            let Some(template_path) = crate::filesystem::templates::resolve_template(
-                charter_dir,
-                data_root,
-                template_name,
-            )?
-            else {
-                continue;
-            };
-            let steps =
-                crate::filesystem::templates::read_template_actions(&template_path, &scope)?;
-            let generated_ids = steps.actions.iter().map(|_| Uuid::now_v7()).collect();
-            templates.push(SyncPlanTemplate {
-                plan_id: plan.plan.id,
-                steps: steps.actions,
-                generated_ids,
-            });
-        }
-    }
-    Ok(templates)
 }
 
 fn calendar_relative_path(path: &WorkspacePath) -> Option<&str> {
