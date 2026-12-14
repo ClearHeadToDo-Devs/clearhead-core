@@ -103,6 +103,9 @@ pub fn plan_habit_exports(
                 .iter()
                 .filter_map(CalendarComponent::as_event)
                 .find(|event| event.property_value("RECURRENCE-ID").is_none())
+            // A master without RRULE is a kind change, proposed by adoption:
+            // the Habit and its occurrences wait for the answer.
+            && event.property_value("RRULE").is_some()
             && let Err(error) = exports
                 .series
                 .observe(habit, charter, resource, &calendar, event, metadata)

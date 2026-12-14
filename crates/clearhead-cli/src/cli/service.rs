@@ -120,7 +120,7 @@ pub fn sync_calendar(
             "Dry run complete. {} push, {} pull, {} converged, {} conflict.",
             tally.take_action, tally.take_calendar, tally.converged, tally.conflict
         );
-        exit_if_unresolved(tally.conflict);
+        exit_if_unresolved(tally.conflict, preview.report.kind_changes.len());
         return Ok(());
     }
 
@@ -145,6 +145,7 @@ pub fn sync_calendar(
     }
 
     render_sync_report(&result.report);
+    let deferred = result.report.kind_changes.len();
 
     if result.report.is_empty() {
         println!("Already in sync.");
@@ -157,7 +158,7 @@ pub fn sync_calendar(
         "Sync complete. {} push, {} pull, {} converged, {} conflict.",
         applied.take_action, applied.take_calendar, applied.converged, applied.conflict
     );
-    exit_if_unresolved(applied.conflict);
+    exit_if_unresolved(applied.conflict, deferred);
     Ok(())
 }
 
@@ -165,14 +166,94 @@ pub fn sync_calendar(
 /// decide, distinct from `1` for a sync that could not run.
 const UNRESOLVED_CONFLICTS: i32 = 2;
 
-/// Fail a sync that left conflicts unresolved, so automation notices them.
-fn exit_if_unresolved(conflicts: usize) {
+/// Fail a sync that left conflicts or kind changes for a person to decide,
+/// so automation notices them.
+fn exit_if_unresolved(conflicts: usize, kind_changes: usize) {
     if conflicts > 0 {
         eprintln!(
             "{conflicts} conflict(s) left unresolved; choose a side with `clearhead sync calendar --conflict action|calendar [--action <id>]`"
         );
+    }
+    if kind_changes > 0 {
+        eprintln!(
+            "{kind_changes} kind change(s) proposed and deferred: nothing changed for them, and the next sync asks again"
+        );
+    }
+    if conflicts > 0 || kind_changes > 0 {
         std::process::exit(UNRESOLVED_CONFLICTS);
     }
+}
+
+fn state_word(state: clearhead_core::ActionState) -> &'static str {
+    use clearhead_core::ActionState::*;
+    match state {
+        NotStarted => "not started",
+        InProgress => "in progress",
+        Completed => "completed",
+        BlockedOrAwaiting => "blocked",
+        Cancelled => "cancelled",
+    }
+}
+
+/// A proposal with the effects `process.md` asks a person to review.
+fn render_kind_change(change: &clearhead_core::workspace::calendar::kind_change::KindChange) {
+    use clearhead_core::workspace::calendar::kind_change::KindDirection;
+    let list = |items: &[(uuid::Uuid, String)]| {
+        if items.is_empty() {
+            "none".to_owned()
+        } else {
+            items
+                .iter()
+                .map(|(id, name)| format!("{name} #{id}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    println!(
+        "kind change proposed, {}: {} #{} at {}",
+        change.direction, change.name, change.id, change.location
+    );
+    println!("  resulting block: {}", change.block);
+    match change.direction {
+        KindDirection::OneOffToRecurring => {
+            println!("  becomes a Habit with the same id; its first occurrence gets its own id");
+            println!(
+                "  children (become its template): {}",
+                list(&change.children)
+            );
+        }
+        KindDirection::RecurringToOneOff => {
+            match change.open_occurrences.split_last() {
+                Some((newest, older)) => println!(
+                    "  ends the Habit; open occurrence #{newest} becomes the one-off Action, {} older open occurrence(s) stay open",
+                    older.len()
+                ),
+                None => println!(
+                    "  ends the Habit; with no open occurrence, the one-off Action keeps #{}",
+                    change.id
+                ),
+            }
+            println!("  template steps: {}", list(&change.children));
+        }
+    }
+    println!("  waiting on it: {}", list(&change.waiting));
+    let contexts = if change.contexts.is_empty() {
+        "none".to_owned()
+    } else {
+        change
+            .contexts
+            .iter()
+            .map(|c| format!("+{c}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    println!(
+        "  state {}, priority {}, contexts {contexts}",
+        state_word(change.state),
+        change
+            .priority
+            .map_or_else(|| "none".to_owned(), |p| p.to_string())
+    );
 }
 
 fn render_sync_report(report: &clearhead_core::SyncReport) {
@@ -215,6 +296,9 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
             entry.name,
             entry.target_id()
         );
+    }
+    for change in &report.kind_changes {
+        render_kind_change(change);
     }
     for lifecycle in &report.lifecycle {
         match lifecycle.kind {

@@ -457,6 +457,7 @@ fn prepare_calendar_sync(
     report.habit_adoptions = adopted;
     report.habit_series = habit_exports.series.plan(&store)?;
     report.habit_pending = habit_exports.series.pending_ids();
+    report.kind_changes = found.kind_changes;
     report.warnings.extend(habit_exports.warnings);
     let mut mirror_resources = linked_mirrors;
     report

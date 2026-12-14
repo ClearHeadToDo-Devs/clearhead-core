@@ -209,6 +209,8 @@ pub struct SyncReport {
     pub habit_adoptions: Vec<(Uuid, String)>,
     pub habit_series: Vec<HabitSeriesEntry>,
     pub habit_pending: Vec<Uuid>,
+    /// Kind changes proposed and deferred: nothing changed for them.
+    pub kind_changes: Vec<super::kind_change::KindChange>,
     pub warnings: Vec<String>,
 }
 
@@ -247,6 +249,7 @@ impl SyncReport {
             && self.habit_adoptions.is_empty()
             && self.habit_series.is_empty()
             && self.habit_pending.is_empty()
+            && self.kind_changes.is_empty()
             && self.warnings.is_empty()
     }
 

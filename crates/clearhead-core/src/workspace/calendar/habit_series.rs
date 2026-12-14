@@ -220,7 +220,7 @@ impl HabitSeriesInput {
         metadata: Option<&serde_json::Value>,
     ) -> Result<(), String> {
         let Some(rule) = event.property_value("RRULE") else {
-            // Kind changes have a separate review path, never an empty R:.
+            // A kind change is proposed by adoption, never an empty R:.
             return Ok(());
         };
         let title = event.get_summary().ok_or("missing calendar SUMMARY")?;

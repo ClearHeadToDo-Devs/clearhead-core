@@ -1134,8 +1134,9 @@ pub enum SyncTarget {
     /// Reconcile one-off and recurring Action realizations with configured Plan resources
     ///
     /// Every field that can be reconciled safely is applied. Exits 2 when
-    /// conflicts remain for a person to decide (also on --dry-run), and 1 when
-    /// the sync cannot run.
+    /// conflicts or kind changes (an event that gained or lost its recurrence)
+    /// remain for a person to decide (also on --dry-run), and 1 when the sync
+    /// cannot run.
     Calendar {
         /// Accept deletions even when every calendar collection with sync history is empty
         #[arg(long)]

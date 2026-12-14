@@ -18,6 +18,7 @@ pub mod habit_series;
 mod habit_time;
 pub mod ics;
 mod ics_write;
+pub mod kind_change;
 pub mod plans;
 pub mod reconcile;
 pub mod sync_store;

@@ -71,6 +71,19 @@ drives a run; Core decides each step:
 6. **Deliver.** The CLI checks nothing changed since step 1, then writes the
    batch. `--dry-run` stops after step 5.
 
+## Kind changes
+
+An event that gains or loses its recurrence changes kind, and `process.md`
+(Kind changes and identity) forbids applying that silently. Adoption
+(`habit_adoption.rs`) detects both directions: a recurring event whose UID a
+linked one-off Action owns, and a Habit's event whose master lost its RRULE.
+`kind_change.rs` builds the proposal: the entity and id, the direction, the
+resulting block, and the effects (children or template steps, Actions waiting
+on it, state, priority, contexts, and a Habit's open occurrences). Unanswered,
+it is deferred: the one-off's resource is held (its Action stays linked and
+scheduled), the Habit's series is not merged, the proposal is printed, and sync
+exits 2 as for a conflict. Everything else syncs in the same run.
+
 ## The merge rule
 
 Every field reconciles on its own against the **merge base**, the value both
