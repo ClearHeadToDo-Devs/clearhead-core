@@ -21,7 +21,7 @@ use clearhead_core::workspace::calendar::reconcile::{
     AppliedSync, CalendarSyncPreparationInput, SyncActionResourceState, SyncCodecMigration,
     SyncConflictChoice, SyncImport, SyncLifecycleEntry, SyncLifecycleKind, SyncMirrorResourceState,
     SyncPlanLink, SyncPlanTemplate, SyncPlanUnlink, SyncReport, occurrence_links,
-    plan_one_off_sync, plan_recurring_occurrence_sync, prepare_sync, sync_import_actions_file,
+    plan_one_off_sync, prepare_sync, sync_import_actions_file,
 };
 use clearhead_core::workspace::calendar::sync_store::{PlansSyncStore, decode_plans_sync_store};
 use clearhead_core::workspace::resource::{
@@ -471,9 +471,6 @@ fn prepare_calendar_sync(
         .collect::<HashSet<_>>();
 
     let mut report = plan_one_off_sync(&linked_model, &store, &one_off_plans)?;
-    let recurring_report = plan_recurring_occurrence_sync(&linked_model, &store, &one_off_plans)?;
-    report.entries.extend(recurring_report.entries);
-    report.warnings.extend(recurring_report.warnings);
     report.imports.extend(lifecycle_imports);
     report.lifecycle = lifecycle;
     report.habit_exports = habit_export_ids;
@@ -482,10 +479,6 @@ fn prepare_calendar_sync(
     report.habit_pending = habit_exports.series.pending_ids();
     report.warnings.extend(habit_exports.warnings);
     let mut mirror_resources = linked_mirrors;
-    mirror_resources.extend(sync_recurring_mirror_resources(
-        &observation.resources,
-        &linked_model,
-    )?);
     report
         .entries
         .retain(|entry| !unlink_ids.contains(&entry.action_id));
@@ -712,47 +705,6 @@ fn prepare_codec_migrations(
         }
     }
     Ok(migrations)
-}
-
-fn sync_recurring_mirror_resources(
-    resources: &[CalendarResource],
-    model: &DomainModel,
-) -> Result<Vec<SyncMirrorResourceState>, WorkspaceError> {
-    let links = occurrence_links(model.all_actions());
-    let occurrence_ids_by_plan = links.into_iter().fold(
-        HashMap::<Uuid, Vec<Uuid>>::new(),
-        |mut by_plan, (occurrence_id, (plan_id, _))| {
-            by_plan.entry(plan_id).or_default().push(occurrence_id);
-            by_plan
-        },
-    );
-    let mut mirrors = Vec::new();
-    let mut found_plans = HashSet::new();
-    for resource in resources {
-        let source = std::str::from_utf8(&resource.bytes)
-            .map_err(|error| WorkspaceError::Parse(error.to_string()))?;
-        for plan in parse_ics(source, &resource.relative_path)? {
-            let Some(occurrence_ids) = occurrence_ids_by_plan.get(&plan.plan.id) else {
-                continue;
-            };
-            if !found_plans.insert(plan.plan.id) {
-                return Err(WorkspaceError::Parse(format!(
-                    "recurring Plan {} is present in more than one calendar resource",
-                    plan.plan.id
-                )));
-            }
-            for &action_id in occurrence_ids {
-                mirrors.push(SyncMirrorResourceState {
-                    action_id,
-                    location: resource.location.clone(),
-                    expected: ExpectedResource::Revision(resource.revision.clone()),
-                    source: Some(source.to_owned()),
-                    component_kind: plan.component_kind,
-                });
-            }
-        }
-    }
-    Ok(mirrors)
 }
 
 fn sync_linked_one_off_resources(

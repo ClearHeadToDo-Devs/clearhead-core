@@ -1347,6 +1347,24 @@ fn a_recurring_event_a_habit_already_claims_is_not_taken_in_again() {
     assert!(path.exists());
 }
 
+#[test]
+fn a_habit_deleted_here_is_not_taken_back_in_from_its_calendar_series() {
+    let (env, path, _) = series_fixture("2026-11-09", "");
+    let habits = env.data_dir.join("charters/next.habits.actions");
+    fs::write(&habits, "").unwrap();
+    for _ in 0..2 {
+        env.command()
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stdout(predicates::prelude::PredicateBooleanExt::not(contains(
+                "new habit",
+            )));
+        assert_eq!(fs::read_to_string(&habits).unwrap(), "");
+    }
+    assert!(path.exists());
+}
+
 /// Sync twice and check each run warns with `warning` and changes nothing.
 fn assert_held(env: &TestEnv, warning: &str) {
     let before = snapshot_tree(&env.data_dir);

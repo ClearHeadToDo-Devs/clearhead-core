@@ -61,11 +61,10 @@ pub(super) fn habit_uid(id: Uuid, metadata: Option<&Value>) -> String {
         .map_or_else(|| id.to_string(), str::to_owned)
 }
 
-/// Adopt every recurring event that no Habit claims and that has no sync
-/// history, under an id from `new_id`, adding each Habit to `workspace` and its facts to `sidecars`
-/// (keyed by collection, as `plan_habit_exports` reads them). An event with
-/// history is left alone: an Action already links to it or the store has
-/// merge bases for it, so taking it in again could duplicate or resurrect work.
+/// Adopt every recurring event that no Habit claims, under an id from
+/// `new_id`, adding each Habit to `workspace` and its facts to `sidecars`
+/// (keyed by collection, as `plan_habit_exports` reads them). A series the
+/// sync store already knows is left alone.
 ///
 /// Two kinds are held, with a warning, for sync to leave untouched: a
 /// recurring VTODO (not part of this calendar integration, `workspace.md`),
@@ -88,12 +87,6 @@ pub fn adopt_series(
                 .iter()
                 .map(move |habit| habit_uid(habit.definition.id, metadata))
         })
-        .collect();
-    let history: HashSet<Uuid> = workspace
-        .charters
-        .iter()
-        .flat_map(|charter| charter.actions.iter().filter_map(|a| a.action.plan_id))
-        .chain(store.actions.keys().copied())
         .collect();
     let one_offs: HashSet<Uuid> = workspace
         .charters
@@ -131,8 +124,10 @@ pub fn adopt_series(
             found.warnings.push(warning);
             continue;
         }
-        if history.contains(&plan_id) || Uuid::parse_str(uid).is_ok_and(|id| history.contains(&id))
-        {
+        // The store has merge bases under a native UID only for a series
+        // synced before, such as a Habit since deleted here: taking it in
+        // again would resurrect it.
+        if Uuid::parse_str(uid).is_ok_and(|id| store.actions.contains_key(&id)) {
             continue;
         }
         let Some(charter) = owner(workspace, &resource.location.path.to_string()) else {

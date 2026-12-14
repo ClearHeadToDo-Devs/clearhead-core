@@ -527,136 +527,6 @@ fn reconcile_event_text<T: PartialEq + Clone>(
     reconcile(action, base, Some(calendar))
 }
 
-/// Plan recurring-occurrence schedule reconciliation by the durable token link.
-///
-/// The token's Action UUID locates its materialized line while `(Plan id,
-/// canonical slot)` from its sidecar link locates the immutable recurrence
-/// address. The rendered override supplies the calendar side of the merge; a
-/// move never changes either identity.
-pub fn plan_recurring_occurrence_sync(
-    model: &DomainModel,
-    store: &PlansSyncStore,
-    plans: &[ICSPlan],
-) -> Result<SyncReport, WorkspaceError> {
-    let scheduled_bases: HashMap<Uuid, Time> = store.field_bases(SCHEDULED_AT_FIELD)?;
-    let end_bases: HashMap<Uuid, Time> = store.field_bases(SCHEDULED_END_FIELD)?;
-    let state_bases: HashMap<Uuid, ActionState> = store.field_bases(STATE_FIELD)?;
-    let title_bases: HashMap<Uuid, String> = store.field_bases(TITLE_FIELD)?;
-    let description_bases: HashMap<Uuid, Option<String>> = store.field_bases(DESCRIPTION_FIELD)?;
-    let priority_bases: HashMap<Uuid, Option<u32>> = store.field_bases(PRIORITY_FIELD)?;
-    let contexts_bases: HashMap<Uuid, Option<Vec<String>>> = store.field_bases(CONTEXTS_FIELD)?;
-    let actions = model
-        .all_actions()
-        .into_iter()
-        .map(|action| (action.id, action))
-        .collect::<HashMap<_, _>>();
-    let mut recurring = HashMap::new();
-    for plan in plans.iter().filter(|plan| plan.plan.recurrence.is_some()) {
-        if recurring.insert(plan.plan.id, plan).is_some() {
-            return Err(WorkspaceError::Parse(format!(
-                "recurring Plan {} appears more than once",
-                plan.plan.id
-            )));
-        }
-    }
-
-    let mut report = SyncReport::default();
-    for (occurrence_id, (plan_id, slot_key)) in occurrence_links(actions.values().copied()) {
-        let Some(action) = actions.get(&occurrence_id) else {
-            continue;
-        };
-        let Some(plan) = recurring.get(&plan_id) else {
-            continue;
-        };
-        let uid = plan
-            .plan
-            .external_id
-            .clone()
-            .unwrap_or_else(|| plan.plan.id.to_string());
-        let slot = parse_occurrence_key(&slot_key).ok_or_else(|| {
-            WorkspaceError::Parse(format!(
-                "materialized occurrence {occurrence_id} has invalid canonical slot {slot_key}"
-            ))
-        })?;
-        let calendar = render_occurrence(plan, &uid, slot);
-        // Stores written before occurrence schedule reconciliation did not stamp
-        // a base. The canonical original slot is a safe scheduled-at baseline:
-        // it distinguishes a peer move from an Action move without guessing by
-        // timestamps. New stamps persist both schedule bases explicitly.
-        let fallback_scheduled_base = Some(slot);
-        let scheduled_base = scheduled_bases
-            .get(&occurrence_id)
-            .or(Some(&fallback_scheduled_base));
-        let action_contexts = normalized_contexts(action.contexts.clone());
-        let (state, title, description, priority, contexts, completed_at) =
-            if plan.component_kind == PlanComponentKind::VTodo {
-                (
-                    reconcile(
-                        &action.state,
-                        state_bases.get(&occurrence_id),
-                        Some(&calendar.state),
-                    ),
-                    reconcile(
-                        &action.name,
-                        title_bases.get(&occurrence_id),
-                        Some(&calendar.name),
-                    ),
-                    reconcile(
-                        &action.description,
-                        description_bases.get(&occurrence_id),
-                        Some(&calendar.description),
-                    ),
-                    reconcile(
-                        &action.priority,
-                        priority_bases.get(&occurrence_id),
-                        Some(&calendar.priority),
-                    ),
-                    reconcile(
-                        &action_contexts,
-                        contexts_bases.get(&occurrence_id),
-                        Some(&normalized_contexts(calendar.contexts.clone())),
-                    ),
-                    calendar.completed_at.map(|completed| completed.at()),
-                )
-            } else {
-                (
-                    Reconcile::NoOp,
-                    Reconcile::NoOp,
-                    Reconcile::NoOp,
-                    Reconcile::NoOp,
-                    Reconcile::NoOp,
-                    None,
-                )
-            };
-        let entry = SyncEntry {
-            action_id: occurrence_id,
-            uid,
-            occurrence_key: Some(slot_key),
-            name: action.name.clone(),
-            scheduled_at: reconcile(
-                &planned_start(action.planned.as_ref()),
-                scheduled_base,
-                Some(&planned_start(calendar.planned.as_ref())),
-            ),
-            scheduled_end: reconcile(
-                &planned_end(action.planned.as_ref()),
-                end_bases.get(&occurrence_id),
-                Some(&planned_end(calendar.planned.as_ref())),
-            ),
-            state,
-            title,
-            description,
-            priority,
-            contexts,
-            calendar_completed_at: completed_at,
-        };
-        if !entry.is_noop() {
-            report.entries.push(entry);
-        }
-    }
-    Ok(report)
-}
-
 /// The ids of every materialized occurrence token **and its grafted subtree**.
 ///
 /// A token root is any action carrying an occurrence link (see
@@ -741,7 +611,6 @@ pub struct AppliedSync {
 struct PendingActionMirror {
     action_id: Uuid,
     uid: String,
-    occurrence_key: Option<String>,
     action: Action,
     fields: Vec<SyncField>,
 }
@@ -885,7 +754,6 @@ fn apply_report(
             mirrors.push(PendingActionMirror {
                 action_id: entry.action_id,
                 uid: entry.uid.clone(),
-                occurrence_key: entry.occurrence_key.clone(),
                 action: action_for_calendar,
                 fields: push_fields,
             });
@@ -1290,37 +1158,13 @@ pub fn prepare_sync(
             .get(&resource.location)
             .map(String::as_str)
             .or(resource.source.as_deref());
-        let rendered = if let Some(occurrence_key) = &mirror.occurrence_key {
-            render_occurrence_action(
-                source.ok_or_else(|| {
-                    WorkspaceError::Parse(format!(
-                        "recurring occurrence {} has no master resource",
-                        mirror.action_id
-                    ))
-                })?,
-                &mirror.uid,
-                occurrence_key,
-                &mirror.action,
-                resource.component_kind,
-                OccurrenceActionFields {
-                    scheduled_at: mirror.fields.contains(&SyncField::ScheduledAt),
-                    scheduled_end: mirror.fields.contains(&SyncField::ScheduledEnd),
-                    state: mirror.fields.contains(&SyncField::State),
-                    title: mirror.fields.contains(&SyncField::Title),
-                    description: mirror.fields.contains(&SyncField::Description),
-                    priority: mirror.fields.contains(&SyncField::Priority),
-                    contexts: mirror.fields.contains(&SyncField::Contexts),
-                },
-            )?
-        } else {
-            render_action_mirror(
-                source,
-                &mirror.uid,
-                &mirror.action,
-                &mirror.fields,
-                resource.component_kind,
-            )?
-        };
+        let rendered = render_action_mirror(
+            source,
+            &mirror.uid,
+            &mirror.action,
+            &mirror.fields,
+            resource.component_kind,
+        )?;
         rendered_mirrors.insert(resource.location.clone(), rendered);
     }
     for migration in codec_migrations {
@@ -2666,81 +2510,6 @@ mod tests {
             .unwrap()
             .entries
             .is_empty()
-        );
-    }
-
-    #[test]
-    fn recurring_occurrence_calendar_move_pulls_without_changing_identity() {
-        let slot = t(20);
-        let moved = t(22);
-        let uid = "series@example.com";
-        let key = canonical_occurrence_key(slot);
-        let source = format!(
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:Series\r\nDTSTART:{}\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nRECURRENCE-ID:{key}\r\nSUMMARY:Series\r\nDTSTART:{}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
-            slot.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ"),
-            moved.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ"),
-        );
-        let plan = parse_ics(&source, Path::new("series.ics"))
-            .unwrap()
-            .remove(0);
-        let occurrence_id = super::super::ics::occurrence_action_id(uid, &key);
-        let action = Action {
-            id: occurrence_id,
-            name: "Series".into(),
-            planned: with_planned_start(None, Some(slot)),
-            plan_id: Some(plan.plan.id),
-            external_occurrence_key: Some(key.clone()),
-            ..Default::default()
-        };
-        let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
-        store.stamp_scheduled_at(occurrence_id, Some(slot));
-
-        let report = plan_recurring_occurrence_sync(&model_with(action), &store, &[plan]).unwrap();
-        assert_eq!(report.entries.len(), 1);
-        assert_eq!(report.entries[0].action_id, occurrence_id);
-        assert_eq!(
-            report.entries[0].occurrence_key.as_deref(),
-            Some(key.as_str())
-        );
-        assert_eq!(
-            report.entries[0].scheduled_at,
-            Reconcile::TakeCalendar(Some(moved))
-        );
-    }
-
-    #[test]
-    fn recurring_occurrence_action_move_pushes_matching_slot() {
-        let slot = t(20);
-        let moved = t(23);
-        let uid = "series@example.com";
-        let key = canonical_occurrence_key(slot);
-        let source = format!(
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:Series\r\nDTSTART:{}\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
-            slot.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ"),
-        );
-        let plan = parse_ics(&source, Path::new("series.ics"))
-            .unwrap()
-            .remove(0);
-        let occurrence_id = super::super::ics::occurrence_action_id(uid, &key);
-        let action = Action {
-            id: occurrence_id,
-            name: "Series".into(),
-            planned: with_planned_start(None, Some(moved)),
-            plan_id: Some(plan.plan.id),
-            external_occurrence_key: Some(key.clone()),
-            ..Default::default()
-        };
-        let mut store = PlansSyncStore::new(Path::new("/tmp/plans"));
-        store.stamp_scheduled_at(occurrence_id, Some(slot));
-
-        let report = plan_recurring_occurrence_sync(&model_with(action), &store, &[plan]).unwrap();
-        assert_eq!(
-            report.entries[0].scheduled_at,
-            Reconcile::TakeAction(Some(moved))
-        );
-        assert_eq!(
-            report.entries[0].occurrence_key.as_deref(),
-            Some(key.as_str())
         );
     }
 

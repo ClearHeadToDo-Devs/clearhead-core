@@ -61,8 +61,7 @@ pub use calendar::reconcile::{
     AppliedSync, CalendarSyncPreparationInput, OutcomeKind, Reconcile, SyncActionResourceState,
     SyncCodecMigration, SyncConflictChoice, SyncConflictResolution, SyncEntry, SyncField,
     SyncImport, SyncLifecycleEntry, SyncLifecycleKind, SyncMirrorResourceState, SyncPlanTemplate,
-    SyncReport, SyncTally, plan_one_off_sync, plan_recurring_occurrence_sync, prepare_sync,
-    reconcile, sync_import_actions_file,
+    SyncReport, SyncTally, plan_one_off_sync, prepare_sync, reconcile, sync_import_actions_file,
 };
 pub use calendar::sync_store::{PlansSyncStore, decode_plans_sync_store, encode_plans_sync_store};
 pub use charter::{
