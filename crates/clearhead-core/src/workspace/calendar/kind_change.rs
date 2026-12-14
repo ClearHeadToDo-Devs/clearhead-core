@@ -44,6 +44,8 @@ impl fmt::Display for KindDirection {
 pub struct KindChange {
     /// The one-off Action, or the Habit, whose event changed kind.
     pub id: Uuid,
+    /// Its alias, so an answer can name it as other CLI references do.
+    pub alias: Option<String>,
     pub name: String,
     pub direction: KindDirection,
     pub location: ResourceLocation,
@@ -72,7 +74,7 @@ impl ReferenceEntity for KindChange {
     }
 
     fn reference_alias(&self) -> Option<&str> {
-        None
+        self.alias.as_deref()
     }
 }
 
@@ -101,6 +103,7 @@ pub(super) fn one_off_made_recurring(
         .unwrap_or_default();
     KindChange {
         id: action.id,
+        alias: action.alias.clone(),
         name: action.name.clone(),
         direction: KindDirection::OneOffToRecurring,
         location: location.clone(),
@@ -132,6 +135,7 @@ pub(super) fn habit_made_one_off(
     };
     KindChange {
         id: root.id,
+        alias: root.alias.clone(),
         name: root.name.clone(),
         direction: KindDirection::RecurringToOneOff,
         location: location.clone(),

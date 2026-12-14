@@ -361,6 +361,21 @@ fn reverting_a_one_off_made_recurring_restores_its_event_and_changes_nothing_her
 }
 
 #[test]
+fn an_answer_can_name_its_proposal_by_alias() {
+    let (env, path) = one_off_made_recurring();
+    let file = env.data_dir.join("charters/next.actions");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replacen("Dentist @", "Dentist =dentist @", 1)).unwrap();
+    env.command()
+        .args(["sync", "calendar", "--revert", "dentist"])
+        .assert()
+        .success();
+    let event = fs::read_to_string(&path).unwrap();
+    assert!(!event.contains("RRULE"), "{event}");
+    assert_idle(&env);
+}
+
+#[test]
 fn accept_all_accepts_every_one_off_made_recurring() {
     let (env, _) = one_off_made_recurring();
     let other = env.data_dir.join(format!("plans/next/{OTHER}.ics"));

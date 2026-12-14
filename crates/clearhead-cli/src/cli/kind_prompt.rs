@@ -148,6 +148,7 @@ mod tests {
     fn proposal(id: &str) -> KindChange {
         KindChange {
             id: id.parse().unwrap(),
+            alias: None,
             name: "Review".into(),
             direction: KindDirection::RecurringToOneOff,
             location: ResourceLocation::workspace(
