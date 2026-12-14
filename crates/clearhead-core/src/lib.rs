@@ -65,7 +65,6 @@ pub mod workspace;
 
 pub mod config;
 pub use config::{PlanComponentKind, WorkspaceConfig};
-pub use workspace::calendar::expand::render_occurrences;
 #[doc(inline)]
 pub use workspace::transaction::{TransactionOutcome, TransactionRequest};
 #[doc(inline)]
@@ -80,15 +79,15 @@ pub use workspace::{
     SyncConflictResolution, SyncField, SyncImport, SyncLifecycleEntry, SyncLifecycleKind,
     SyncMirrorResourceState, TrustedDocument, Workspace, WorkspaceInventory, WorkspacePath,
     WorkspacePathError, WorkspaceSnapshot, action_mirror_path, action_to_vtodo,
-    actions_to_icalendar, archive_charter_name, archive_charter_subtree, canonical_occurrence_key,
+    actions_to_icalendar, archive_charter_name, archive_charter_subtree,
     charter_collection_from_anchor, charter_plans_dir_relative, completed_actions_path,
     diff_actions, edit_charter_document, format, format_charter, format_trusted_source,
     has_terminal_archive_ancestor, implicit_charter, infer_charter_name, infer_parent_charter_name,
-    infer_plan_charter_name, infer_plan_parent, occurrence_action_id, parse_actions,
-    parse_actions_with_mode, parse_charter, parse_document, parse_tree, parse_trusted_document,
-    patch_action_list, plan_action_archive, plan_file_name, plan_one_off_sync, plan_output_path,
-    plan_to_vevent, plan_to_vtodo, plans_to_icalendar, plans_to_icalendar_with_component,
-    prepare_sync, reconcile, render_plan_resource_with_component, slugify,
+    infer_plan_charter_name, infer_plan_parent, parse_actions, parse_actions_with_mode,
+    parse_charter, parse_document, parse_tree, parse_trusted_document, patch_action_list,
+    plan_action_archive, plan_file_name, plan_one_off_sync, plan_output_path, plan_to_vevent,
+    plan_to_vtodo, plans_to_icalendar, plans_to_icalendar_with_component, prepare_sync, reconcile,
+    render_plan_resource_with_component, slugify,
 };
 
 pub mod domain;

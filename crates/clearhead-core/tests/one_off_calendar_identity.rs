@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use clearhead_core::domain::time::Planned;
-use clearhead_core::workspace::calendar::ics::{occurrence_action_id, parse_ics};
+use clearhead_core::workspace::calendar::ics::parse_ics;
 use clearhead_core::workspace::calendar::reconcile::{
     CalendarSyncPreparationInput, SyncActionResourceState, SyncReport, prepare_sync,
 };
@@ -15,7 +15,7 @@ use clearhead_core::{Action, Charter, MarkdownCharter};
 use uuid::Uuid;
 
 #[test]
-fn linked_one_off_resource_never_materializes_a_recurring_token() {
+fn an_agreeing_linked_one_off_leaves_its_actions_file_alone() {
     for component in ["VEVENT", "VTODO"] {
         let id = Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261a1").unwrap();
         let source = format!(
@@ -25,7 +25,6 @@ fn linked_one_off_resource_never_materializes_a_recurring_token() {
             .unwrap()
             .remove(0);
         let planned: Planned = "2027-01-05T09:00Z".parse().unwrap();
-        let copy_id = occurrence_action_id(&id.to_string(), "20270105T090000Z");
         let mut charter: MarkdownCharter = Charter {
             actions: vec![Action {
                 id,
@@ -76,10 +75,6 @@ fn linked_one_off_resource_never_materializes_a_recurring_token() {
                     "charters/next.actions",
                     "a linked one-off must not rewrite Actions: {}",
                     String::from_utf8_lossy(bytes)
-                );
-                assert!(
-                    !String::from_utf8_lossy(bytes).contains(&copy_id.to_string()),
-                    "a one-off must not create occurrence metadata or merge bases"
                 );
             }
         }

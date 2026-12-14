@@ -10,7 +10,6 @@
 //! - [`plans`] — discover `.ics` plan files under a plans root.
 //! - [`reconcile`] — the three-way (action / merge-base / `.ics`) sync decision.
 
-pub mod expand;
 pub mod habit_adoption;
 mod habit_fields;
 pub mod habit_occurrences;
@@ -23,11 +22,9 @@ pub mod plans;
 pub mod reconcile;
 pub mod sync_store;
 
-pub use expand::render_occurrences;
 pub use ics::{
-    ICSPlan, OccurrenceOverride, PlanActionProjection, PlanTaskFields, action_to_vtodo,
-    actions_to_icalendar, canonical_occurrence_key, occurrence_action_id, plan_to_vevent,
-    plan_to_vtodo, plans_to_icalendar, plans_to_icalendar_with_component,
+    ICSPlan, PlanActionProjection, PlanTaskFields, action_to_vtodo, actions_to_icalendar,
+    plan_to_vevent, plan_to_vtodo, plans_to_icalendar, plans_to_icalendar_with_component,
     render_plan_resource_with_component,
 };
 pub use plans::{

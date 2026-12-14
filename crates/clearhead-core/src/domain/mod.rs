@@ -483,7 +483,7 @@ impl Plan {
         let clean_recurrence = recurrence_str.strip_prefix("R:").unwrap_or(&recurrence_str);
 
         // Anchor expansion in UTC so occurrences are fixed absolute instants that
-        // round-trip exactly through `canonical_occurrence_key` (also UTC). Emitting
+        // round-trip exactly through canonical UTC slot keys. Emitting
         // the Local wall-clock with no zone would let `rrule` re-read it as floating
         // and hold the wall-clock constant across DST, drifting the instant by the
         // DST offset and breaking EXDATE/RECURRENCE-ID key agreement. This is lossless

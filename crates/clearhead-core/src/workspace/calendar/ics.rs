@@ -12,12 +12,12 @@ use crate::config::PlanComponentKind;
 use crate::domain::time::{planned_end, planned_start};
 use crate::domain::{Action, ActionState, Plan, Recurrence};
 use crate::workspace::store::WorkspaceError;
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Local, TimeZone, Utc};
 use icalendar::{
     Calendar, CalendarComponent, CalendarDateTime, Component, DatePerhapsTime, Event, EventLike,
     Property, Todo, TodoStatus,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use uuid::{Uuid, uuid};
 
@@ -39,12 +39,6 @@ pub struct ICSPlan {
     /// Observed wire codec. Mutation follows the resource being patched rather
     /// than assuming the workspace's current configured codec during migration.
     pub component_kind: PlanComponentKind,
-    /// Canonical keys of occurrence slots excluded from the series (`EXDATE`).
-    pub exdates: BTreeSet<String>,
-    /// Per-occurrence overrides (`RECURRENCE-ID` VTODOs), keyed by the same
-    /// canonical occurrence key as [`exdates`](Self::exdates) and the
-    /// occurrence UUIDv5 — see [`canonical_occurrence_key`].
-    pub overrides: BTreeMap<String, OccurrenceOverride>,
 }
 
 /// Interoperable Action fields exposed by the VTODO task-client profile.
@@ -56,51 +50,11 @@ pub struct PlanTaskFields {
     pub contexts: Option<Vec<String>>,
 }
 
-/// One materialized deviation of a recurring [`Plan`] occurrence: the renderable
-/// fields carried by a same-UID `RECURRENCE-ID` component.
-#[derive(Debug, Clone, PartialEq)]
-pub struct OccurrenceOverride {
-    pub scheduled_at: Option<DateTime<Local>>,
-    pub scheduled_end: Option<DateTime<Local>>,
-    pub state: Option<ActionState>,
-    pub completed_at: Option<DateTime<Local>>,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub priority: Option<u32>,
-    pub contexts: Option<Vec<String>>,
-}
-
-/// Namespace UUID for deriving deterministic Plan and occurrence identities.
+/// Namespace UUID for deriving deterministic Plan identities.
 const ICS_NAMESPACE: Uuid = uuid!("6ba7b810-9dad-11d1-80b4-00c04fd430c8");
 /// Derive the stable domain Plan ID for an iCalendar UID.
 pub fn plan_id_from_ics_uid(uid: &str) -> uuid::Uuid {
     Uuid::new_v5(&ICS_NAMESPACE, uid.as_bytes())
-}
-
-/// Derive a deterministic UUID for a generated action from its schedule identity and occurrence key.
-///
-/// Per the ICS schedule spec: UUID v5 from `(externalScheduleId, externalOccurrenceKey)`.
-/// Running expansion multiple times with the same inputs always yields the same UUID.
-pub fn occurrence_action_id(plan_uid: &str, occurrence_key: &str) -> uuid::Uuid {
-    let key = format!("{}:{}", plan_uid, occurrence_key);
-    uuid::Uuid::new_v5(&ICS_NAMESPACE, key.as_bytes())
-}
-
-/// Canonical, peer-stable key for one recurrence occurrence slot.
-///
-/// This is the single seam that occurrence identity ([`occurrence_action_id`])
-/// and every deviation lookup ([`ICSPlan::exdates`] / [`ICSPlan::overrides`])
-/// share, so a slot maps to one handle no matter which peer formed it. RFC 5545
-/// lets peers emit the same slot as UTC, TZID-local, or floating; collapsing to
-/// a single absolute-instant frame (UTC) makes the UTC and TZID forms agree.
-/// Floating values — which name no fixed instant — are the acknowledged edge.
-///
-/// Hashing the immutable *slot* (never the occurrence's mutable DUE) is the
-/// invariant: a reschedule must not mint a new identity.
-pub fn canonical_occurrence_key(slot: DateTime<Local>) -> String {
-    slot.with_timezone(&Utc)
-        .format("%Y%m%dT%H%M%SZ")
-        .to_string()
 }
 
 /// Observe event/task identities without requiring a legacy Plan-compatible
@@ -151,28 +105,12 @@ pub fn parse_ics(content: &str, logical_path: &Path) -> Result<Vec<ICSPlan>, Wor
         })
         .collect();
 
-    let mut plans = Vec::new();
-    for event in events
+    let mut plans: Vec<_> = events
         .iter()
         .copied()
         .filter(|event| event.property_value("RECURRENCE-ID").is_none())
-    {
-        let Some(mut ics_plan) = component_to_plan(event, logical_path, PlanComponentKind::VEvent)
-        else {
-            continue;
-        };
-        let master_uid = event.get_uid();
-        ics_plan.exdates = parse_exdates(event);
-        ics_plan.overrides = events
-            .iter()
-            .copied()
-            .filter(|other| {
-                other.property_value("RECURRENCE-ID").is_some() && other.get_uid() == master_uid
-            })
-            .filter_map(override_from_event)
-            .collect();
-        plans.push(ics_plan);
-    }
+        .filter_map(|event| component_to_plan(event, logical_path, PlanComponentKind::VEvent))
+        .collect();
 
     for todo in todos
         .iter()
@@ -191,16 +129,6 @@ pub fn parse_ics(content: &str, logical_path: &Path) -> Result<Vec<ICSPlan>, Wor
             priority: todo.get_priority().filter(|value| (1..=9).contains(value)),
             contexts: parse_categories(todo),
         });
-        let master_uid = todo.get_uid();
-        ics_plan.exdates = parse_exdates(todo);
-        ics_plan.overrides = todos
-            .iter()
-            .copied()
-            .filter(|other| {
-                other.property_value("RECURRENCE-ID").is_some() && other.get_uid() == master_uid
-            })
-            .filter_map(override_from_todo)
-            .collect();
         plans.push(ics_plan);
     }
 
@@ -290,8 +218,6 @@ fn component_to_plan<T: Component>(
         schedule_end: scheduled_end(component),
         task_fields: None,
         component_kind,
-        exdates: BTreeSet::new(),
-        overrides: BTreeMap::new(),
         plan: Plan {
             id: plan_id,
             name: summary.to_string(),
@@ -410,113 +336,6 @@ fn date_perhaps_time_to_local(value: DatePerhapsTime) -> Option<DateTime<Local>>
             .from_local_datetime(&naive_date.and_hms_opt(0, 0, 0)?)
             .earliest(),
     }
-}
-
-/// Parse one raw RFC 5545 date-time token into local time. Bare values use the
-/// normal UTC/floating/DATE rules; property-aware callers preserve `TZID`.
-fn parse_ics_datetime_token(token: &str) -> Option<DateTime<Local>> {
-    let token = token.trim();
-    if let Some(utc) = token.strip_suffix('Z') {
-        return NaiveDateTime::parse_from_str(utc, "%Y%m%dT%H%M%S")
-            .ok()
-            .map(|naive| Utc.from_utc_datetime(&naive).with_timezone(&Local));
-    }
-    if let Ok(naive) = NaiveDateTime::parse_from_str(token, "%Y%m%dT%H%M%S") {
-        return Local.from_local_datetime(&naive).earliest();
-    }
-    let date = NaiveDate::parse_from_str(token, "%Y%m%d").ok()?;
-    Local
-        .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
-        .earliest()
-}
-
-fn parse_ics_datetime_property(property: &Property, token: &str) -> Option<DateTime<Local>> {
-    if property.params().get("TZID").is_none() {
-        return parse_ics_datetime_token(token);
-    }
-    let mut start = Property::new("DTSTART", token.trim());
-    for parameter in property.params().values() {
-        start.add_parameter(parameter.key(), parameter.value());
-    }
-    let mut todo = Todo::new();
-    todo.append_property(start);
-    todo.get_start().and_then(date_perhaps_time_to_local)
-}
-
-/// Read a master's `EXDATE` slots as canonical occurrence keys. `EXDATE` may be
-/// a single comma-joined property or repeated; both are unioned.
-fn parse_exdates<T: Component>(component: &T) -> BTreeSet<String> {
-    let single = component.properties().get("EXDATE").into_iter();
-    let repeated = component
-        .multi_properties()
-        .get("EXDATE")
-        .into_iter()
-        .flatten();
-    single
-        .chain(repeated)
-        .flat_map(|property| {
-            property
-                .value()
-                .split(',')
-                .filter_map(|token| parse_ics_datetime_property(property, token))
-        })
-        .map(canonical_occurrence_key)
-        .collect()
-}
-
-/// Build one schedule-only occurrence override from a `RECURRENCE-ID` VEVENT.
-fn override_from_event(event: &Event) -> Option<(String, OccurrenceOverride)> {
-    let recurrence_id = event.properties().get("RECURRENCE-ID")?;
-    let slot = parse_ics_datetime_property(recurrence_id, recurrence_id.value())?;
-    let over = OccurrenceOverride {
-        scheduled_at: event.get_start().and_then(date_perhaps_time_to_local),
-        scheduled_end: scheduled_end(event),
-        state: None,
-        completed_at: None,
-        title: event.get_summary().map(str::to_string),
-        description: event
-            .get_description()
-            .filter(|value| !value.is_empty())
-            .map(str::to_string),
-        priority: None,
-        contexts: None,
-    };
-    Some((canonical_occurrence_key(slot), over))
-}
-
-/// Build one occurrence override from a `RECURRENCE-ID` VTODO. Returns `None`
-/// when the component carries no parseable `RECURRENCE-ID` — without a slot it
-/// cannot be keyed to an occurrence.
-fn override_from_todo(todo: &Todo) -> Option<(String, OccurrenceOverride)> {
-    let recurrence_id = todo.properties().get("RECURRENCE-ID")?;
-    let slot = parse_ics_datetime_property(recurrence_id, recurrence_id.value())?;
-    let over = OccurrenceOverride {
-        scheduled_at: todo.get_start().and_then(date_perhaps_time_to_local),
-        scheduled_end: scheduled_end(todo),
-        state: vtodo_state_if_present(todo),
-        completed_at: todo
-            .get_completed()
-            .map(|value| value.with_timezone(&Local)),
-        title: todo.get_summary().map(str::to_string),
-        description: todo
-            .get_description()
-            .filter(|value| !value.is_empty())
-            .map(str::to_string),
-        priority: todo.get_priority(),
-        contexts: parse_categories(todo),
-    };
-    Some((canonical_occurrence_key(slot), over))
-}
-
-/// Derive [`ActionState`] from a VTODO's status, honoring ClearHead's
-/// `X-CLEARHEAD-STATUS:blocked` extension and the percent-complete / `COMPLETED`
-/// fallbacks. Shared by standalone-action and occurrence-override parsing.
-fn vtodo_state_if_present(todo: &Todo) -> Option<ActionState> {
-    let has_state = todo.get_status().is_some()
-        || todo.get_percent_complete().is_some()
-        || todo.get_completed().is_some()
-        || todo.property_value("X-CLEARHEAD-STATUS").is_some();
-    has_state.then(|| vtodo_state(todo))
 }
 
 fn vtodo_state(todo: &Todo) -> ActionState {
@@ -977,86 +796,6 @@ mod tests {
     }
 
     #[test]
-    fn occurrence_action_id_is_deterministic() {
-        let uid = "weekly-review@example.com";
-        let occ = "2026-04-27T10:00:00+00:00";
-        let id1 = occurrence_action_id(uid, occ);
-        let id2 = occurrence_action_id(uid, occ);
-        assert_eq!(id1, id2, "same inputs must yield same UUID");
-
-        let other = occurrence_action_id(uid, "2026-05-04T10:00:00+00:00");
-        assert_ne!(id1, other, "different occurrence must yield different UUID");
-    }
-
-    #[test]
-    fn canonical_occurrence_key_collapses_to_one_utc_frame() {
-        // A UTC-emitted slot round-trips to its own compact UTC form: the frame
-        // every peer agrees on, independent of how the slot was written.
-        let slot = parse_ics_datetime_token("20260427T140000Z").unwrap();
-        assert_eq!(canonical_occurrence_key(slot), "20260427T140000Z");
-        // Two DateTime<Local> naming the same instant hash to the same key.
-        let same_instant = slot + chrono::Duration::hours(1) - chrono::Duration::hours(1);
-        assert_eq!(canonical_occurrence_key(same_instant), "20260427T140000Z");
-    }
-
-    #[test]
-    fn tzid_exdate_and_recurrence_id_share_the_canonical_instant() {
-        let source = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:tz@example.com\r\nSUMMARY:TZID\r\nDTSTART;TZID=America/New_York:20260420T100000\r\nRRULE:FREQ=WEEKLY\r\nEXDATE;TZID=America/New_York:20260427T100000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:tz@example.com\r\nRECURRENCE-ID;TZID=America/New_York:20260504T100000\r\nSUMMARY:Moved\r\nDTSTART;TZID=America/New_York:20260504T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let plan = parse_ics(source, Path::new("tz.ics")).unwrap().remove(0);
-        assert!(plan.exdates.contains("20260427T140000Z"));
-        assert!(plan.overrides.contains_key("20260504T140000Z"));
-        assert_eq!(
-            plan.overrides["20260504T140000Z"]
-                .scheduled_at
-                .unwrap()
-                .with_timezone(&Utc)
-                .format("%Y%m%dT%H%M%SZ")
-                .to_string(),
-            "20260504T160000Z"
-        );
-    }
-
-    #[test]
-    fn parse_ics_file_attaches_exdate_and_recurrence_overrides() {
-        let uid = "standup@example.com";
-        let f = write_ics(&format!(
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
-             BEGIN:VTODO\r\nUID:{uid}\r\nSUMMARY:Standup\r\n\
-             DTSTART:20260504T090000Z\r\nRRULE:FREQ=DAILY\r\n\
-             EXDATE:20260505T090000Z\r\nEND:VTODO\r\n\
-             BEGIN:VTODO\r\nUID:{uid}\r\nSUMMARY:Standup (moved)\r\n\
-             RECURRENCE-ID:20260506T090000Z\r\nDTSTART:20260506T110000Z\r\n\
-             STATUS:COMPLETED\r\nCOMPLETED:20260506T113000Z\r\nEND:VTODO\r\n\
-             END:VCALENDAR\r\n"
-        ));
-
-        let plans = parse_ics_file(f.path()).unwrap();
-        assert_eq!(
-            plans.len(),
-            1,
-            "the RECURRENCE-ID VTODO is a deviation, not a second plan"
-        );
-        let plan = &plans[0];
-
-        assert!(
-            plan.exdates.contains("20260505T090000Z"),
-            "EXDATE slot is stored as its canonical key: {:?}",
-            plan.exdates
-        );
-
-        let over = plan
-            .overrides
-            .get("20260506T090000Z")
-            .expect("override keyed by the canonical slot it replaces");
-        assert_eq!(over.state, Some(ActionState::Completed));
-        assert_eq!(over.title.as_deref(), Some("Standup (moved)"));
-        // The override's own DTSTART (11:00Z) is the moved time, distinct from
-        // the 09:00Z slot key — proving we hash the slot, not the new value.
-        assert_eq!(over.scheduled_at.unwrap().with_timezone(&Utc).hour(), 11);
-        assert!(over.completed_at.is_some());
-    }
-
-    #[test]
     fn parses_one_off_vevent_as_plan() {
         let f = write_ics(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n\
@@ -1124,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_recurring_vevent_with_rescheduled_override() {
+    fn a_recurring_vevent_and_its_override_parse_as_one_plan() {
         let f = write_ics(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n\
              UID:focus@example.com\r\nSUMMARY:Focus block\r\n\
@@ -1134,19 +873,8 @@ mod tests {
              DTEND:20260505T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
         );
         let plans = parse_ics_file(f.path()).unwrap();
-        assert_eq!(plans.len(), 1);
-        let override_ = plans[0].overrides.get("20260505T090000Z").unwrap();
-        assert_eq!(
-            override_.scheduled_at.unwrap().with_timezone(&Utc).hour(),
-            11
-        );
-        assert_eq!(
-            override_.scheduled_end.unwrap().with_timezone(&Utc).hour(),
-            12
-        );
-        // A schedule-only VEVENT override carries no task lifecycle at all;
-        // the occurrence inherits the master's state instead of defaulting.
-        assert!(override_.state.is_none());
+        assert_eq!(plans.len(), 1, "the override is not a second Plan");
+        assert!(plans[0].plan.recurrence.is_some());
     }
 
     // -------------------------------------------------------------------------
@@ -1410,7 +1138,6 @@ mod tests {
         let parsed = parse_ics(&rendered, Path::new("weekly.ics")).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].component_kind, PlanComponentKind::VEvent);
-        assert!(parsed[0].overrides.contains_key("20260817T143000Z"));
     }
 
     #[test]
