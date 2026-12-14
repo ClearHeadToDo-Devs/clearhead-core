@@ -2,12 +2,13 @@
 24 crates/clearhead-cli/src/cli/action.rs
 13 crates/clearhead-cli/src/cli/charter.rs
 5 crates/clearhead-cli/src/cli/debug.rs
+7 crates/clearhead-cli/src/cli/export.rs
 15 crates/clearhead-cli/src/cli/file.rs
 1 crates/clearhead-cli/src/cli/habits.rs
 13 crates/clearhead-cli/src/cli/mod.rs
 2 crates/clearhead-cli/src/cli/notes.rs
 4 crates/clearhead-cli/src/cli/orient.rs
-8 crates/clearhead-cli/src/cli/plan.rs
+1 crates/clearhead-cli/src/cli/plan.rs
 1 crates/clearhead-cli/src/cli/query.rs
 1 crates/clearhead-cli/src/cli/resolver.rs
 2 crates/clearhead-cli/src/cli/service.rs

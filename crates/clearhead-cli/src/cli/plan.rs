@@ -1,14 +1,11 @@
 use anyhow::Context;
 use chrono::{DateTime, Local};
-use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use tracing::{debug, info};
 
 use crate::argparser;
-use crate::cli::{
-    CommandContext, load_file_for_read, parse_content_for_read, read_input, try_emit,
-};
+use crate::cli::{CommandContext, try_emit};
 use clearhead_cli::telemetry::TelemetryEvent;
 
 /// Find the index at which to insert a child action so it appears immediately
@@ -711,77 +708,6 @@ pub fn import_plans(
         );
     }
 
-    Ok(())
-}
-
-pub fn export_plans(
-    ctx: &CommandContext,
-    reference: &Option<String>,
-    output: &Option<std::path::PathBuf>,
-    open_only: bool,
-    recursive: bool,
-) -> anyhow::Result<()> {
-    use crate::environment_reader::resolve_file_path;
-    use clearhead_core::reference::{
-        ReferenceOptions, ReferenceTarget, filter_model_for_action, filter_model_for_charter,
-        filter_model_for_plan, resolve_reference,
-    };
-
-    debug!(reference = ?reference, output = ?output, open_only = open_only, recursive = recursive, "Executing Export Plans");
-
-    let model = if let Some(reference) = reference {
-        if reference == "-" {
-            let content = read_input(None)?;
-            let actions = parse_content_for_read(&content, "stdin", "export plans")?;
-            let charter = clearhead_core::workspace::actions::convert::from_actions_with_charter(
-                &actions,
-                "stdin".to_string(),
-            );
-            clearhead_core::DomainModel {
-                objectives: vec![],
-                charters: vec![charter],
-            }
-        } else if reference.ends_with(".actions") {
-            let resolved = resolve_file_path(reference, &ctx.data_dir);
-            let actions = load_file_for_read(
-                &ctx.workspace_for_file(&resolved),
-                &resolved,
-                "export plans",
-            )?;
-            let relative = resolved.strip_prefix(&ctx.data_dir).unwrap_or(&resolved);
-            let charter_name = clearhead_core::infer_charter_name(relative)
-                .unwrap_or_else(|| "unknown".to_string());
-            let charter = clearhead_core::workspace::actions::convert::from_actions_with_charter(
-                &actions,
-                charter_name,
-            );
-
-            clearhead_core::DomainModel {
-                objectives: vec![],
-                charters: vec![charter],
-            }
-        } else {
-            let model = ctx.load_model()?;
-            let target = resolve_reference(&model, reference, &ReferenceOptions::default())?;
-            match target {
-                ReferenceTarget::Charter(id) => filter_model_for_charter(&model, id, recursive),
-                ReferenceTarget::Plan(id) => filter_model_for_plan(&model, id),
-                ReferenceTarget::Action(id) => filter_model_for_action(&model, id),
-            }
-        }
-    } else {
-        ctx.load_model()?
-    };
-
-    let icalendar =
-        clearhead_cli::format_as_icalendar(&model, open_only).map_err(|e| anyhow::anyhow!(e))?;
-
-    if let Some(output_path) = output {
-        info!(output_path = %output_path.display(), "Writing iCalendar export to file");
-        fs::write(output_path, icalendar).context("Failed to write to file")?;
-    } else {
-        println!("{}", icalendar);
-    }
     Ok(())
 }
 

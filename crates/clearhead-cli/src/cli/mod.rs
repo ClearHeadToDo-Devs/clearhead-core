@@ -1037,7 +1037,7 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
                 output,
                 open_only,
                 recursive,
-            } => plan::export_plans(ctx, reference, output, *open_only, *recursive),
+            } => export::plans(ctx, reference, output, *open_only, *recursive),
             argparser::ExportTarget::Workspace { format, output } => {
                 export::workspace(ctx, *format, output.as_deref())
             }
