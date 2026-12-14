@@ -14,22 +14,6 @@ a bare argument is an alias or alias path, even when it is all hex. Quote the # 
 since # starts a shell comment: clearhead show action '#01951111'. Scripts should prefer \
 urn:uuid:<uuid>, which needs no quotes. Matching titles or names is a search, not a reference.";
 
-/// CLI-specific table column filtering options (for use with clap arg parsing)
-#[derive(Args, Clone, Default, Debug, PartialEq)]
-pub struct CliTableOptions {
-    /// Only show these columns (comma-separated: name,state,priority)
-    #[arg(long, value_delimiter = ',')]
-    pub columns: Option<Vec<String>>,
-
-    /// Hide these columns (comma-separated)
-    #[arg(long, value_delimiter = ',')]
-    pub hide_columns: Option<Vec<String>>,
-
-    /// List all available column names and descriptions
-    #[arg(long)]
-    pub list_columns: bool,
-}
-
 /// Charter state values for CLI
 #[derive(Clone, Copy, ValueEnum, Debug)]
 pub enum CharterStateArg {
@@ -219,12 +203,6 @@ pub enum Verb {
         target: ExportTarget,
     },
 
-    /// Import external formats into canonical workspace storage
-    Import {
-        #[command(subcommand)]
-        target: ImportTarget,
-    },
-
     /// Cancel an item (sets state to Cancelled without deleting)
     Cancel {
         #[command(subcommand)]
@@ -354,34 +332,6 @@ pub enum CompleteKind {
 
 #[derive(Subcommand)]
 pub enum ReadTarget {
-    /// Read and display plans (workspace-wide by default)
-    Plans {
-        /// Output mode: table forces table, jsonld emits JSON-LD, ids prints one UUID per line.
-        /// Default: table in a terminal, native .ics format when piped.
-        #[arg(short, long, value_enum)]
-        format: Option<OutputMode>,
-
-        /// Filter plans by charter: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title
-        #[arg(long, conflicts_with_all = ["file", "stdio"])]
-        charter: Option<String>,
-
-        /// Include plans from sub-charters recursively (requires --charter)
-        #[arg(long, requires = "charter")]
-        recursive: bool,
-
-        /// Read from a specific file instead of workspace
-        #[arg(long, conflicts_with_all = ["charter", "stdio"])]
-        file: Option<PathBuf>,
-
-        /// Read from standard input instead of workspace
-        #[arg(long, conflicts_with_all = ["file", "charter"])]
-        stdio: bool,
-
-        /// Table column filtering options
-        #[command(flatten)]
-        table_options: CliTableOptions,
-    },
-
     /// List all discovered charters
     Charters {
         /// Output mode: table forces table, jsonld emits JSON-LD, ids prints one UUID per line.
@@ -475,24 +425,6 @@ pub struct JotOptions {
 
 #[derive(Subcommand)]
 pub enum ShowTarget {
-    /// Show details of a specific plan
-    Plan {
-        /// The plan: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or name
-        query: String,
-
-        /// File containing the plan. If not provided, uses the default file
-        #[arg(short, long)]
-        file: Option<PathBuf>,
-
-        /// Output mode: table forces table, jsonld emits JSON-LD, ids prints one UUID per line.
-        #[arg(short = 'F', long, value_enum)]
-        format: Option<OutputMode>,
-
-        /// Table column filtering options
-        #[command(flatten)]
-        table_options: CliTableOptions,
-    },
-
     /// Show details of a specific action
     Action {
         /// The action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
@@ -698,20 +630,6 @@ pub enum UpdateTarget {
 
 #[derive(Subcommand)]
 pub enum CompleteTarget {
-    /// Deprecated: plans are schedules; complete actions instead
-    Plan {
-        /// The plan: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or name
-        query: String,
-
-        /// .ics file containing the plan
-        #[arg(short, long)]
-        file: Option<PathBuf>,
-
-        /// Preview what would be completed without writing
-        #[arg(long)]
-        dry_run: bool,
-    },
-
     /// Complete one active action in place; report open descendants without moving lines
     Action {
         /// The action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
@@ -737,20 +655,6 @@ pub enum CompleteTarget {
 
 #[derive(Subcommand)]
 pub enum DeleteTarget {
-    /// Delete a recurring schedule Plan resource
-    Plan {
-        /// Plan to delete: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or name
-        query: String,
-
-        /// .ics file containing the plan. If not provided, searches the workspace
-        #[arg(short, long)]
-        file: Option<PathBuf>,
-
-        /// Preview what would be deleted without writing
-        #[arg(long)]
-        dry_run: bool,
-    },
-
     /// Delete an action from the workspace
     Action {
         /// Action to delete: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name
@@ -962,23 +866,6 @@ pub enum ArchiveTarget {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Explain that externally-owned schedules are not archived.
-    ///
-    /// Use `delete plan` for an explicit schedule deletion and manage generated
-    /// actions through their own lifecycle verbs.
-    Plans {
-        /// Domain path to scope: "health", "health/exercise", etc.
-        scope: Option<String>,
-
-        /// Escape hatch: explicit .ics file path for out-of-workspace use.
-        #[arg(long, conflicts_with = "scope")]
-        file: Option<PathBuf>,
-
-        /// Dry run
-        #[arg(long)]
-        dry_run: bool,
-    },
-
     /// Move fully closed root trees and sidecars to `.completed.actions`; ineligible trees stay. Workspace-wide by default.
     Actions {
         /// Domain path to scope: "health", "health/exercise", etc. Workspace-wide if omitted.
@@ -1213,27 +1100,6 @@ pub enum RdfExportFormat {
     Jsonld,
     /// Turtle — graph-only: emits the triples, drops the graph label
     Turtle,
-}
-
-#[derive(Subcommand)]
-pub enum ImportTarget {
-    /// Import recurring VEVENT/VTODO Plan resources into vdir storage
-    Plans {
-        /// Source .ics file containing recurring VEVENTs or VTODOs
-        source: PathBuf,
-
-        /// Target charter ('#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title). Defaults to source filename stem.
-        #[arg(long)]
-        charter: Option<String>,
-
-        /// Overwrite existing plan files when the imported component UID already exists.
-        #[arg(long)]
-        overwrite: bool,
-
-        /// Preview what would be imported without writing
-        #[arg(long)]
-        dry_run: bool,
-    },
 }
 
 // =============================================================================

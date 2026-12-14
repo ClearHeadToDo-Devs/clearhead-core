@@ -217,10 +217,10 @@ vdirsyncer sync clearhead
 
 Do not assume that "remote wins" or "local wins" is safe when both sides already contain data. Back up both sides, choose the intended source explicitly, and reset only the dedicated ClearHead collections before seeding.
 
-After seeding, verify that every recurring Plan is still readable:
+After seeding, check that ClearHead still reads every series and one-off. A dry-run sync parses each resource and should propose no changes:
 
 ```sh
-clearhead read plans
+clearhead sync calendar --dry-run
 ```
 
 ## Prove the loop manually

@@ -113,19 +113,21 @@ fn doctor_fix_previews_then_removes_an_unowned_calendar_collection() {
 #[test]
 fn test_workspace_read_succeeds_when_empty() {
     let env = TestEnv::new();
-    env.command().arg("read").arg("plans").assert().success();
+    env.command().arg("read").arg("actions").assert().success();
 }
 
 #[test]
 fn test_helpful_error_on_missing_specific_file() {
     let env = TestEnv::new();
     env.command()
-        .arg("read")
-        .arg("plans")
-        .arg("--file")
-        .arg("nonexistent.ics")
+        .arg("lint")
+        .arg("file")
+        .arg("nonexistent.actions")
         .assert()
-        .failure();
+        .failure()
+        .stderr(predicate::str::contains(
+            "Failed to read file 'nonexistent.actions'",
+        ));
 }
 
 #[test]
@@ -209,7 +211,7 @@ fn test_error_on_malformed_config() {
     env.write_actions("inbox.actions", "[ ] Task");
     env.command()
         .arg("read")
-        .arg("plans")
+        .arg("actions")
         .assert()
         .failure()
         .stderr(predicate::str::contains("Failed to load config"));
@@ -221,7 +223,7 @@ fn test_error_on_invalid_format_in_config() {
     env.write_config(r#"{"cli_format": "invalid_format"}"#);
     env.write_actions("inbox.actions", "[ ] Task");
     // Falls back to default format — still succeeds
-    env.command().arg("read").arg("plans").assert().success();
+    env.command().arg("read").arg("actions").assert().success();
 }
 
 #[test]
@@ -230,7 +232,7 @@ fn test_invalid_cli_format_argument() {
     env.write_actions("inbox.actions", "[ ] Task");
     env.command()
         .arg("read")
-        .arg("plans")
+        .arg("actions")
         .arg("--format")
         .arg("invalid")
         .assert()
@@ -241,7 +243,7 @@ fn test_invalid_cli_format_argument() {
 #[test]
 fn test_read_empty_workspace() {
     let env = TestEnv::new();
-    env.command().arg("read").arg("plans").assert().success();
+    env.command().arg("read").arg("actions").assert().success();
 }
 
 #[test]

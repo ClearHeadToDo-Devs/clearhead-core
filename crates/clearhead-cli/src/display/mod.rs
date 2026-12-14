@@ -9,7 +9,7 @@
 pub mod detail;
 pub mod tree;
 
-pub use detail::{render_action_detail, render_charter_detail, render_plan_detail};
+pub use detail::{render_action_detail, render_charter_detail};
 pub use tree::{render_charter_tree, render_domain_tree};
 
 use std::collections::HashMap;

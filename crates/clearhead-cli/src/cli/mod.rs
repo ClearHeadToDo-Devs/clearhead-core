@@ -10,7 +10,6 @@ pub mod locate;
 mod merge;
 pub mod notes;
 pub mod orient;
-pub mod plan;
 pub mod query;
 pub mod resolver;
 pub mod service;
@@ -282,15 +281,6 @@ impl CommandContext {
     /// Load the primary workspace's charters.
     pub fn load_charters(&self) -> anyhow::Result<Vec<clearhead_core::MarkdownCharter>> {
         Ok(clearhead_cli::filesystem::load_workspace(&self.data_dir)?)
-    }
-
-    /// Discover the primary workspace's plan `.ics` entries.
-    pub fn collect_plan_files(
-        &self,
-    ) -> anyhow::Result<Vec<clearhead_cli::filesystem::CalendarResource>> {
-        Ok(clearhead_cli::filesystem::read_calendar_resources(
-            &self.data_dir,
-        )?)
     }
 
     /// The primary workspace's `plans_root`.
@@ -749,22 +739,6 @@ fn run_command(cli: &argparser::Cli) -> anyhow::Result<()> {
 fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
     match &cli.command {
         Verb::Read { target } => match target {
-            argparser::ReadTarget::Plans {
-                format,
-                charter,
-                recursive,
-                file,
-                stdio,
-                table_options,
-            } => plan::read_plans(
-                ctx,
-                format,
-                charter,
-                *recursive,
-                file,
-                *stdio,
-                table_options,
-            ),
             argparser::ReadTarget::Charters {
                 format,
                 explicit_only,
@@ -789,12 +763,6 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
             ),
         },
         Verb::Show { target } => match target {
-            argparser::ShowTarget::Plan {
-                query,
-                file,
-                format,
-                table_options,
-            } => plan::show_plan(ctx, query, file, format, table_options),
             argparser::ShowTarget::Action { query, file, json } => {
                 action::show_action(ctx, query, file, *json)
             }
@@ -882,11 +850,6 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
             } => charter::update_charter(ctx, query, state, title, alias, *dry_run),
         },
         Verb::Complete { target } => match target {
-            argparser::CompleteTarget::Plan {
-                query,
-                file,
-                dry_run,
-            } => plan::complete_plan(ctx, query, file, *dry_run),
             argparser::CompleteTarget::Action {
                 query,
                 charter,
@@ -896,11 +859,6 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
             } => action::complete_action(ctx, query, charter, file, *cascade, *dry_run),
         },
         Verb::Delete { target } => match target {
-            argparser::DeleteTarget::Plan {
-                query,
-                file,
-                dry_run,
-            } => plan::delete_plan(ctx, query, file, *dry_run),
             argparser::DeleteTarget::Action {
                 query,
                 charter,
@@ -996,11 +954,6 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
                 clearhead_core::workspace::action_lifecycle::MoveMode::default(),
                 *dry_run,
             ),
-            argparser::ArchiveTarget::Plans {
-                scope,
-                file,
-                dry_run,
-            } => plan::archive_plans(ctx, scope, file, *dry_run),
             argparser::ArchiveTarget::Actions {
                 scope,
                 file,
@@ -1024,14 +977,6 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
             argparser::ExportTarget::Workspace { format, output } => {
                 export::workspace(ctx, *format, output.as_deref())
             }
-        },
-        Verb::Import { target } => match target {
-            argparser::ImportTarget::Plans {
-                source,
-                charter,
-                overwrite,
-                dry_run,
-            } => plan::import_plans(ctx, source, charter, *overwrite, *dry_run),
         },
         Verb::Start { target } => match target {
             argparser::StartTarget::Lsp => service::start_lsp(),

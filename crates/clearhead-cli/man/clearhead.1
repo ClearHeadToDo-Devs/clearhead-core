@@ -20,10 +20,10 @@ clearhead \- plaintext action management: read, write, query, and archive .actio
 [\fIarguments\fR]
 .PP
 .B clearhead
-\fBread\fR \fBactions\fR|\fBplans\fR|\fBcharters\fR [\fIoptions\fR]
+\fBread\fR \fBactions\fR|\fBcharters\fR [\fIoptions\fR]
 .br
 .B clearhead
-\fBshow\fR \fBaction\fR|\fBplan\fR|\fBcharter\fR \fIquery\fR
+\fBshow\fR \fBaction\fR|\fBcharter\fR \fIquery\fR
 .br
 .B clearhead
 \fBadd\fR \fBaction\fR|\fBcharter\fR \fIname\fR [\fIoptions\fR]
@@ -38,7 +38,7 @@ clearhead \- plaintext action management: read, write, query, and archive .actio
 \fBcancel\fR \fBaction\fR \fIquery\fR
 .br
 .B clearhead
-\fBdelete\fR \fBaction\fR|\fBplan\fR \fIquery\fR
+\fBdelete\fR \fBaction\fR \fIquery\fR
 .br
 .B clearhead
 \fBarchive\fR \fBactions\fR|\fBcharter\fR [\fIoptions\fR]
@@ -155,35 +155,6 @@ Exclude Completed and Cancelled actions.
 .TP
 \fB\-\-file\fR \fIpath\fR
 Read from an explicit \fB.actions\fR file instead of the workspace.
-.TP
-\fB\-\-columns\fR \fIcols\fR
-Show only these columns (comma-separated: \fBname,state,priority\fR).
-.TP
-\fB\-\-hide\-columns\fR \fIcols\fR
-Hide these columns.
-.TP
-\fB\-\-list\-columns\fR
-List all available column names and exit.
-.RE
-.PP
-.B clearhead read plans
-[\fB\-\-format\fR \fIfmt\fR]
-[\fB\-\-charter\fR \fIname\fR]
-[\fB\-\-recursive\fR]
-[\fB\-\-file\fR \fIpath\fR]
-[\fB\-\-stdio\fR]
-.PP
-List recurring schedule Plans (\fB.ics\fR VEVENT/VTODO resources) across the workspace or scoped to a charter.
-.RS 4
-.TP
-\fB\-\-charter\fR \fIname\fR
-Scope to one charter's \fBplans/\fR directory.
-.TP
-\fB\-\-recursive\fR
-Include sub-charter plans (requires \fB\-\-charter\fR).
-.TP
-\fB\-\-stdio\fR
-Read from standard input.
 .RE
 .PP
 .B clearhead read charters
@@ -210,13 +181,6 @@ canonical RDF dataset. For example, run
 .PP
 Print all fields of a single action identified by \fIquery\fR.
 Searches open actions first, then \fB.completed.actions\fR.
-.PP
-.B clearhead show plan
-\fIquery\fR
-[\fB\-\-file\fR \fIpath\fR]
-[\fB\-F\fR \fIfmt\fR]
-.PP
-Print all fields of a single recurring Plan.
 .PP
 .B clearhead show charter
 \fIquery\fR
@@ -398,13 +362,6 @@ acts on one line, not a subtree. Update refuses closed active lines too.
 Permanently remove an action from the workspace.
 Searches open actions first, then \fB.completed.actions\fR.
 This is destructive; prefer \fBcancel\fR for audit-trail preservation.
-.PP
-.B clearhead delete plan
-\fIquery\fR
-[\fB\-\-file\fR \fIpath\fR]
-[\fB\-\-dry\-run\fR]
-.PP
-Remove a recurring Plan resource from the workspace.
 .\" --------------------------------------------------------------------
 .SS "Lifecycle result output"
 When piped, complete, cancel and reopen action commits emit a flat verb outcome.
@@ -611,29 +568,6 @@ Exclude Completed and Cancelled items.
 .TP
 \fB\-\-recursive\fR
 Include sub-charter plans (requires \fIreference\fR).
-.RE
-.\" --------------------------------------------------------------------
-.SS "import \(em ingest external formats"
-.PP
-.B clearhead import plans
-\fIsource\fR
-[\fB\-\-charter\fR \fIname\fR]
-[\fB\-\-overwrite\fR]
-[\fB\-\-dry\-run\fR]
-.PP
-Import recurring VEVENT/VTODO schedules and write individual configured-codec resources
-inside the target charter's \fBplans/\fR vdir.
-.RS 4
-.TP
-\fIsource\fR
-\fB.ics\fR file to import (e.g. a Google Calendar export).
-.TP
-\fB\-\-charter\fR \fIname\fR
-Target charter.
-Defaults to the source filename stem.
-.TP
-\fB\-\-overwrite\fR
-Replace existing \fI<UID>.ics\fR files when a UID collision occurs.
 .RE
 .\" --------------------------------------------------------------------
 .SS "query \(em evaluate the workspace projection"

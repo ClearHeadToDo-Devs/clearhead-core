@@ -56,15 +56,6 @@ impl TestEnv {
         fs::write(path, content).expect("Failed to write actions file");
     }
 
-    pub fn write_ics(&self, filename: &str, summaries: &[&str]) {
-        let content = Self::ics_content(summaries);
-        let path = self.data_dir.join("charters").join(filename);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("Failed to create ics parent dir");
-        }
-        fs::write(path, content).expect("Failed to write ics file");
-    }
-
     pub fn write_plan_ics(&self, charter_slug: &str, filename: &str, summaries: &[&str]) {
         let content = Self::ics_content(summaries);
         let path = self

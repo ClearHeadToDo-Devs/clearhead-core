@@ -4,7 +4,7 @@
 //! TTY output. Callers are responsible for TTY detection; when piped, emit
 //! JSON-LD instead.
 
-use clearhead_core::domain::{Action, ActionState, Charter, Plan};
+use clearhead_core::domain::{Action, ActionState, Charter};
 
 use super::action_state_str;
 
@@ -58,31 +58,6 @@ pub fn render_action_detail(action: &Action) -> String {
     out.push_str(&kv_block(&rows));
 
     if let Some(desc) = &action.description {
-        out.push('\n');
-        out.push_str(&indent_block("description", desc));
-    }
-
-    out
-}
-
-pub fn render_plan_detail(plan: &Plan, charter_name: &str) -> String {
-    let mut rows: Vec<(&str, String)> = vec![
-        ("charter", charter_name.to_string()),
-        ("id", plan.id.to_string()),
-    ];
-
-    opt_dt(&mut rows, "dtstart", plan.dtstart);
-    if let Some(r) = &plan.recurrence {
-        rows.push(("recurrence", r.frequency.to_lowercase()));
-    }
-    opt(&mut rows, "template", plan.template_name.as_deref());
-    opt(&mut rows, "uid", plan.external_id.as_deref());
-
-    let mut out = title_block(&plan.name);
-    out.push('\n');
-    out.push_str(&kv_block(&rows));
-
-    if let Some(desc) = &plan.description {
         out.push('\n');
         out.push_str(&indent_block("description", desc));
     }

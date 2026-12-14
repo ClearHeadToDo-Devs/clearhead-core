@@ -7,12 +7,12 @@ use chrono::Local;
 use uuid::Uuid;
 
 use clearhead_core::PlanComponentKind;
+use clearhead_core::action_mirror_path;
 use clearhead_core::domain::{ActionState, DomainModel};
 use clearhead_core::workspace::calendar::habit_adoption::{PlanResourceState, adopt_series};
 use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
     ICSPlan, PlanActionProjection, calendar_component_uids, parse_ics,
-    render_plan_resource_with_component,
 };
 use clearhead_core::workspace::calendar::plans::{
     infer_plan_charter_name_for_workspace, infer_plan_parent_for_workspace,
@@ -25,11 +25,10 @@ use clearhead_core::workspace::calendar::reconcile::{
 };
 use clearhead_core::workspace::calendar::sync_store::{PlansSyncStore, decode_plans_sync_store};
 use clearhead_core::workspace::resource::{
-    Effect, EffectBatch, ExpectedResource, MountInventory, ReadPlan, ResourceLocation,
+    EffectBatch, ExpectedResource, MountInventory, ReadPlan, ResourceLocation,
     ResourcePrecondition, ResourceRevision, WorkspaceMounts, WorkspacePath,
 };
 use clearhead_core::workspace::{WorkspaceError, parse_sidecar, sidecar_path};
-use clearhead_core::{Plan, action_mirror_path};
 
 use crate::filesystem::mounts::NativeWorkspaceMounts;
 
@@ -963,74 +962,6 @@ pub fn write_collection_displaynames(workspace_root: &Path) -> Result<usize, Wor
         refreshed += 1;
     }
     Ok(refreshed)
-}
-
-/// Write one Plan through the mounted, stale-guarded native effect boundary.
-pub fn write_plan_file(
-    workspace_root: &Path,
-    path: &Path,
-    plan: &Plan,
-    component_kind: PlanComponentKind,
-) -> Result<(), WorkspaceError> {
-    let (mounts, location, target) = mutation_target(workspace_root, path)?;
-    let (source, expected) = match std::fs::read(&target) {
-        Ok(bytes) => {
-            let source = std::str::from_utf8(&bytes)
-                .map_err(|error| WorkspaceError::Parse(error.to_string()))?
-                .to_owned();
-            (
-                Some(source),
-                ExpectedResource::Revision(crate::filesystem::mounts::content_revision(&bytes)),
-            )
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            (None, ExpectedResource::Missing)
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let rendered = render_plan_resource_with_component(source.as_deref(), plan, component_kind)?;
-    let effects = EffectBatch::new(
-        vec![Effect::Write {
-            path: location.clone(),
-            bytes: rendered.into_bytes(),
-        }],
-        vec![ResourcePrecondition {
-            path: location,
-            expected,
-        }],
-    )
-    .map_err(|error| WorkspaceError::Actions(error.to_string()))?;
-    crate::filesystem::validate_preconditions(&mounts, effects.preconditions())?;
-    crate::filesystem::execute_effects(&mounts, effects.effects())
-}
-
-/// Delete one explicitly selected Plan resource through durable removal.
-pub fn delete_plan_file(workspace_root: &Path, path: &Path) -> Result<(), WorkspaceError> {
-    let (mounts, location, target) = mutation_target(workspace_root, path)?;
-    let bytes = std::fs::read(&target)?;
-    let effects = EffectBatch::new(
-        vec![Effect::Remove {
-            path: location.clone(),
-        }],
-        vec![ResourcePrecondition {
-            path: location,
-            expected: ExpectedResource::Revision(crate::filesystem::mounts::content_revision(
-                &bytes,
-            )),
-        }],
-    )
-    .map_err(|error| WorkspaceError::Actions(error.to_string()))?;
-    crate::filesystem::validate_preconditions(&mounts, effects.preconditions())?;
-    crate::filesystem::execute_effects(&mounts, effects.effects())
-}
-
-/// Read and parse one explicitly named calendar file.
-///
-/// This is the loose `--file` lane: the caller's path is preserved and no vdir
-/// hierarchy is inferred or imposed.
-pub fn read_ics_file(path: &Path) -> Result<Vec<ICSPlan>, WorkspaceError> {
-    let content = std::fs::read_to_string(path)?;
-    parse_ics(&content, path)
 }
 
 /// Native location of the machine-local plans merge-base store.
