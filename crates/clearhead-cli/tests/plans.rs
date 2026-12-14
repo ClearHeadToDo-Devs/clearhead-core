@@ -30,6 +30,18 @@ fn write_plans_sync_store_for(env: &TestEnv, action_ids: &[&str], scheduled_at: 
     );
 }
 
+/// A daily recurring VEVENT whose first slot arrived a minute ago, written
+/// straight into the plans vdir the way a calendar client would leave it.
+fn daily_series_ics(uid: &str, summary: &str, description: Option<&str>) -> String {
+    let anchor = (chrono::Utc::now() - chrono::Duration::minutes(1)).format("%Y%m%dT%H%M%SZ");
+    let description = description
+        .map(|text| format!("DESCRIPTION:{text}\r\n"))
+        .unwrap_or_default();
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:{anchor}\r\n{description}DTSTART:{anchor}\r\nRRULE:FREQ=DAILY\r\nSUMMARY:{summary}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
 #[test]
 fn fresh_init_charter_calendar_sync_stamps_into_the_real_charter() {
     let env = TestEnv::new();
@@ -64,21 +76,19 @@ fn fresh_init_charter_calendar_sync_stamps_into_the_real_charter() {
     )
     .unwrap();
 
-    let anchor = (Local::now() - chrono::Duration::minutes(1)).to_rfc3339();
-    env.command()
-        .args([
-            "add",
-            "plan",
+    let series = env
+        .work_dir
+        .join(".clearhead/plans/dogfood/019f0000-0000-7000-8000-0000000000d1.ics");
+    fs::create_dir_all(series.parent().unwrap()).unwrap();
+    fs::write(
+        &series,
+        daily_series_ics(
+            "019f0000-0000-7000-8000-0000000000d1",
             "Dogfood recurring check",
-            "--charter",
-            "dogfood",
-            "--scheduled-at",
-            &anchor,
-            "--rrule",
-            "FREQ=DAILY",
-        ])
-        .assert()
-        .success();
+            None,
+        ),
+    )
+    .unwrap();
 
     // The recurring event becomes a Habit; catch-up stamps its arrived slot.
     env.command()
@@ -118,23 +128,14 @@ fn fresh_init_charter_calendar_sync_stamps_into_the_real_charter() {
 fn a_calendar_series_with_an_invalid_template_generates_nothing_until_fixed() {
     let env = TestEnv::new();
     env.write_actions("review.actions", "");
-    let anchor = (Local::now() - chrono::Duration::minutes(1)).to_rfc3339();
-    env.command()
-        .args([
-            "add",
-            "plan",
+    env.write_text(
+        "plans/review/019f0000-0000-7000-8000-0000000000d2.ics",
+        &daily_series_ics(
+            "019f0000-0000-7000-8000-0000000000d2",
             "Recurring review",
-            "--charter",
-            "review",
-            "--scheduled-at",
-            &anchor,
-            "--rrule",
-            "FREQ=DAILY",
-            "--template",
-            "named",
-        ])
-        .assert()
-        .success();
+            Some("template: named"),
+        ),
+    );
     env.command().args(["sync", "calendar"]).assert().success();
     let template = "templates/named.actions";
     for (code, child) in [("E002", "@2026-11-05 R:FREQ=DAILY"), ("E009", "<scaffold")] {
@@ -356,81 +357,6 @@ fn test_error_on_missing_ics_file() {
         .arg("/nonexistent/path.ics")
         .assert()
         .failure();
-}
-
-#[test]
-fn test_add_command_with_options() {
-    let env = TestEnv::new();
-    env.write_actions("next.actions", "");
-    env.command()
-        .arg("add")
-        .arg("plan")
-        .arg("High Priority Task")
-        .arg("--priority")
-        .arg("1")
-        .arg("--context")
-        .arg("work")
-        .arg("--context")
-        .arg("urgent")
-        .arg("--description")
-        .arg("Do it now")
-        .arg("--rrule")
-        .arg("FREQ=WEEKLY;BYDAY=MO")
-        .assert()
-        .success();
-    let plans_dir = env.data_dir.join("plans").join("next");
-    let written = fs::read_dir(&plans_dir)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let content = fs::read_to_string(written).unwrap();
-    assert!(content.contains("SUMMARY:High Priority Task"));
-    assert!(content.contains("DESCRIPTION:Do it now"));
-    assert!(content.contains("RRULE:FREQ=WEEKLY;BYDAY=MO"));
-}
-
-#[test]
-fn test_add_plan_file_flag_writes_configured_event_to_explicit_path() {
-    let env = TestEnv::new();
-    let output = env
-        .data_dir
-        .join("plans")
-        .join("focus")
-        .join("focus-block.ics");
-    env.command()
-        .arg("add")
-        .arg("plan")
-        .arg("Focus Block")
-        .arg("--file")
-        .arg(&output)
-        .arg("--rrule")
-        .arg("FREQ=WEEKLY;BYDAY=TU")
-        .arg("--scheduled-at")
-        .arg("2026-04-28T10:00:00Z")
-        .assert()
-        .success();
-    let content = fs::read_to_string(&output).unwrap();
-    assert!(content.contains("SUMMARY:Focus Block"));
-    assert!(content.contains("BEGIN:VEVENT"));
-    assert!(!content.contains("BEGIN:VTODO"));
-}
-
-#[test]
-fn test_add_plan_file_flag_rejects_non_ics_path() {
-    let env = TestEnv::new();
-    env.command()
-        .arg("add")
-        .arg("plan")
-        .arg("Focus Block")
-        .arg("--file")
-        .arg(env.data_dir.join("plans").join("focus"))
-        .arg("--rrule")
-        .arg("FREQ=WEEKLY;BYDAY=TU")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("must end with '.ics'"));
 }
 
 #[test]

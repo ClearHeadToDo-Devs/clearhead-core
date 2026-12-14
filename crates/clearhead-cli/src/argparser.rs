@@ -30,47 +30,6 @@ pub struct CliTableOptions {
     pub list_columns: bool,
 }
 
-/// Editable fields shared by `add plan` and `update plan` commands.
-#[derive(Args, Clone, Default, Debug)]
-pub struct PlanFields {
-    /// Priority (1-9)
-    #[arg(short, long)]
-    pub priority: Option<u32>,
-
-    /// Contexts (can be specified multiple times)
-    #[arg(short, long)]
-    pub context: Vec<String>,
-
-    /// Description
-    #[arg(short, long)]
-    pub description: Option<String>,
-
-    /// Alias for referencing this plan
-    #[arg(short, long)]
-    pub alias: Option<String>,
-
-    /// State — plans do not have state; use `update action --state` for actions
-    #[arg(short, long, value_enum)]
-    pub state: Option<ActionStateArg>,
-}
-
-/// Schedule fields used by plan commands. Plans live in `.ics` files and
-/// describe when actions should be generated.
-#[derive(Args, Clone, Default, Debug)]
-pub struct PlanScheduleFields {
-    /// Schedule anchor datetime (RFC3339, e.g. 2026-04-28T10:00:00-07:00)
-    #[arg(long)]
-    pub scheduled_at: Option<String>,
-
-    /// RFC5545 recurrence rule, e.g. FREQ=WEEKLY;BYDAY=MO
-    #[arg(long)]
-    pub rrule: Option<String>,
-
-    /// Template name to bind through recurring VTODO DESCRIPTION
-    #[arg(long)]
-    pub template: Option<String>,
-}
-
 /// Charter state values for CLI
 #[derive(Clone, Copy, ValueEnum, Debug)]
 pub enum CharterStateArg {
@@ -575,36 +534,6 @@ pub enum ShowTarget {
 
 #[derive(Subcommand)]
 pub enum AddTarget {
-    /// Add a new recurring schedule Plan using the configured iCalendar codec
-    Plan {
-        /// Name of the plan
-        name: String,
-
-        /// Explicit output .ics file path for the new single-event plan file
-        #[arg(short, long, conflicts_with = "charter")]
-        file: Option<PathBuf>,
-
-        /// Charter to add the plan to: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title. Writes into that charter's plans/ directory.
-        #[arg(long, conflicts_with = "file")]
-        charter: Option<String>,
-
-        /// Parent plan reference. Plan hierarchy in ICS storage is not implemented yet.
-        #[arg(long)]
-        parent: Option<String>,
-
-        /// Plan fields (priority, context, description, alias; state is action-only and rejected)
-        #[command(flatten)]
-        fields: PlanFields,
-
-        /// Schedule fields (DTSTART, RRULE, template binding)
-        #[command(flatten)]
-        schedule: PlanScheduleFields,
-
-        /// Preview what would be added without writing
-        #[arg(long)]
-        dry_run: bool,
-    },
-
     /// Add a new action to a charter's .actions file
     Action {
         /// Name of the action
@@ -689,32 +618,6 @@ pub enum AddTarget {
 
 #[derive(Subcommand)]
 pub enum UpdateTarget {
-    /// Update an existing recurring schedule Plan using its observed codec
-    Plan {
-        /// Plan to update: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, or name
-        query: String,
-
-        /// .ics file containing the plan. If not provided, searches the workspace
-        #[arg(short, long)]
-        file: Option<PathBuf>,
-
-        /// New name for the plan
-        #[arg(short, long)]
-        name: Option<String>,
-
-        /// Plan fields to update (priority, context, description, alias; state is action-only and rejected)
-        #[command(flatten)]
-        fields: PlanFields,
-
-        /// Schedule fields to update (DTSTART, RRULE, template binding)
-        #[command(flatten)]
-        schedule: PlanScheduleFields,
-
-        /// Preview what would be updated without writing
-        #[arg(long)]
-        dry_run: bool,
-    },
-
     /// Update an action's fields
     Action {
         /// The action: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or name

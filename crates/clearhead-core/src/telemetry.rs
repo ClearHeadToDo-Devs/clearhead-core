@@ -86,9 +86,6 @@ pub enum TelemetryEvent {
     // =========================================================================
     // Plan (recurring iCalendar VTODO) Lifecycle
     // =========================================================================
-    #[serde(rename = "plan_created")]
-    PlanCreated { name: String, file_path: String },
-
     #[serde(rename = "plan_deleted")]
     PlanDeleted { name: String },
 
@@ -239,7 +236,6 @@ impl TelemetryEvent {
             TelemetryEvent::ParseRecovered { .. } => "parse_recovered",
             TelemetryEvent::MutationSkippedDueToParse { .. } => "mutation_skipped_due_to_parse",
             TelemetryEvent::LspStarted { .. } => "lsp_started",
-            TelemetryEvent::PlanCreated { .. } => "plan_created",
             TelemetryEvent::PlanDeleted { .. } => "plan_deleted",
         }
     }

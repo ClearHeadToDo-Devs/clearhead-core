@@ -26,10 +26,10 @@ clearhead \- plaintext action management: read, write, query, and archive .actio
 \fBshow\fR \fBaction\fR|\fBplan\fR|\fBcharter\fR \fIquery\fR
 .br
 .B clearhead
-\fBadd\fR \fBaction\fR|\fBplan\fR|\fBcharter\fR \fIname\fR [\fIoptions\fR]
+\fBadd\fR \fBaction\fR|\fBcharter\fR \fIname\fR [\fIoptions\fR]
 .br
 .B clearhead
-\fBupdate\fR \fBaction\fR|\fBplan\fR|\fBcharter\fR \fIquery\fR [\fIoptions\fR]
+\fBupdate\fR \fBaction\fR|\fBcharter\fR \fIquery\fR [\fIoptions\fR]
 .br
 .B clearhead
 \fBcomplete\fR \fBaction\fR \fIquery\fR
@@ -265,29 +265,6 @@ Do date/time in RFC 3339 format (e.g. \fI2026-06-01T09:00:00-07:00\fR).
 Print what would be added without writing.
 .RE
 .PP
-.B clearhead add plan
-\fIname\fR
-[\fB\-\-charter\fR \fIname\fR | \fB\-\-file\fR \fIpath\fR]
-[\fB\-\-scheduled\-at\fR \fIdatetime\fR]
-[\fB\-\-rrule\fR \fIRRULE\fR]
-[\fB\-\-template\fR \fIname\fR]
-[\fB\-\-dry\-run\fR]
-.PP
-Add a new schedule plan as a single-event \fB.ics\fR file inside the charter's
-\fBplans/\fR directory.
-Plans describe \fIwhen\fR actions should be generated; they do not hold action state.
-.RS 4
-.TP
-\fB\-\-scheduled\-at\fR \fIdatetime\fR
-DTSTART for the configured Plan component (RFC 3339).
-.TP
-\fB\-\-rrule\fR \fIRRULE\fR
-RFC 5545 recurrence rule, e.g. \fIFREQ=WEEKLY;BYDAY=MO\fR.
-.TP
-\fB\-\-template\fR \fIname\fR
-Template to bind via Plan DESCRIPTION (stem of a \fBtemplates/\fR file).
-.RE
-.PP
 .B clearhead add charter
 \fItitle\fR
 [\fB\-a\fR \fIalias\fR]
@@ -332,17 +309,6 @@ Only supplied flags are changed; all other fields are left intact.
 New state: \fBnot\-started\fR, \fBin\-progress\fR, \fBblocked\fR,
 \fBcompleted\fR, \fBcancelled\fR.
 .RE
-.PP
-.B clearhead update plan
-\fIquery\fR
-[\fB\-n\fR \fIname\fR]
-[\fB\-\-scheduled\-at\fR \fIdatetime\fR]
-[\fB\-\-rrule\fR \fIRRULE\fR]
-[\fB\-\-template\fR \fIname\fR]
-[\fB\-\-file\fR \fIpath\fR]
-[\fB\-\-dry\-run\fR]
-.PP
-Update fields on a recurring Plan.
 .PP
 .B clearhead update charter
 \fIquery\fR
@@ -1148,15 +1114,6 @@ Project-level named SPARQL queries.
     clearhead update charter work --state closed
     clearhead archive charter work --dry-run
     clearhead archive charter work
-.EE
-.PP
-.B Add a recurring weekly plan
-.EX
-    clearhead add plan "Weekly review" \\
-        --charter inbox \\
-        --scheduled-at "2026-05-19T09:00:00-07:00" \\
-        --rrule "FREQ=WEEKLY;BYDAY=MO" \\
-        --template weekly-review
 .EE
 .PP
 .B Query blocked actions with SPARQL

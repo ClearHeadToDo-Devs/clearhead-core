@@ -804,15 +804,6 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
             argparser::ShowTarget::Notes { query, json } => notes::show_notes(ctx, query, *json),
         },
         Verb::Add { target } => match target {
-            argparser::AddTarget::Plan {
-                name,
-                file,
-                charter,
-                parent,
-                fields,
-                schedule,
-                dry_run,
-            } => plan::add_plan(ctx, name, file, charter, parent, fields, schedule, *dry_run),
             argparser::AddTarget::Action {
                 name,
                 charter,
@@ -852,14 +843,6 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
             } => charter::add_charter(ctx, title, alias, parent, template, *dry_run),
         },
         Verb::Update { target } => match target {
-            argparser::UpdateTarget::Plan {
-                query,
-                file,
-                name,
-                fields,
-                schedule,
-                dry_run,
-            } => plan::update_plan(ctx, query, file, name, fields, schedule, *dry_run),
             argparser::UpdateTarget::Action {
                 query,
                 name,

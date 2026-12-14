@@ -1,5 +1,4 @@
 use anyhow::Context;
-use chrono::{DateTime, Local};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use tracing::{debug, info};
@@ -328,37 +327,6 @@ fn resolve_plans_dir(
     Ok(plans_root.join(&charter.plans_dir))
 }
 
-fn resolve_add_plan_output_path(
-    ctx: &CommandContext,
-    file: &Option<PathBuf>,
-    charter: &Option<String>,
-    plan: &clearhead_core::Plan,
-) -> anyhow::Result<PathBuf> {
-    if let Some(path) = file {
-        if path.extension().and_then(|ext| ext.to_str()) != Some("ics") {
-            anyhow::bail!(
-                "Explicit plan output path must end with '.ics': {}",
-                path.display()
-            );
-        }
-        return Ok(path.clone());
-    }
-
-    if let Some(query) = charter {
-        let charters = ctx.load_charters()?;
-        let charter = resolve_markdown_charter(&charters, query)?
-            .ok_or_else(|| anyhow::anyhow!("No charter found matching '{query}'"))?;
-        return Ok(clearhead_core::plan_output_path(
-            &ctx.plans_root(),
-            charter,
-            plan,
-        ));
-    }
-
-    let plans_dir = resolve_plans_dir(ctx, &None, charter)?;
-    Ok(plans_dir.join(clearhead_core::plan_file_name(plan)))
-}
-
 fn load_plan_file(path: &Path) -> anyhow::Result<Vec<clearhead_core::Plan>> {
     if path.exists() {
         Ok(clearhead_cli::filesystem::read_ics_file(path)
@@ -383,38 +351,6 @@ fn save_plan_file(
 ) -> anyhow::Result<()> {
     clearhead_cli::filesystem::write_plan_file(&ctx.data_dir, path, plan, ctx.config.plan_component)
         .with_context(|| format!("Failed to write plan file '{}'", path.display()))
-}
-
-fn parse_local_datetime(value: Option<&str>) -> anyhow::Result<Option<DateTime<Local>>> {
-    value
-        .map(|value| {
-            DateTime::parse_from_rfc3339(value)
-                .map(|dt| dt.with_timezone(&Local))
-                .map_err(|_| anyhow::anyhow!(
-                    "Invalid --scheduled-at '{}': expected ISO 8601 with timezone (e.g. 2026-05-17T18:00:00Z or 2026-05-17T11:00:00-07:00)",
-                    value
-                ))
-        })
-        .transpose()
-}
-
-fn parse_rrule(value: Option<&str>) -> anyhow::Result<Option<clearhead_core::Recurrence>> {
-    value
-        .map(|value| {
-            clearhead_core::Recurrence::from_rrule_str(value).ok_or_else(|| {
-                anyhow::anyhow!("Invalid --rrule '{}': expected RFC5545 RRULE fields", value)
-            })
-        })
-        .transpose()
-}
-
-fn reject_act_only_plan_fields(fields: &argparser::PlanFields) -> anyhow::Result<()> {
-    if fields.state.is_some() {
-        anyhow::bail!(
-            "Plan state is stored on actions; use `update action --state` to edit action state"
-        );
-    }
-    Ok(())
 }
 
 fn find_plan_for_mutation(
@@ -484,119 +420,6 @@ fn resolve_markdown_charter<'a>(
     query: &str,
 ) -> anyhow::Result<Option<&'a clearhead_core::MarkdownCharter>> {
     super::action::resolve_markdown_charter(charters, query)
-}
-
-// CLI adapter: the grouped clap field structs are intentionally passed
-// explicitly before being assembled into one Plan.
-#[allow(clippy::too_many_arguments)]
-pub fn add_plan(
-    ctx: &CommandContext,
-    name: &str,
-    file: &Option<PathBuf>,
-    charter: &Option<String>,
-    parent: &Option<String>,
-    fields: &argparser::PlanFields,
-    schedule: &argparser::PlanScheduleFields,
-    dry_run: bool,
-) -> anyhow::Result<()> {
-    reject_act_only_plan_fields(fields)?;
-    if parent.is_some() {
-        anyhow::bail!("Plan hierarchy in ICS files is not implemented yet");
-    }
-
-    let rrule = parse_rrule(schedule.rrule.as_deref())?;
-    if rrule.is_none() {
-        anyhow::bail!(
-            "Plans are for recurring work and require a recurrence rule (--rrule). For one-off scheduled tasks, use `add action --scheduled-at` instead."
-        );
-    }
-
-    let uid = uuid::Uuid::now_v7().to_string();
-    let new_id = clearhead_core::workspace::calendar::ics::plan_id_from_ics_uid(&uid);
-    let new_plan = clearhead_core::Plan {
-        id: new_id,
-        name: name.to_string(),
-        description: fields.description.clone(),
-        recurrence: rrule,
-        dtstart: parse_local_datetime(schedule.scheduled_at.as_deref())?,
-        external_id: Some(uid.clone()),
-        template_name: schedule.template.clone(),
-        ..Default::default()
-    };
-
-    let output_file = resolve_add_plan_output_path(ctx, file, charter, &new_plan)?;
-    debug!(name = %name, output_file = %output_file.display(), dry_run = dry_run, "Executing Add Plan");
-
-    if dry_run {
-        println!(
-            "{}",
-            clearhead_core::plans_to_icalendar_with_component(
-                &[new_plan],
-                ctx.config.plan_component,
-            )
-        );
-    } else {
-        save_plan_file(ctx, &output_file, &new_plan)?;
-
-        try_emit(
-            &new_id,
-            TelemetryEvent::PlanCreated {
-                name: name.to_string(),
-                file_path: output_file.display().to_string(),
-            },
-        );
-
-        info!(name = %name, uid = %uid, id = %new_id, "Plan added successfully");
-        println!("Added plan {} ({})", uid, name);
-    }
-    Ok(())
-}
-
-pub fn update_plan(
-    ctx: &CommandContext,
-    query: &str,
-    file: &Option<PathBuf>,
-    name: &Option<String>,
-    fields: &argparser::PlanFields,
-    schedule: &argparser::PlanScheduleFields,
-    dry_run: bool,
-) -> anyhow::Result<()> {
-    reject_act_only_plan_fields(fields)?;
-
-    let (input_file, mut plan) = find_plan_for_mutation(ctx, file, query)?;
-    debug!(query = %query, input_file = %input_file.display(), dry_run = dry_run, "Executing Update Plan");
-
-    if let Some(name) = name {
-        plan.name = name.clone();
-    }
-    if let Some(description) = &fields.description {
-        plan.description = Some(description.clone());
-    }
-    if schedule.scheduled_at.is_some() {
-        plan.dtstart = parse_local_datetime(schedule.scheduled_at.as_deref())?;
-    }
-    if schedule.rrule.is_some() {
-        plan.recurrence = parse_rrule(schedule.rrule.as_deref())?;
-    }
-    if let Some(template) = &schedule.template {
-        plan.template_name = Some(template.clone());
-    }
-
-    let updated = plan.clone();
-
-    if dry_run {
-        println!(
-            "{}",
-            clearhead_core::plans_to_icalendar_with_component(
-                &[updated],
-                ctx.config.plan_component,
-            )
-        );
-    } else {
-        save_plan_file(ctx, &input_file, &updated)?;
-        info!(name = %updated.name, id = %updated.id, "Plan updated successfully");
-    }
-    Ok(())
 }
 
 pub fn complete_plan(
