@@ -130,6 +130,10 @@ pub struct SourceMetadata {
     pub due_date: Option<SourceRange>,
     pub completed_date: Option<SourceRange>,
     pub created_date: Option<SourceRange>,
+    /// The `*charter` field, when the line wrote one. The loader gives every
+    /// Action that names no charter its file's charter as a hint, so only
+    /// this span tells a written charter from the hint.
+    pub charter: Option<SourceRange>,
     pub is_id_generated: bool,
     pub raw_id: Option<String>,
     /// The span of each predecessor's reference value (after `<`), parallel to

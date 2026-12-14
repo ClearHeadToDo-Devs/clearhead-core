@@ -1500,7 +1500,7 @@ fn locate_action(charters: &[MarkdownCharter], id: Uuid) -> Option<(usize, usize
 fn render_actions(actions: &[SourcedAction]) -> Result<String, WorkspaceError> {
     let actions = actions
         .iter()
-        .map(|action| action.action.clone())
+        .map(SourcedAction::as_written)
         .collect::<Vec<_>>();
     format(&actions, OutputFormat::Actions, None, None).map_err(WorkspaceError::Actions)
 }

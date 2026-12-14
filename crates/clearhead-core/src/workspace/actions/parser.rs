@@ -250,6 +250,7 @@ pub fn parse_action_recursive(
     let mut context_list = None;
     let mut id = None;
     let mut charter = None;
+    let mut charter_range = None;
     let mut planned = None;
     let mut recurrence_rule = None;
     let mut planned_blocks = 0;
@@ -293,6 +294,7 @@ pub fn parse_action_recursive(
             "story" => {
                 let text = get_node_text(&meta, &node.source);
                 charter = get_prefixed_text(&meta, &node.source, '*').map(|s| unescape_field(&s));
+                charter_range = Some(SourceRange::from_node(&meta));
                 index_tag(tag_index, text, &meta);
             }
             "context" => {
@@ -382,6 +384,7 @@ pub fn parse_action_recursive(
             due_date: due_date_range,
             completed_date: completed_date_range,
             created_date: created_date_range,
+            charter: charter_range,
             is_id_generated,
             raw_id,
             predecessors: predecessor_ranges,
