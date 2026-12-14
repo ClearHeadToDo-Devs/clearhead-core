@@ -20,14 +20,12 @@ use crate::workspace::actions::{
 };
 use crate::workspace::resource::{Effect, ResourceLocation};
 
-use super::habit_adoption::{HabitAdoption, append_lines};
+use super::habit_adoption::{HabitAdoption, PlanResourceState, append_lines};
 pub use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::habit_fields::{description, equivalent_descriptions, facts};
 use super::habit_time::{fixed_timezone, fixed_tzid};
 use super::ics_write::write;
-use super::reconcile::{
-    OutcomeKind, PlanResourceState, Reconcile, kind, reconcile, reconcile_by, stamp_agreed,
-};
+use super::reconcile::{OutcomeKind, Reconcile, kind, reconcile, reconcile_by, stamp_agreed};
 use super::sync_store::{PlansSyncStore, UID_FIELD};
 
 const TITLE: &str = "habit_title";

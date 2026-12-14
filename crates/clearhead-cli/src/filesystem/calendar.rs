@@ -9,7 +9,7 @@ use uuid::Uuid;
 use clearhead_core::PlanComponentKind;
 use clearhead_core::domain::{ActionState, DomainModel};
 use clearhead_core::workspace::OccurrenceOp;
-use clearhead_core::workspace::calendar::habit_adoption::adopt_series;
+use clearhead_core::workspace::calendar::habit_adoption::{PlanResourceState, adopt_series};
 use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
     ICSPlan, PlanActionProjection, calendar_component_uids, parse_ics, plan_id_from_ics_uid,
@@ -20,12 +20,12 @@ use clearhead_core::workspace::calendar::plans::{
 };
 use clearhead_core::workspace::calendar::reconcile::{
     AppliedSync, CalendarSyncPreparationInput, MaterializedOccurrenceArchiveState,
-    MaterializedOccurrencePreparationInput, PlanResourceState, SyncActionResourceState,
-    SyncCodecMigration, SyncConflictChoice, SyncImport, SyncLifecycleEntry, SyncLifecycleKind,
-    SyncMirrorResourceState, SyncPlanLink, SyncPlanTemplate, SyncPlanUnlink, SyncReport,
-    occurrence_links, plan_one_off_sync, plan_recurring_occurrence_sync,
-    prepare_master_rollforward_changes, prepare_master_rollforwards,
-    prepare_materialized_occurrence_resolution, prepare_sync, sync_import_actions_file,
+    MaterializedOccurrencePreparationInput, SyncActionResourceState, SyncCodecMigration,
+    SyncConflictChoice, SyncImport, SyncLifecycleEntry, SyncLifecycleKind, SyncMirrorResourceState,
+    SyncPlanLink, SyncPlanTemplate, SyncPlanUnlink, SyncReport, occurrence_links,
+    plan_one_off_sync, plan_recurring_occurrence_sync, prepare_master_rollforward_changes,
+    prepare_master_rollforwards, prepare_materialized_occurrence_resolution, prepare_sync,
+    sync_import_actions_file,
 };
 use clearhead_core::workspace::calendar::sync_store::{PlansSyncStore, decode_plans_sync_store};
 use clearhead_core::workspace::resource::{

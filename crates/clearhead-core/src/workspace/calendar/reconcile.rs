@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::expand::{next_active_slot, render_occurrence};
+use super::habit_adoption::PlanResourceState;
 use super::habit_series::{HabitSeriesEntry, HabitSeriesInput};
 use super::ics::{
     ICSPlan, OccurrenceActionFields, OccurrenceOp, PlanActionProjection, action_to_vtodo,
@@ -2307,14 +2308,6 @@ fn render_actions(actions: &[SourcedAction]) -> Result<String, WorkspaceError> {
         .map(|action| action.action.clone())
         .collect::<Vec<_>>();
     format(&actions, OutputFormat::Actions, None, None).map_err(WorkspaceError::Actions)
-}
-
-/// Host-supplied recurring-plan resource used by pure calendar preparation.
-#[derive(Clone, Debug)]
-pub struct PlanResourceState {
-    pub location: ResourceLocation,
-    pub source: String,
-    pub expected: ExpectedResource,
 }
 
 /// Prepare recurring-master roll-forward normalization without touching a host.

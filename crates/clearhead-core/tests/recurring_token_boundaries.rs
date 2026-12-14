@@ -2,9 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use clearhead_core::workspace::calendar::habit_adoption::PlanResourceState;
 use clearhead_core::workspace::calendar::ics::{occurrence_action_id, parse_ics};
 use clearhead_core::workspace::calendar::reconcile::{
-    MaterializedOccurrenceArchiveState, MaterializedOccurrencePreparationInput, PlanResourceState,
+    MaterializedOccurrenceArchiveState, MaterializedOccurrencePreparationInput,
     SyncActionResourceState, fold_materialized_occurrence_resolution,
 };
 use clearhead_core::workspace::calendar::sync_store::{PlansSyncStore, UID_FIELD};

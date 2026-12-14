@@ -17,11 +17,19 @@ use crate::domain::Action;
 use crate::workspace::Workspace;
 use crate::workspace::actions::{OutputFormat, SourceMetadata, format};
 use crate::workspace::habit_files::habits_from_actions;
+use crate::workspace::resource::{ExpectedResource, ResourceLocation};
 
 use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::ics::plan_id_from_ics_uid;
-use super::reconcile::PlanResourceState;
 use super::sync_store::PlansSyncStore;
+
+/// A calendar resource the host read, handed to pure calendar preparation.
+#[derive(Clone, Debug)]
+pub struct PlanResourceState {
+    pub location: ResourceLocation,
+    pub source: String,
+    pub expected: ExpectedResource,
+}
 
 /// One recurring event taken in as a new Habit.
 #[derive(Debug, Clone)]

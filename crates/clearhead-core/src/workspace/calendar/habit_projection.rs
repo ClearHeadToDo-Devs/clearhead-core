@@ -12,10 +12,11 @@ use crate::domain::time::{Bound, Precision};
 use crate::workspace::resource::{ResourceLocation, WorkspacePath};
 use crate::workspace::{Workspace, WorkspaceError};
 
+use super::habit_adoption::PlanResourceState;
 use super::habit_fields::{SeriesBlock, SeriesExceptions, description, facts};
 use super::habit_series::HabitSeriesInput;
 use super::habit_time::fixed_timezone;
-use super::reconcile::{PlanResourceState, SyncCalendarWrite};
+use super::reconcile::SyncCalendarWrite;
 
 #[derive(Default)]
 pub struct HabitExports {
