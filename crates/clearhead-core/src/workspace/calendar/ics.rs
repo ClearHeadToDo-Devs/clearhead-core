@@ -743,44 +743,6 @@ pub fn render_occurrence_action(
     Ok(calendar.to_string())
 }
 
-/// Render the VTODO-specific foreign roll-forward compatibility shape.
-pub fn render_master_rollforward(
-    content: &str,
-    master_uid: &str,
-    base_dtstart: DateTime<Local>,
-    completed_slots: &[(String, DateTime<Local>)],
-) -> Result<String, WorkspaceError> {
-    let mut calendar: Calendar = content.parse().map_err(WorkspaceError::Parse)?;
-    validate_plan_component_identities(&calendar, Path::new("calendar resource"))?;
-
-    let (index, component_kind) = recurring_master(&calendar, master_uid)?;
-    if component_kind != PlanComponentKind::VTodo {
-        return Err(WorkspaceError::Parse(format!(
-            "master roll-forward compatibility requires VTODO Plan {master_uid}"
-        )));
-    }
-    let CalendarComponent::Todo(master) = &mut calendar.components[index] else {
-        unreachable!("recurring_master returned the observed component kind")
-    };
-    master.remove_starts();
-    master.starts(base_dtstart.with_timezone(&Utc));
-
-    // Record each passed slot as completed, skipping any slot that already carries
-    // an override so re-detecting the same advance records nothing new.
-    for (key, completed_at) in completed_slots {
-        if override_index(&calendar, master_uid, key, PlanComponentKind::VTodo).is_some() {
-            continue;
-        }
-        let completed_at = *completed_at;
-        upsert_todo_override(&mut calendar, master_uid, key, |todo| {
-            todo.status(TodoStatus::Completed);
-            todo.completed(completed_at.with_timezone(&Utc));
-        })?;
-    }
-
-    Ok(calendar.to_string())
-}
-
 /// Locate exactly one recurring Plan master and report its observed codec.
 fn recurring_master(
     calendar: &Calendar,

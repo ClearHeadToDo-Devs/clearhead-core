@@ -17,14 +17,12 @@ use super::habit_adoption::PlanResourceState;
 use super::habit_series::{HabitSeriesEntry, HabitSeriesInput};
 use super::ics::{
     ICSPlan, OccurrenceActionFields, OccurrenceOp, PlanActionProjection, action_to_vtodo,
-    canonical_occurrence_key, parse_ics, plan_id_from_ics_uid, render_master_rollforward,
-    render_occurrence_action, render_occurrence_deviation, scheduled_end, set_event_end,
-    set_todo_end,
+    parse_ics, plan_id_from_ics_uid, render_occurrence_action, render_occurrence_deviation,
+    scheduled_end, set_event_end, set_todo_end,
 };
 use super::sync_store::{
-    CONTEXTS_FIELD, DESCRIPTION_FIELD, MASTER_DTSTART_FIELD, PRIORITY_FIELD, PlansSyncStore,
-    SCHEDULED_AT_FIELD, SCHEDULED_END_FIELD, STATE_FIELD, TITLE_FIELD, UID_FIELD,
-    serialize_plans_sync_store,
+    CONTEXTS_FIELD, DESCRIPTION_FIELD, PRIORITY_FIELD, PlansSyncStore, SCHEDULED_AT_FIELD,
+    SCHEDULED_END_FIELD, STATE_FIELD, TITLE_FIELD, UID_FIELD, serialize_plans_sync_store,
 };
 use crate::config::PlanComponentKind;
 use crate::domain::{Action, ActionState, DomainModel, Plan};
@@ -972,7 +970,6 @@ pub struct CalendarSyncPreparationInput {
     pub plan_links: Vec<SyncPlanLink>,
     pub plan_unlinks: Vec<SyncPlanUnlink>,
     pub mirror_resources: Vec<SyncMirrorResourceState>,
-    pub calendar_writes: Vec<SyncCalendarWrite>,
     pub habit_writes: Vec<SyncCalendarWrite>,
     pub habit_series: HabitSeriesInput,
     pub codec_migrations: Vec<SyncCodecMigration>,
@@ -1023,7 +1020,6 @@ pub fn prepare_sync(
         plan_links,
         plan_unlinks,
         mirror_resources,
-        calendar_writes,
         habit_writes,
         habit_series,
         codec_migrations,
@@ -1305,10 +1301,7 @@ pub fn prepare_sync(
         });
     }
 
-    let mut rendered_mirrors = calendar_writes
-        .into_iter()
-        .map(|write| (write.location, write.content))
-        .collect::<BTreeMap<ResourceLocation, String>>();
+    let mut rendered_mirrors = BTreeMap::<ResourceLocation, String>::new();
     for mirror in changes.mirrors {
         let resource = mirror_resources
             .iter()
@@ -2310,131 +2303,10 @@ fn render_actions(actions: &[SourcedAction]) -> Result<String, WorkspaceError> {
     format(&actions, OutputFormat::Actions, None, None).map_err(WorkspaceError::Actions)
 }
 
-/// Prepare recurring-master roll-forward normalization without touching a host.
-pub struct MasterRollforwardChanges {
-    pub store: PlansSyncStore,
-    pub calendar_writes: Vec<SyncCalendarWrite>,
-    pub recorded: usize,
-    pub store_changed: bool,
-}
-
-/// Interpret recurring-master anchor advances without assigning persistence.
-pub fn prepare_master_rollforward_changes(
-    mut store: PlansSyncStore,
-    resources: &[PlanResourceState],
-) -> Result<MasterRollforwardChanges, WorkspaceError> {
-    let bases: HashMap<Uuid, DateTime<Local>> = store.field_bases(MASTER_DTSTART_FIELD)?;
-    let mut calendar_writes = Vec::new();
-    let mut recorded = 0usize;
-    let mut store_changed = false;
-
-    for resource in resources {
-        let plans = parse_ics(&resource.source, Path::new(resource.location.path.as_str()))?;
-        let mut rendered = resource.source.clone();
-        let mut resource_dirty = false;
-        for ics in plans {
-            // Master advancement is a VTODO client compatibility behavior.
-            // VEVENT DTSTART edits are ordinary calendar-side reschedules and
-            // must never be reinterpreted as completed Action occurrences.
-            if ics.component_kind != crate::config::PlanComponentKind::VTodo {
-                continue;
-            }
-            let (Some(plan_uid), Some(current)) =
-                (ics.plan.external_id.as_deref(), ics.plan.dtstart)
-            else {
-                continue;
-            };
-            if ics.plan.recurrence.is_none() {
-                continue;
-            }
-            let plan_id = ics.plan.id;
-            let Some(&base) = bases.get(&plan_id) else {
-                store.stamp(plan_id, MASTER_DTSTART_FIELD, &current)?;
-                store_changed = true;
-                continue;
-            };
-            if current == base {
-                continue;
-            }
-            let grid: Vec<DateTime<Local>> = ics
-                .plan
-                .expand_occurrences(base, 1000)
-                .into_iter()
-                .map(|date| date.with_timezone(&Local))
-                .collect();
-            let Some(index) = grid
-                .iter()
-                .position(|&date| date == current)
-                .filter(|&index| index >= 1)
-            else {
-                store.stamp(plan_id, MASTER_DTSTART_FIELD, &current)?;
-                store_changed = true;
-                continue;
-            };
-            let completed_slots = grid[..index]
-                .iter()
-                .map(|&slot| (canonical_occurrence_key(slot), slot))
-                .filter(|(key, _)| !ics.exdates.contains(key) && !ics.overrides.contains_key(key))
-                .collect::<Vec<_>>();
-            rendered = render_master_rollforward(&rendered, plan_uid, base, &completed_slots)?;
-            resource_dirty = true;
-            recorded += completed_slots.len();
-        }
-        if resource_dirty {
-            calendar_writes.push(SyncCalendarWrite {
-                location: resource.location.clone(),
-                content: rendered,
-            });
-        }
-    }
-    Ok(MasterRollforwardChanges {
-        store,
-        calendar_writes,
-        recorded,
-        store_changed,
-    })
-}
-
-pub fn prepare_master_rollforwards(
-    store: PlansSyncStore,
-    store_location: ResourceLocation,
-    store_expected: ExpectedResource,
-    resources: &[PlanResourceState],
-) -> Result<(EffectBatch, usize), WorkspaceError> {
-    let changes = prepare_master_rollforward_changes(store, resources)?;
-    let mut effects = changes
-        .calendar_writes
-        .iter()
-        .map(|write| Effect::Write {
-            path: write.location.clone(),
-            bytes: write.content.as_bytes().to_vec(),
-        })
-        .collect::<Vec<_>>();
-    if changes.store_changed {
-        effects.push(Effect::Write {
-            path: store_location.clone(),
-            bytes: serialize_plans_sync_store(&changes.store)?.into_bytes(),
-        });
-    }
-    let mut preconditions = resources
-        .iter()
-        .map(|resource| ResourcePrecondition {
-            path: resource.location.clone(),
-            expected: resource.expected.clone(),
-        })
-        .collect::<Vec<_>>();
-    preconditions.push(ResourcePrecondition {
-        path: store_location,
-        expected: store_expected,
-    });
-    let batch = EffectBatch::new(effects, preconditions)
-        .map_err(|error| WorkspaceError::Actions(error.to_string()))?;
-    Ok((batch, changes.recorded))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace::calendar::ics::canonical_occurrence_key;
     use chrono::TimeZone;
 
     fn t(day: u32) -> DateTime<Local> {
@@ -2596,7 +2468,6 @@ mod tests {
             }],
             plan_unlinks: vec![],
             mirror_resources: vec![],
-            calendar_writes: vec![],
             habit_writes: vec![],
             habit_series: HabitSeriesInput::default(),
             codec_migrations: vec![],
@@ -2709,7 +2580,6 @@ mod tests {
                 source: Some("calendar".into()),
                 component_kind: PlanComponentKind::VEvent,
             }],
-            calendar_writes: vec![],
             habit_writes: vec![],
             habit_series: HabitSeriesInput::default(),
             codec_migrations: vec![],

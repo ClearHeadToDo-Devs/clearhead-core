@@ -183,7 +183,6 @@ mod reconciliation {
                         plan_links: vec![],
                         plan_unlinks: vec![],
                         mirror_resources: vec![],
-                        calendar_writes: vec![],
                         habit_writes: vec![],
                         habit_series: Default::default(),
                         codec_migrations: vec![],

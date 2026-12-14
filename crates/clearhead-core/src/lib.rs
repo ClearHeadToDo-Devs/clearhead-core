@@ -89,9 +89,8 @@ pub use workspace::{
     parse_actions_with_mode, parse_charter, parse_document, parse_tree, parse_trusted_document,
     patch_action_list, plan_action_archive, plan_file_name, plan_one_off_sync, plan_output_path,
     plan_recurring_occurrence_sync, plan_to_vevent, plan_to_vtodo, plans_to_icalendar,
-    plans_to_icalendar_with_component, prepare_sync, reconcile, render_master_rollforward,
-    render_occurrence_action, render_occurrence_deviation, render_plan_resource_with_component,
-    slugify,
+    plans_to_icalendar_with_component, prepare_sync, reconcile, render_occurrence_action,
+    render_occurrence_deviation, render_plan_resource_with_component, slugify,
 };
 
 pub mod domain;

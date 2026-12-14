@@ -23,9 +23,8 @@ use clearhead_core::workspace::calendar::reconcile::{
     MaterializedOccurrencePreparationInput, SyncActionResourceState, SyncCodecMigration,
     SyncConflictChoice, SyncImport, SyncLifecycleEntry, SyncLifecycleKind, SyncMirrorResourceState,
     SyncPlanLink, SyncPlanTemplate, SyncPlanUnlink, SyncReport, occurrence_links,
-    plan_one_off_sync, plan_recurring_occurrence_sync, prepare_master_rollforward_changes,
-    prepare_master_rollforwards, prepare_materialized_occurrence_resolution, prepare_sync,
-    sync_import_actions_file,
+    plan_one_off_sync, plan_recurring_occurrence_sync, prepare_materialized_occurrence_resolution,
+    prepare_sync, sync_import_actions_file,
 };
 use clearhead_core::workspace::calendar::sync_store::{PlansSyncStore, decode_plans_sync_store};
 use clearhead_core::workspace::resource::{
@@ -65,14 +64,12 @@ pub struct CalendarObservation {
 pub struct CalendarSyncResult {
     pub report: SyncReport,
     pub applied: AppliedSync,
-    pub rolled_forward: usize,
 }
 
 /// Read-only result from the exact planner used by an applied calendar sync.
 #[derive(Debug)]
 pub struct CalendarSyncPreview {
     pub report: SyncReport,
-    pub rolled_forward: usize,
 }
 
 /// Policy for an explicitly requested calendar synchronization.
@@ -87,7 +84,6 @@ struct PreparedCalendarSync {
     inventory: clearhead_core::workspace::resource::WorkspaceMounts<MountInventory>,
     report: SyncReport,
     prepared: (EffectBatch, AppliedSync),
-    rolled_forward: usize,
 }
 
 /// Discover and read all visible `.ics` resources from the workspace's plans vdir.
@@ -199,7 +195,6 @@ pub fn sync_calendar_with_options(
     Ok(CalendarSyncResult {
         report: planned.report,
         applied,
-        rolled_forward: planned.rolled_forward,
     })
 }
 
@@ -233,7 +228,6 @@ pub fn preview_calendar_sync_with_options(
     )?;
     Ok(CalendarSyncPreview {
         report: planned.report,
-        rolled_forward: planned.rolled_forward,
     })
 }
 
@@ -334,7 +328,7 @@ fn prepare_calendar_sync(
     }
     habit_exports.series.adopt(adoptions);
     // Native Habit resources are not inputs to the legacy one-token planner,
-    // one-off import, roll-forward, or configured codec migration.
+    // one-off import, or configured codec migration.
     observation
         .resources
         .retain(|resource| !habit_exports.existing.contains(&resource.location));
@@ -348,30 +342,12 @@ fn prepare_calendar_sync(
             })
         });
     }
-    let plan_resources = plan_resource_states(&observation.resources)?;
-    let rollforwards = prepare_master_rollforward_changes(store, &plan_resources)?;
-    for write in &rollforwards.calendar_writes {
-        let resource = observation
-            .resources
-            .iter_mut()
-            .find(|resource| resource.location == write.location)
-            .ok_or_else(|| {
-                WorkspaceError::Parse(format!(
-                    "roll-forward write has no observed calendar resource: {}",
-                    write.location
-                ))
-            })?;
-        resource.bytes = write.content.as_bytes().to_vec();
-    }
-    let rolled_forward = rollforwards.recorded;
-    let calendar_writes = rollforwards.calendar_writes;
     let (habit_export_ids, habit_writes): (Vec<_>, Vec<_>) =
         habit_exports.creations.into_iter().unzip();
     observed_resources.extend(habit_writes.iter().map(|write| ResourcePrecondition {
         path: write.location.clone(),
         expected: ExpectedResource::Missing,
     }));
-    let store = rollforwards.store;
     let model = DomainModel {
         objectives: Vec::new(),
         charters: workspace.charters.iter().cloned().map(Into::into).collect(),
@@ -637,7 +613,6 @@ fn prepare_calendar_sync(
             plan_links,
             plan_unlinks,
             mirror_resources,
-            calendar_writes,
             habit_writes,
             habit_series,
             codec_migrations,
@@ -655,7 +630,6 @@ fn prepare_calendar_sync(
         inventory,
         report,
         prepared,
-        rolled_forward,
     })
 }
 
@@ -1157,53 +1131,6 @@ fn calendar_relative_path(path: &WorkspacePath) -> Option<&str> {
     Some(relative)
 }
 
-/// Normalize foreign recurring-master roll-forwards in one mounted transaction.
-pub fn sync_master_rollforwards(workspace_root: &Path) -> Result<usize, WorkspaceError> {
-    let observation = observe_calendar_resources(workspace_root)?;
-    let plans_root = observation.mounts.plans_root();
-    let store_path = observation.mounts.workspace.join("sync/plans.json");
-    let store_location =
-        ResourceLocation::workspace(WorkspacePath::new("sync/plans.json").unwrap());
-    let (store_source, store_expected) = match std::fs::read(&store_path) {
-        Ok(bytes) => (
-            Some(
-                std::str::from_utf8(&bytes)
-                    .map_err(|error| WorkspaceError::Parse(error.to_string()))?
-                    .to_owned(),
-            ),
-            ExpectedResource::Revision(crate::filesystem::mounts::content_revision(&bytes)),
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            (None, ExpectedResource::Missing)
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let store = decode_plans_sync_store(store_source.as_deref(), &plans_root)?;
-    let resources = observation
-        .resources
-        .iter()
-        .map(|resource| {
-            Ok(PlanResourceState {
-                location: resource.location.clone(),
-                source: std::str::from_utf8(&resource.bytes)
-                    .map_err(|error| WorkspaceError::Parse(error.to_string()))?
-                    .to_owned(),
-                expected: ExpectedResource::Revision(resource.revision.clone()),
-            })
-        })
-        .collect::<Result<Vec<_>, WorkspaceError>>()?;
-    let (batch, recorded) =
-        prepare_master_rollforwards(store, store_location, store_expected, &resources)?;
-
-    if observation.mounts.inventory()?.workspace != observation.inventory {
-        return Err(WorkspaceError::Actions(
-            "plans vdir changed before roll-forward delivery".into(),
-        ));
-    }
-    super::deliver(&observation.mounts, &batch)?;
-    Ok(recorded)
-}
-
 fn absolute_path(path: &Path) -> Result<PathBuf, WorkspaceError> {
     if path.is_absolute() {
         Ok(path.to_path_buf())
@@ -1374,8 +1301,6 @@ pub fn read_plans_sync_store(
 mod tests {
     use super::*;
     use chrono::Timelike;
-
-    const PLAN: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:weekly@example.com\r\nSUMMARY:Weekly\r\nDTSTART:20260821T120000Z\r\nRRULE:FREQ=WEEKLY\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
 
     #[test]
     fn collection_displaynames_come_from_the_charter_alias() {
@@ -2139,51 +2064,5 @@ mod tests {
                 .unwrap()
                 .contains("X-VENDOR-KEEP:yes")
         );
-    }
-
-    #[test]
-    fn calendar_sync_folds_rollforward_into_its_batch() {
-        let temp = tempfile::tempdir().unwrap();
-        let project = temp.path().join("project");
-        let plans_root = project.join(".clearhead/plans");
-        let plan_file = plans_root.join("next/weekly.ics");
-        let actions = project.join(".clearhead/charters/next.actions");
-        std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(plan_file.parent().unwrap()).unwrap();
-        std::fs::write(&actions, "").unwrap();
-        std::fs::write(&plan_file, PLAN).unwrap();
-
-        assert_eq!(sync_calendar(&project, None).unwrap().rolled_forward, 0);
-        let advanced = PLAN.replace("20260821T120000Z", "20260828T120000Z");
-        std::fs::write(&plan_file, advanced).unwrap();
-
-        let result = sync_calendar(&project, None).unwrap();
-
-        assert_eq!(result.rolled_forward, 1);
-        let rendered = std::fs::read_to_string(&plan_file).unwrap();
-        assert!(rendered.contains("DTSTART:20260821T120000Z"));
-        assert!(rendered.contains("RECURRENCE-ID:20260821T120000Z"));
-        assert!(plans_sync_store_path(&project).exists());
-    }
-
-    #[test]
-    fn roll_forward_and_store_commit_together() {
-        let temp = tempfile::tempdir().unwrap();
-        let project = temp.path().join("project");
-        let plans_root = project.join(".clearhead/plans");
-        let plan_file = plans_root.join("next/weekly.ics");
-        std::fs::create_dir_all(project.join(".clearhead/charters")).unwrap();
-        std::fs::create_dir_all(plan_file.parent().unwrap()).unwrap();
-        std::fs::write(&plan_file, PLAN).unwrap();
-
-        assert_eq!(sync_master_rollforwards(&project).unwrap(), 0);
-        let advanced = PLAN.replace("20260821T120000Z", "20260828T120000Z");
-        std::fs::write(&plan_file, advanced).unwrap();
-
-        assert_eq!(sync_master_rollforwards(&project).unwrap(), 1);
-        let rendered = std::fs::read_to_string(&plan_file).unwrap();
-        assert!(rendered.contains("DTSTART:20260821T120000Z"));
-        assert!(rendered.contains("RECURRENCE-ID:20260821T120000Z"));
-        assert!(plans_sync_store_path(&project).exists());
     }
 }

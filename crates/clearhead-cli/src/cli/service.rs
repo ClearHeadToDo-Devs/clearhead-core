@@ -145,30 +145,18 @@ pub fn sync_calendar(
     }
 
     render_sync_report(&result.report);
-    let rolled_forward = result.rolled_forward;
 
     if result.report.is_empty() {
-        if rolled_forward > 0 {
-            println!(
-                "Ingested {rolled_forward} occurrence completion(s) from a calendar roll-forward."
-            );
-        } else {
-            println!("Already in sync.");
-        }
+        println!("Already in sync.");
         return Ok(());
     }
 
     let applied = result.applied;
-    info!(?applied, rolled_forward, "Calendar sync complete");
+    info!(?applied, "Calendar sync complete");
     println!(
         "Sync complete. {} push, {} pull, {} converged, {} conflict.",
         applied.take_action, applied.take_calendar, applied.converged, applied.conflict
     );
-    if rolled_forward > 0 {
-        println!(
-            "Ingested {rolled_forward} occurrence completion(s) from a calendar roll-forward."
-        );
-    }
     exit_if_unresolved(applied.conflict);
     Ok(())
 }
