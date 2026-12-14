@@ -13,7 +13,7 @@ use clearhead_core::workspace::calendar::habit_adoption::{PlanResourceState, ado
 use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
     ICSPlan, PlanActionProjection, calendar_component_uids, parse_ics, plan_id_from_ics_uid,
-    render_occurrence_deviation, render_plan_resource_with_component,
+    render_plan_resource_with_component,
 };
 use clearhead_core::workspace::calendar::plans::{
     infer_plan_charter_name_for_workspace, infer_plan_parent_for_workspace,
@@ -1157,89 +1157,6 @@ fn calendar_relative_path(path: &WorkspacePath) -> Option<&str> {
     Some(relative)
 }
 
-/// Apply one projected-occurrence operation through a stale-guarded native batch.
-pub fn apply_occurrence_op(
-    workspace_root: &Path,
-    plan_id: Uuid,
-    occurrence_key: &str,
-    op: &OccurrenceOp,
-) -> Result<(), WorkspaceError> {
-    apply_occurrence_op_result(workspace_root, plan_id, occurrence_key, op, false).map(|_| ())
-}
-
-/// Prepare a deviation and report its file, delivering only outside dry-run.
-pub fn apply_occurrence_op_result(
-    workspace_root: &Path,
-    plan_id: Uuid,
-    occurrence_key: &str,
-    op: &OccurrenceOp,
-    dry_run: bool,
-) -> Result<Vec<String>, WorkspaceError> {
-    let observation = observe_calendar_resources(workspace_root)?;
-    let mut matched: Option<(&CalendarResource, ICSPlan)> = None;
-    for resource in &observation.resources {
-        let source = std::str::from_utf8(&resource.bytes)
-            .map_err(|error| WorkspaceError::Parse(error.to_string()))?;
-        for plan in parse_ics(source, &resource.relative_path)? {
-            if plan.plan.id != plan_id {
-                continue;
-            }
-            if matched.is_some() {
-                return Err(WorkspaceError::Parse(format!(
-                    "recurring plan {plan_id} appears more than once in the plans vdir"
-                )));
-            }
-            matched = Some((resource, plan));
-        }
-    }
-    let Some((resource, plan)) = matched else {
-        return Err(WorkspaceError::Parse(format!(
-            "recurring plan {plan_id} not found in the plans vdir"
-        )));
-    };
-    let uid = plan.plan.external_id.as_deref().ok_or_else(|| {
-        WorkspaceError::Parse(format!("recurring plan {plan_id} has no UID to key on"))
-    })?;
-    let source = std::str::from_utf8(&resource.bytes)
-        .map_err(|error| WorkspaceError::Parse(error.to_string()))?;
-    let rendered = render_occurrence_deviation(source, uid, occurrence_key, op)?;
-    let preconditions = observation
-        .resources
-        .iter()
-        .map(|resource| ResourcePrecondition {
-            path: resource.location.clone(),
-            expected: ExpectedResource::Revision(resource.revision.clone()),
-        })
-        .collect();
-    let effects = EffectBatch::new(
-        vec![Effect::Write {
-            path: resource.location.clone(),
-            bytes: rendered.into_bytes(),
-        }],
-        preconditions,
-    )
-    .map_err(|error| WorkspaceError::Actions(error.to_string()))?;
-
-    let files = vec![
-        observation
-            .mounts
-            .physical_path(&resource.location)?
-            .display()
-            .to_string(),
-    ];
-    if dry_run {
-        return Ok(files);
-    }
-    if observation.mounts.inventory()?.workspace != observation.inventory {
-        return Err(WorkspaceError::Actions(
-            "plans vdir changed before occurrence delivery".into(),
-        ));
-    }
-    crate::filesystem::validate_preconditions(&observation.mounts, effects.preconditions())?;
-    crate::filesystem::execute_effects(&observation.mounts, effects.effects())?;
-    Ok(files)
-}
-
 /// Normalize foreign recurring-master roll-forwards in one mounted transaction.
 pub fn sync_master_rollforwards(workspace_root: &Path) -> Result<usize, WorkspaceError> {
     let observation = observe_calendar_resources(workspace_root)?;
@@ -1515,24 +1432,6 @@ mod tests {
         let store = read_plans_sync_store(temp.path(), &plans).unwrap();
         assert_eq!(store.plans_root, plans);
         assert!(store.actions.is_empty());
-    }
-
-    #[test]
-    fn occurrence_write_targets_the_plans_vdir() {
-        let temp = tempfile::tempdir().unwrap();
-        let project = temp.path().join("project");
-        let plans_root = project.join(".clearhead/plans");
-        let plan_file = plans_root.join("next/weekly.ics");
-        std::fs::create_dir_all(project.join(".clearhead/charters")).unwrap();
-        std::fs::create_dir_all(plan_file.parent().unwrap()).unwrap();
-        std::fs::write(&plan_file, PLAN).unwrap();
-        let plan_id =
-            clearhead_core::workspace::calendar::ics::plan_id_from_ics_uid("weekly@example.com");
-
-        apply_occurrence_op(&project, plan_id, "20260821T120000Z", &OccurrenceOp::Skip).unwrap();
-
-        let rendered = std::fs::read_to_string(&plan_file).unwrap();
-        assert!(rendered.contains("EXDATE:20260821T120000Z"));
     }
 
     #[test]

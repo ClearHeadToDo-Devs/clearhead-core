@@ -215,13 +215,6 @@ fn close_action_in_place(
     let Some((actions_path, open_actions)) =
         find_and_load_actions(ctx, file, charter, query, is_open_action, cascade)?
     else {
-        // Not a materialized line in any file — it may be a projected recurring
-        // occurrence, acted on by writing a deviation to its master rather than
-        // editing a line. Materialized actions always win, so this only runs
-        // after the file search comes up empty.
-        if try_close_occurrence(ctx, query, closing_state, dry_run)? {
-            return Ok(());
-        }
         return Err(verb_target_error(ctx, query)?.into());
     };
 
@@ -246,80 +239,6 @@ fn close_action_in_place(
     Ok(())
 }
 
-/// Close a *projected* recurring occurrence by recording a deviation on its
-/// master: `complete` → completed `RECURRENCE-ID` override, `cancel` → `EXDATE`
-/// (skip this instance). Returns `Ok(false)` when `query` matches no open
-/// projected occurrence, so the caller can fall through to its not-found error.
-///
-/// Occurrences have no `.actions` line; this is the write half of the
-/// operations-uniform / text-editing-not seam. The branch lives here, behind the
-/// operation, not in each command.
-fn try_close_occurrence(
-    ctx: &CommandContext,
-    query: &str,
-    closing_state: ActionState,
-    dry_run: bool,
-) -> anyhow::Result<bool> {
-    use anyhow::Context;
-
-    let model = ctx.load_model()?; // materialized-only; the present occurrence is a real line
-    let occurrences: Vec<&Action> = model
-        .all_actions()
-        .into_iter()
-        .filter(|action| action.external_occurrence_key.is_some())
-        .collect();
-    let Some(occurrence) = find_best_match(&occurrences, query, is_open_action)?.cloned() else {
-        return Ok(false);
-    };
-
-    let plan_id = occurrence
-        .plan_id
-        .context("projected occurrence is missing its plan_id handle")?;
-    let key = occurrence
-        .external_occurrence_key
-        .clone()
-        .context("projected occurrence is missing its occurrence key")?;
-    let op = match closing_state {
-        ActionState::Completed => clearhead_core::OccurrenceOp::Complete { at: Local::now() },
-        ActionState::Cancelled => clearhead_core::OccurrenceOp::Skip,
-        other => anyhow::bail!("cannot map state {other:?} to an occurrence operation"),
-    };
-
-    let files = clearhead_cli::filesystem::apply_occurrence_op_result(
-        &ctx.data_dir,
-        plan_id,
-        &key,
-        &op,
-        dry_run,
-    )?;
-
-    let outcome = match closing_state {
-        ActionState::Cancelled => VerbOutcome::Cancelled {
-            id: canonical_id(occurrence.id),
-            open_children: vec![],
-        },
-        _ => VerbOutcome::Completed {
-            id: canonical_id(occurrence.id),
-            open_children: vec![],
-        },
-    };
-    info!(%occurrence.id, %plan_id, "Occurrence deviation written ({:?})", closing_state);
-    if dry_run {
-        println!(
-            "{}",
-            serde_json::to_string(
-                &clearhead_core::workspace::transaction::TransactionOutcome::DryRun {
-                    operations: vec![outcome],
-                    files,
-                }
-            )?
-        );
-    } else {
-        emit(&outcome);
-    }
-    Ok(true)
-}
-
 /// Parse `--scheduled-at` as `@` reads it: a start, or a `start/end` block.
 fn parse_planned(
     scheduled_at: &Option<String>,
@@ -331,73 +250,6 @@ fn parse_planned(
                 .map_err(|e| anyhow::anyhow!("Invalid --scheduled-at '{}': {}", s, e))
         })
         .transpose()
-}
-
-/// Reschedule a *projected* recurring occurrence by writing a `RECURRENCE-ID`
-/// override with a new time — the update-path sibling of [`try_close_occurrence`].
-/// A projected occurrence has no line to text-edit, so only reschedule is
-/// supported; any other field edit is rejected. Returns `Ok(false)` when `query`
-/// matches no open projected occurrence (caller falls through to not-found).
-fn try_reschedule_occurrence(
-    ctx: &CommandContext,
-    query: &str,
-    new_scheduled: Option<chrono::DateTime<Local>>,
-    other_edits: bool,
-    dry_run: bool,
-) -> anyhow::Result<bool> {
-    use anyhow::Context;
-
-    let model = ctx.load_model()?;
-    let occurrences: Vec<&Action> = model
-        .all_actions()
-        .into_iter()
-        .filter(|action| action.external_occurrence_key.is_some())
-        .collect();
-    let Some(occurrence) = find_best_match(&occurrences, query, is_open_action)?.cloned() else {
-        return Ok(false);
-    };
-
-    if other_edits {
-        anyhow::bail!(
-            "a projected recurring occurrence supports only reschedule (--scheduled-at); \
-             edit the plan or a materialized action for other fields"
-        );
-    }
-    let Some(scheduled_at) = new_scheduled else {
-        anyhow::bail!("nothing to reschedule: pass --scheduled-at for a projected occurrence");
-    };
-
-    let plan_id = occurrence
-        .plan_id
-        .context("projected occurrence is missing its plan_id handle")?;
-    let key = occurrence
-        .external_occurrence_key
-        .clone()
-        .context("projected occurrence is missing its occurrence key")?;
-
-    if dry_run {
-        println!(
-            "Would reschedule occurrence {} to {}",
-            occurrence.id,
-            scheduled_at.format("%Y-%m-%d %H:%M"),
-        );
-        return Ok(true);
-    }
-
-    clearhead_cli::filesystem::apply_occurrence_op(
-        &ctx.data_dir,
-        plan_id,
-        &key,
-        &clearhead_core::OccurrenceOp::Reschedule {
-            scheduled_at: Some(scheduled_at),
-            scheduled_end: None,
-        },
-    )?;
-    info!(%occurrence.id, %plan_id, "Occurrence rescheduled via deviation");
-    emit(&VerbOutcome::Updated {
-        id: canonical_id(occurrence.id),
-    });
-    Ok(true)
 }
 
 /// Update an open action's fields.
@@ -428,20 +280,6 @@ pub fn update_action(
     let Some((actions_path, mut open_actions)) =
         find_and_load_open_actions(ctx, file, charter, query)?
     else {
-        // Not a materialized line — it may be a projected occurrence, which
-        // supports only operations (here: reschedule via a RECURRENCE-ID override).
-        let other_edits = name.is_some()
-            || priority.is_some()
-            || state.is_some()
-            || description.is_some()
-            || append_description.is_some()
-            || !context.is_empty()
-            || !predecessor.is_empty()
-            || sequential;
-        let new_start = clearhead_core::domain::time::planned_start(new_planned.as_ref());
-        if try_reschedule_occurrence(ctx, query, new_start, other_edits, dry_run)? {
-            return Ok(());
-        }
         return Err(verb_target_error(ctx, query)?.into());
     };
 
