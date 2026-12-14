@@ -66,10 +66,14 @@ fn accepting_a_kind_change_leaves_the_other_lines_as_they_were() {
         .assert()
         .success();
 
-    assert_eq!(
-        fs::read_to_string(&actions).unwrap(),
-        format!("{groceries}\n{call}\n")
+    // The Habit's first occurrence takes the Dentist line's place.
+    let text = fs::read_to_string(&actions).unwrap();
+    let (first, rest) = text.split_once('\n').unwrap();
+    assert!(
+        first.starts_with("[ ] Dentist @") && !first.contains(DENTIST) && !first.contains('*'),
+        "{text}"
     );
+    assert_eq!(rest, format!("{groceries}\n{call}\n"));
     let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
     assert!(!habits.contains('*'), "{habits}");
 }

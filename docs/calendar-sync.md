@@ -104,10 +104,16 @@ One-off → recurring:
   through the same `adopt` that takes in new phone series, so the sidecar
   facts (`uid`, `frame`, exceptions) and merge bases are written the same way
   and the next sync is idle. The Action leaves its actions file, sidecar and
-  one-off merge bases (`KindConversion`, applied in `prepare_sync`). Actions
-  that waited on it now wait on the first occurrence's derived id (waiting on
-  a Habit would wait for the whole series to end); `apply habits` generates
-  that occurrence. A child with its own calendar event refuses the accept.
+  one-off merge bases (`KindConversion`, applied in `prepare_sync`). The
+  Habit's first occurrence takes its place in the same write, even when its
+  slot has not arrived (`stamp_first`): the first slot no EXDATE excludes,
+  stamped by `stamp_occurrence` with the Habit's template (a named one read
+  by the host) and the calendar's edit for that slot, with the sidecar lineage
+  and merge bases catch-up records. Actions that waited on the one-off wait on
+  that occurrence (waiting on a Habit would wait for the whole series to end),
+  so doctor finds nothing dangling. Later slots stay with `apply habits`,
+  which skips the slot because its occurrence exists. A child with its own
+  calendar event refuses the accept.
   Telemetry records `converted_to_habit`.
 - **Revert** rewrites the event from the linked Action through the one-off
   mirror writer, with its recurrence and overrides removed. Nothing changes

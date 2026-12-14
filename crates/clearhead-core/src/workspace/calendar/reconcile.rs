@@ -963,6 +963,19 @@ pub fn prepare_sync(
             resource.sidecar.actions.remove(&id.to_string());
             store.clear_action_bases(*id);
         }
+        // As catch-up records a stamped occurrence.
+        if let Some(occurrence) = &conversion.occurrence {
+            resource
+                .sidecar
+                .actions
+                .entry(occurrence.id.to_string())
+                .or_default()
+                .occurrence = occurrence
+                .native_occurrence
+                .clone()
+                .map(crate::workspace::sidecar::OccurrenceLineage::Native);
+            super::habit_series::stamp_occurrence_base(&mut store, occurrence)?;
+        }
         dirty_sidecars.insert(conversion.actions_file.clone());
         changes
             .dirty_actions

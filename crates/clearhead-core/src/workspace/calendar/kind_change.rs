@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::PlanComponentKind;
 use crate::domain::habit_recurrence::HabitSchedule;
-use crate::domain::habit_slots::{SlotKey, occurrence_id};
+use crate::domain::habit_slots::NativeSlot;
 use crate::domain::time::{Bound, Planned, planned_end, with_planned_end, with_planned_start};
 use crate::domain::{Action, ActionState, Habit, collect_subtree_ids};
 use crate::reference::{ReferenceEntity, ReferenceSelection, select_argument_reference};
@@ -272,19 +272,22 @@ fn select<'a>(proposals: &'a [KindChange], query: &str) -> Result<&'a KindChange
 }
 
 /// What accepting a one-off made recurring changes beside the new Habit:
-/// the Action and its subtree leave `actions_file`, and Actions that waited
-/// on it, in `retargeted` files, now wait on the first occurrence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// the Action and its subtree leave `actions_file`, the first occurrence
+/// takes their place there, and Actions that waited on the Action, in
+/// `retargeted` files, now wait on that occurrence.
+#[derive(Debug, Clone, PartialEq)]
 pub struct KindConversion {
     pub actions_file: PathBuf,
     pub removed: Vec<Uuid>,
     pub retargeted: Vec<PathBuf>,
+    /// The first occurrence's root, for its sidecar lineage and merge bases.
+    /// None when it was not stamped (a closed Habit).
+    pub occurrence: Option<Action>,
 }
 
-/// The id of a new Habit's first occurrence: its first slot that no EXDATE
-/// excludes, keyed as catch-up keys it, so the id is the one `apply habits`
-/// will generate.
-pub(super) fn first_occurrence(habit: &Habit, facts: &serde_json::Value) -> Result<Uuid, String> {
+/// A new Habit's first slot that no EXDATE excludes, keyed as catch-up keys
+/// it, so its occurrence id is the one `apply habits` would generate.
+pub(super) fn first_slot(habit: &Habit, facts: &serde_json::Value) -> Result<NativeSlot, String> {
     let lines = |key| -> Vec<String> {
         facts
             .get(key)
@@ -302,9 +305,9 @@ pub(super) fn first_occurrence(habit: &Habit, facts: &serde_json::Value) -> Resu
     // and Core never reads the clock.
     let any = chrono::DateTime::UNIX_EPOCH.fixed_offset();
     for (_, slot) in schedule.slots(&any)? {
-        let key: SlotKey = slot?.key;
-        if !schedule.excluded().contains(&key) {
-            return Ok(occurrence_id(habit.definition.id, &key));
+        let slot = slot?;
+        if !schedule.excluded().contains(&slot.key) {
+            return Ok(slot);
         }
     }
     Err("the recurrence has no slot".into())

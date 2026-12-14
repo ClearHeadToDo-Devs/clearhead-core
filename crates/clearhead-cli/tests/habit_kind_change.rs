@@ -15,14 +15,18 @@ const WAITING: &str = "01951111-0000-7000-8000-0000000000a3";
 const OTHER: &str = "01951111-0000-7000-8000-0000000000a4";
 const HABIT: &str = "01951111-0000-7000-8000-000000000091";
 
-/// A synced one-off Dentist (with a child, a dependent and another one-off
-/// beside it) whose event the phone then made weekly.
 fn one_off_made_recurring() -> (TestEnv, PathBuf) {
+    one_off_made_recurring_on("2026-11-10")
+}
+
+/// A synced one-off Dentist on `day` (with a child, a dependent and another
+/// one-off beside it) whose event the phone then made weekly.
+fn one_off_made_recurring_on(day: &str) -> (TestEnv, PathBuf) {
     let env = TestEnv::new();
     env.write_actions(
         "next.actions",
         &format!(
-            "[ ] Dentist @2026-11-10T09:00:00Z/2026-11-10T10:00:00Z !2 +health #{ACTION}\n  >[ ] Bring the card #{CHILD}\n[ ] Pay the bill <#{ACTION} #{WAITING}\n[ ] Haircut @2026-11-12T09:00:00Z/2026-11-12T10:00:00Z #{OTHER}\n"
+            "[ ] Dentist @{day}T09:00:00Z/{day}T10:00:00Z !2 +health #{ACTION}\n  >[ ] Bring the card #{CHILD}\n[ ] Pay the bill <#{ACTION} #{WAITING}\n[ ] Haircut @2026-11-12T09:00:00Z/2026-11-12T10:00:00Z #{OTHER}\n"
         ),
     );
     env.command().args(["sync", "calendar"]).assert().success();
@@ -288,39 +292,144 @@ fn accepting_a_one_off_made_recurring_keeps_its_uuid_as_the_habit_id() {
     env.command().args(["sync", "calendar"]).assert().success();
 }
 
-#[test]
-fn an_action_waiting_on_the_converted_one_off_waits_on_its_first_occurrence() {
-    let (env, _) = one_off_made_recurring();
+fn accept(env: &TestEnv) {
     env.command()
         .args(["sync", "calendar", "--accept", &format!("#{ACTION}")])
         .assert()
         .success();
-    let first = first_occurrence(ACTION, "U:2026-11-10T09:00:00Z");
-    let waiting = |env: &TestEnv| {
-        clearhead_cli::filesystem::load_domain_model(&env.data_dir)
-            .unwrap()
-            .all_actions()
-            .into_iter()
-            .find(|a| a.id.to_string() == WAITING)
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(waiting(&env).depends_on(), vec![first]);
+}
 
-    clearhead_cli::filesystem::habits::apply_habits(
+/// Doctor reports no error (exit 0), at most warnings (exit 1).
+fn assert_doctor_finds_no_error(env: &TestEnv) {
+    let output = env.std_command().arg("doctor").output().unwrap();
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn occurrence_ids(env: &TestEnv) -> Vec<uuid::Uuid> {
+    let mut occurrences = habit_occurrences(env, ACTION);
+    occurrences.sort_by_key(|a| a.native_occurrence.as_ref().unwrap().occurrence_key.clone());
+    occurrences.iter().map(|a| a.id).collect()
+}
+
+#[test]
+fn accepting_a_future_one_off_made_recurring_creates_its_first_occurrence_at_once() {
+    let (env, _) = one_off_made_recurring_on("2030-01-08");
+    accept(&env);
+    let first = first_occurrence(ACTION, "U:2030-01-08T09:00:00Z");
+    assert_eq!(occurrence_ids(&env), vec![first]);
+    let occurrence = action(&env, &first.to_string());
+    assert_eq!(
+        occurrence.planned.unwrap().to_string(),
+        "2030-01-08T09:00:00Z/2030-01-08T10:00:00Z"
+    );
+    assert_eq!(action(&env, WAITING).depends_on(), vec![first]);
+    assert_doctor_finds_no_error(&env);
+    assert_idle(&env);
+
+    // After the first slot, before the second: nothing left to generate.
+    let before = snapshot_tree(&env.data_dir);
+    let applied = clearhead_cli::filesystem::habits::apply_habits(
         &env.data_dir,
-        "2026-11-11T12:00:00Z".parse().unwrap(),
+        "2030-01-09T12:00:00Z".parse().unwrap(),
         100,
         false,
     )
     .unwrap();
-    assert_eq!(
-        habit_occurrences(&env, ACTION)
-            .iter()
-            .map(|a| a.id)
-            .collect::<Vec<_>>(),
-        vec![first]
+    assert_eq!(applied.occurrences, 0);
+    assert_eq!(snapshot_tree(&env.data_dir), before);
+}
+
+#[test]
+fn accepting_creates_only_the_first_occurrence_and_apply_habits_the_later_arrived_ones() {
+    let (env, _) = one_off_made_recurring();
+    accept(&env);
+    let first = first_occurrence(ACTION, "U:2026-11-10T09:00:00Z");
+    assert_eq!(occurrence_ids(&env), vec![first]);
+    let steps: Vec<_> = clearhead_cli::filesystem::load_domain_model(&env.data_dir)
+        .unwrap()
+        .all_actions()
+        .into_iter()
+        .filter(|a| a.parent_id == Some(first))
+        .map(|a| a.name.clone())
+        .collect();
+    assert_eq!(steps, vec!["Bring the card"]);
+    assert_doctor_finds_no_error(&env);
+
+    clearhead_cli::filesystem::habits::apply_habits(
+        &env.data_dir,
+        "2026-11-25T12:00:00Z".parse().unwrap(),
+        100,
+        false,
+    )
+    .unwrap();
+    let second = first_occurrence(ACTION, "U:2026-11-17T09:00:00Z");
+    let third = first_occurrence(ACTION, "U:2026-11-24T09:00:00Z");
+    assert_eq!(occurrence_ids(&env), vec![first, second, third]);
+
+    // Accept writes the lineage catch-up writes, but for the slot.
+    let sidecar = sidecar(&env);
+    let lineage = |id: uuid::Uuid| {
+        let mut lineage = sidecar["actions"][id.to_string()]["occurrence"].clone();
+        let fields = lineage.as_object_mut().expect("occurrence lineage");
+        assert!(fields.remove("occurrence_key").is_some(), "{sidecar}");
+        fields.remove("scheduled_at");
+        lineage
+    };
+    assert_eq!(lineage(first), lineage(second));
+}
+
+#[test]
+fn accepting_stamps_the_first_occurrence_from_a_named_template() {
+    const STEP: &str = "01951111-0000-7000-8000-0000000000a5";
+    let env = TestEnv::new();
+    env.write_actions(
+        "next.actions",
+        &format!("[ ] Checkup @2030-01-08T09:00:00Z/2030-01-08T10:00:00Z #{ACTION}\n"),
     );
+    env.write_actions(
+        "templates/visit.actions",
+        &format!("[ ] Fill the form #{STEP}\n"),
+    );
+    env.command().args(["sync", "calendar"]).assert().success();
+    let path = env.data_dir.join(format!("plans/next/{ACTION}.ics"));
+    let one_off = fs::read_to_string(&path).unwrap();
+    assert!(!one_off.contains("DESCRIPTION"), "{one_off}");
+    fs::write(
+        &path,
+        one_off.replacen(
+            "\r\nSUMMARY:",
+            "\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\nDESCRIPTION:template: visit\r\nSUMMARY:",
+            1,
+        ),
+    )
+    .unwrap();
+    accept(&env);
+    let first = first_occurrence(ACTION, "U:2030-01-08T09:00:00Z");
+    let steps: Vec<_> = clearhead_cli::filesystem::load_domain_model(&env.data_dir)
+        .unwrap()
+        .all_actions()
+        .into_iter()
+        .filter(|a| a.parent_id == Some(first))
+        .map(|a| a.name.clone())
+        .collect();
+    assert_eq!(steps, vec!["Fill the form"]);
+    assert_doctor_finds_no_error(&env);
+    assert_idle(&env);
+}
+
+#[test]
+fn an_action_waiting_on_the_converted_one_off_waits_on_its_first_occurrence() {
+    let (env, _) = one_off_made_recurring();
+    accept(&env);
+    let first = first_occurrence(ACTION, "U:2026-11-10T09:00:00Z");
+    let waiting = |env: &TestEnv| action(env, WAITING);
+    assert_eq!(waiting(&env).depends_on(), vec![first]);
+
     env.command()
         .args(["complete", "action", &format!("#{first}"), "--cascade"])
         .assert()

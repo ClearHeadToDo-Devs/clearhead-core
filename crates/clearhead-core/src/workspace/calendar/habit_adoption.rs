@@ -14,18 +14,31 @@ use icalendar::{Calendar, CalendarComponent, Component};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::domain::habit_slots::{NativeSlot, occurrence_id};
 use crate::domain::time::Bound;
 use crate::domain::{Action, collect_subtree_ids};
-use crate::workspace::actions::{OutputFormat, SourceMetadata, format};
+use crate::workspace::actions::{
+    OutputFormat, ParseMode, ParsedDocument, SourceMetadata, SourcedAction, format,
+    parse_actions_with_mode,
+};
 use crate::workspace::habit_files::habits_from_actions;
+use crate::workspace::habit_stamp::{StampSource, stamp_occurrence};
+use crate::workspace::predecessors::PredecessorScope;
 use crate::workspace::resource::{ExpectedResource, ResourceLocation};
 use crate::workspace::{Workspace, WorkspaceError};
 
 use super::habit_fields::{SeriesBlock, SeriesExceptions};
+use super::habit_occurrences::{overlay, slot_key};
 use super::ics::plan_id_from_ics_uid;
 use super::kind_change::{self, HabitEnding, KindAnswer, KindAnswers, KindChange, KindConversion};
 use super::reconcile::SyncCalendarWrite;
 use super::sync_store::PlansSyncStore;
+
+/// The host's read of a named template for a Habit in `habits_file`
+/// (relative to the charters directory): its path and parsed text, or None
+/// when no template has that name.
+pub type TemplateLookup<'a> =
+    &'a dyn Fn(&Path, &str) -> Result<Option<(PathBuf, ParsedDocument)>, String>;
 
 /// A calendar resource the host read, handed to pure calendar preparation.
 #[derive(Clone, Debug)]
@@ -89,7 +102,9 @@ pub(super) fn habit_uid(id: Uuid, metadata: Option<&Value>) -> String {
 /// still owns that became recurring on the calendar is held, and a Habit whose
 /// event lost its recurrence is left for the series merge to skip. `answers`
 /// accept or revert the kind changes they name; `now` dates a Habit an
-/// accepted answer ends.
+/// accepted answer ends, and `templates` reads the named template of a
+/// Habit an accepted answer makes.
+#[allow(clippy::too_many_arguments)]
 pub fn adopt_series(
     workspace: &mut Workspace,
     resources: &[PlanResourceState],
@@ -98,6 +113,7 @@ pub fn adopt_series(
     answers: &KindAnswers,
     now: DateTime<Local>,
     mut new_id: impl FnMut() -> Uuid,
+    templates: TemplateLookup<'_>,
 ) -> Result<SeriesAdoption, WorkspaceError> {
     let claimed: HashMap<String, Uuid> = workspace
         .charters
@@ -202,7 +218,7 @@ pub fn adopt_series(
         match answer {
             KindAnswer::Accept => {
                 let (charter, adoption, conversion) =
-                    convert(workspace, resource, id).map_err(failed)?;
+                    convert(workspace, resource, id, templates).map_err(failed)?;
                 record_facts(sidecars, workspace, charter, &adoption);
                 found.habits.push(adoption);
                 found.conversions.push(conversion);
@@ -283,13 +299,15 @@ fn record_facts(
 
 /// Accept a one-off made recurring as a text kind change does (`process.md`):
 /// its line and subtree become the Habit and its template, keeping the
-/// Action's UUID, and leave the actions file. Actions that waited on it wait
-/// on the first occurrence instead: waiting on a Habit waits for the whole
-/// series to end (`linting.md`, E009).
+/// Action's UUID, and leave the actions file. The Habit's first occurrence
+/// takes their place at once, even before its slot arrives, and Actions that
+/// waited on the one-off wait on it: waiting on a Habit waits for the whole
+/// series to end (`linting.md`, E009). Later slots stay with `apply habits`.
 fn convert(
     workspace: &mut Workspace,
     resource: &PlanResourceState,
     id: Uuid,
+    templates: TemplateLookup<'_>,
 ) -> Result<(usize, HabitAdoption, KindConversion), String> {
     let calendar: Calendar = resource.source.parse()?;
     let (uid, _) = recurring_master(&calendar).ok_or("no series")?;
@@ -323,10 +341,28 @@ fn convert(
         .habits
         .last()
         .ok_or("no Habit")?;
-    let first = kind_change::first_occurrence(habit, &adoption.facts)?;
+    let slot = kind_change::first_slot(habit, &adoption.facts)?;
+    let first = occurrence_id(id, &slot.key);
+    let position = workspace.charters[charter]
+        .actions
+        .iter()
+        .position(|a| a.action.id == id)
+        .ok_or("no Action")?;
     workspace.charters[charter]
         .actions
         .retain(|a| !removed.contains(&a.action.id));
+    let occurrence = stamp_first(workspace, charter, &adoption, &slot, &calendar, templates)?;
+    if let Some(tree) = &occurrence {
+        let actions = &mut workspace.charters[charter].actions;
+        let position = position.min(actions.len());
+        actions.splice(
+            position..position,
+            tree.iter().cloned().map(|action| SourcedAction {
+                action,
+                source_metadata: None,
+            }),
+        );
+    }
     let mut retargeted = Vec::new();
     for charter in &mut workspace.charters {
         let mut touched = false;
@@ -351,8 +387,65 @@ fn convert(
             actions_file,
             removed,
             retargeted,
+            occurrence: occurrence.and_then(|tree| tree.into_iter().next()),
         },
     ))
+}
+
+/// The new Habit's occurrence at `slot`, stamped as catch-up stamps it: from
+/// its template, with the calendar's edit for that slot when it has one. None
+/// when the Habit is closed or the occurrence already exists.
+fn stamp_first(
+    workspace: &Workspace,
+    charter: usize,
+    adoption: &HabitAdoption,
+    slot: &NativeSlot,
+    calendar: &Calendar,
+    templates: TemplateLookup<'_>,
+) -> Result<Option<Vec<Action>>, String> {
+    if find_action(workspace, occurrence_id(adoption.id, &slot.key)).is_some() {
+        return Ok(None);
+    }
+    let doc = parse_actions_with_mode(&adoption.line, ParseMode::Strict)
+        .map_err(|e| e.to_string())?
+        .document;
+    let habit = habits_from_actions(&doc.actions).pop().ok_or("no Habit")?;
+    let template = match habit.template.as_deref() {
+        Some(name) if habit.children.is_empty() => templates(&adoption.habits_file, name)?,
+        _ => None,
+    };
+    let scope = PredecessorScope::new(&workspace.charters);
+    let Some(stamped) = stamp_occurrence(
+        StampSource::new(&adoption.habits_file, &doc),
+        adoption.id,
+        template
+            .as_ref()
+            .map(|(path, doc)| StampSource::new(path, doc)),
+        slot,
+        &scope,
+        Some(workspace.charters[charter].id),
+    )
+    .map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let mut tree = stamped.actions().to_vec();
+    // As `take_pending_override` applies it; an unreadable edit is held.
+    if let Some(edit) = calendar
+        .components
+        .iter()
+        .filter_map(CalendarComponent::as_event)
+        .find(|e| {
+            e.property_value("RECURRENCE-ID").is_some()
+                && slot_key(calendar, e).is_ok_and(|key| key == slot.key)
+        })
+    {
+        let mut edited = tree[0].clone();
+        if overlay(calendar, edit, &mut edited).is_ok() {
+            tree[0] = edited;
+        }
+    }
+    Ok(Some(tree))
 }
 
 /// The UID of a resource's recurring master, and the master when it is a

@@ -9,6 +9,7 @@ use uuid::Uuid;
 use clearhead_core::PlanComponentKind;
 use clearhead_core::action_mirror_path;
 use clearhead_core::domain::{ActionState, DomainModel};
+use clearhead_core::workspace::actions::{ParseMode, ParsedDocument, parse_actions_with_mode};
 use clearhead_core::workspace::calendar::habit_adoption::{PlanResourceState, adopt_series};
 use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
@@ -295,6 +296,7 @@ fn prepare_calendar_sync(
         &options.answers,
         now,
         Uuid::now_v7,
+        &|habits_file, name| read_template(&mounts, habits_file, name),
     )?;
     let converted: HashSet<Uuid> = found.converted.iter().map(|(id, _)| *id).collect();
     let adopted: Vec<_> = found
@@ -860,6 +862,28 @@ fn sync_action_resources(
         });
     }
     Ok(resources)
+}
+
+/// A Habit's named template, resolved from its charter's directory as
+/// `apply habits` resolves it.
+fn read_template(
+    mounts: &NativeWorkspaceMounts,
+    habits_file: &Path,
+    name: &str,
+) -> Result<Option<(PathBuf, ParsedDocument)>, String> {
+    let habits_file = mounts.charter_root().join(habits_file);
+    let charter_dir = habits_file.parent().ok_or("habits file has no directory")?;
+    let Some(path) =
+        crate::filesystem::templates::resolve_template(charter_dir, &mounts.workspace, name)
+            .map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let source = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let document = parse_actions_with_mode(&source, ParseMode::Strict)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .document;
+    Ok(Some((path, document)))
 }
 
 fn sync_read_preconditions(
