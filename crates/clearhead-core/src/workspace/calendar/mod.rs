@@ -25,10 +25,9 @@ pub mod sync_store;
 
 pub use expand::render_occurrences;
 pub use ics::{
-    ICSPlan, OccurrenceActionFields, OccurrenceOp, OccurrenceOverride, PlanActionProjection,
-    PlanTaskFields, action_to_vtodo, actions_to_icalendar, canonical_occurrence_key,
-    occurrence_action_id, plan_to_vevent, plan_to_vtodo, plans_to_icalendar,
-    plans_to_icalendar_with_component, render_occurrence_action, render_occurrence_deviation,
+    ICSPlan, OccurrenceOverride, PlanActionProjection, PlanTaskFields, action_to_vtodo,
+    actions_to_icalendar, canonical_occurrence_key, occurrence_action_id, plan_to_vevent,
+    plan_to_vtodo, plans_to_icalendar, plans_to_icalendar_with_component,
     render_plan_resource_with_component,
 };
 pub use plans::{
