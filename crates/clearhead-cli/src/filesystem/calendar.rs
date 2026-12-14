@@ -293,6 +293,7 @@ fn prepare_calendar_sync(
         &mut metadata,
         &store,
         &options.answers,
+        now,
         Uuid::now_v7,
     )?;
     let converted: HashSet<Uuid> = found.converted.iter().map(|(id, _)| *id).collect();
@@ -317,6 +318,12 @@ fn prepare_calendar_sync(
         }
     }
     habit_exports.series.adopt(found.habits);
+    let ended: Vec<_> = found
+        .endings
+        .iter()
+        .map(|e| (e.habit_id, e.name.clone(), e.action_id))
+        .collect();
+    habit_exports.series.end(found.endings);
     // Native Habit resources and held recurring ones are not inputs to one-off
     // import or configured codec migration.
     let held_plan_ids: HashSet<Uuid> = found.held.iter().map(|(_, id)| *id).collect();
@@ -465,6 +472,8 @@ fn prepare_calendar_sync(
     report.kind_changes = found.kind_changes;
     report.kind_converted = found.converted;
     report.kind_reverted = found.reverted;
+    report.kind_ended = ended;
+    report.kind_restored = found.restored;
     report.warnings.extend(habit_exports.warnings);
     let mut mirror_resources = linked_mirrors;
     report

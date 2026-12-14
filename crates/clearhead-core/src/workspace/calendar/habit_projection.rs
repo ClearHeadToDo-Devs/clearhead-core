@@ -36,6 +36,15 @@ pub fn plan_habit_exports(
 ) -> Result<HabitExports, WorkspaceError> {
     let mut exports = HabitExports::default();
     let mut habits = BTreeMap::new();
+    // An event a one-off Action links is that Action's, even when a Habit
+    // made one-off and ended there once claimed its UID.
+    let linked: HashSet<Uuid> = workspace
+        .charters
+        .iter()
+        .flat_map(|charter| &charter.actions)
+        .filter(|a| a.action.native_occurrence.is_none())
+        .filter_map(|a| a.action.plan_id)
+        .collect();
     for charter in &workspace.charters {
         for habit in &charter.habits {
             let id = habit.definition.id;
@@ -52,6 +61,11 @@ pub fn plan_habit_exports(
             }
             let metadata = sidecars.get(&charter.plans_dir);
             let uid = super::habit_adoption::habit_uid(id, metadata);
+            if habit.definition.state.is_terminal()
+                && linked.contains(&super::ics::plan_id_from_ics_uid(&uid))
+            {
+                continue;
+            }
             if habits
                 .insert(uid.clone(), (charter, habit, metadata))
                 .is_some()
@@ -174,7 +188,7 @@ fn component_address(component: &impl Component) -> (Option<&str>, bool) {
     )
 }
 
-fn render_habit_master(
+pub(super) fn render_habit_master(
     habit: &Habit,
     metadata: Option<&serde_json::Value>,
     now: DateTime<Utc>,

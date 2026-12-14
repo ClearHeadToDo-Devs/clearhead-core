@@ -9,10 +9,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Local};
 use icalendar::{Calendar, CalendarComponent, Component};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::domain::time::Bound;
 use crate::domain::{Action, collect_subtree_ids};
 use crate::workspace::actions::{OutputFormat, SourceMetadata, format};
 use crate::workspace::habit_files::habits_from_actions;
@@ -21,7 +23,7 @@ use crate::workspace::{Workspace, WorkspaceError};
 
 use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::ics::plan_id_from_ics_uid;
-use super::kind_change::{self, KindAnswer, KindAnswers, KindChange, KindConversion};
+use super::kind_change::{self, HabitEnding, KindAnswer, KindAnswers, KindChange, KindConversion};
 use super::reconcile::SyncCalendarWrite;
 use super::sync_store::PlansSyncStore;
 
@@ -45,9 +47,14 @@ pub struct SeriesAdoption {
     /// Accepted one-offs made recurring: their Habits are in `habits`.
     pub conversions: Vec<KindConversion>,
     pub converted: Vec<(Uuid, String)>,
-    /// Reverted one-offs made recurring: the event rewritten as the one-off.
+    /// Reverted kind changes: the event rewritten as the one-off, or as the
+    /// Habit's series.
     pub reverts: Vec<SyncCalendarWrite>,
     pub reverted: Vec<(Uuid, String)>,
+    /// Accepted Habits made one-off: what each ending changed.
+    pub endings: Vec<HabitEnding>,
+    /// Reverted Habits made one-off (id and name).
+    pub restored: Vec<(Uuid, String)>,
     pub warnings: Vec<String>,
 }
 
@@ -81,13 +88,15 @@ pub(super) fn habit_uid(id: Uuid, metadata: Option<&Value>) -> String {
 /// proposed, never silently applied (`process.md`): a one-off a linked Action
 /// still owns that became recurring on the calendar is held, and a Habit whose
 /// event lost its recurrence is left for the series merge to skip. `answers`
-/// accept or revert the one-offs made recurring that they name.
+/// accept or revert the kind changes they name; `now` dates a Habit an
+/// accepted answer ends.
 pub fn adopt_series(
     workspace: &mut Workspace,
     resources: &[PlanResourceState],
     sidecars: &mut BTreeMap<PathBuf, Value>,
     store: &PlansSyncStore,
     answers: &KindAnswers,
+    now: DateTime<Local>,
     mut new_id: impl FnMut() -> Uuid,
 ) -> Result<SeriesAdoption, WorkspaceError> {
     let claimed: HashMap<String, Uuid> = workspace
@@ -112,6 +121,7 @@ pub fn adopt_series(
         .collect();
     let mut found = SeriesAdoption::default();
     let mut made_recurring = Vec::new();
+    let mut made_one_off = Vec::new();
     for resource in resources {
         let Ok(calendar) = resource.source.parse::<Calendar>() else {
             continue;
@@ -127,6 +137,7 @@ pub fn adopt_series(
             found.kind_changes.push(kind_change::habit_made_one_off(
                 workspace, habit, location, &calendar, event,
             ));
+            made_one_off.push((resource, habit.definition.id));
             continue;
         }
         let Some((uid, event)) = recurring_master(&calendar) else {
@@ -210,6 +221,46 @@ pub fn adopt_series(
                         .map_err(failed)?,
                 });
                 found.reverted.push((id, name));
+            }
+        }
+        found.kind_changes.retain(|change| change.id != id);
+    }
+    for (resource, id) in made_one_off {
+        let Some(answer) = answers.get(&id) else {
+            continue;
+        };
+        let name =
+            find_habit(workspace, id).map_or_else(String::new, |h| h.definition.name.clone());
+        let failed = |error: String| {
+            WorkspaceError::Actions(format!(
+                "cannot answer the kind change of {name} #{id}: {error}"
+            ))
+        };
+        let calendar: Calendar = resource.source.parse().map_err(failed)?;
+        match answer {
+            KindAnswer::Accept => {
+                let ending = kind_change::end_habit(workspace, &calendar, id, Bound::minute(now))
+                    .map_err(failed)?;
+                found.endings.push(ending);
+            }
+            KindAnswer::Revert => {
+                let charter = workspace
+                    .charters
+                    .iter()
+                    .find(|c| c.habits.iter().any(|h| h.definition.id == id))
+                    .ok_or_else(|| failed("no Habit".into()))?;
+                let habit = find_habit(workspace, id).ok_or_else(|| failed("no Habit".into()))?;
+                found.reverts.push(SyncCalendarWrite {
+                    location: resource.location.clone(),
+                    content: kind_change::revert_to_habit(
+                        &resource.source,
+                        habit,
+                        sidecars.get(&charter.plans_dir),
+                        now.to_utc(),
+                    )
+                    .map_err(failed)?,
+                });
+                found.restored.push((id, name));
             }
         }
         found.kind_changes.retain(|change| change.id != id);

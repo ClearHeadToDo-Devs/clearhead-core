@@ -43,24 +43,41 @@ fn one_off_made_recurring() -> (TestEnv, PathBuf) {
 
 /// A synced Habit with one open occurrence, whose event then lost its RRULE.
 fn habit_made_one_off() -> (TestEnv, PathBuf) {
+    habit_made_one_off_after(Some("2026-11-09T12:00:00Z"))
+}
+
+const REVIEW: &str =
+    "[ ] Review @2026-11-09T09:00Z/2026-11-09T10:00Z R:FREQ=DAILY;COUNT=3 !1 +work";
+const INBOX: &str = "01951111-0000-7000-8000-000000000092";
+
+/// A synced daily Habit (three slots from 2026-11-09, with a template step),
+/// its occurrences generated up to `applied` if given, whose event then lost
+/// its RRULE. The single event left stays at the series start.
+fn habit_made_one_off_after(applied: Option<&str>) -> (TestEnv, PathBuf) {
     let env = TestEnv::new();
     env.write_actions(
         "next.habits.actions",
-        &format!(
-            "[ ] Review @2026-11-09T09:00Z/2026-11-09T10:00Z R:FREQ=DAILY;COUNT=3 !1 +work #{HABIT}\n  >[ ] Clear the inbox #01951111-0000-7000-8000-000000000092\n"
-        ),
+        &format!("{REVIEW} #{HABIT}\n  >[ ] Clear the inbox #{INBOX}\n"),
     );
     env.write_actions("next.actions", "");
     env.command().args(["sync", "calendar"]).assert().success();
-    clearhead_cli::filesystem::habits::apply_habits(
-        &env.data_dir,
-        "2026-11-09T12:00:00Z".parse().unwrap(),
-        100,
-        false,
-    )
-    .unwrap();
-    env.command().args(["sync", "calendar"]).assert().success();
-    let path = env.data_dir.join(format!("plans/next/{HABIT}.ics"));
+    if let Some(applied) = applied {
+        clearhead_cli::filesystem::habits::apply_habits(
+            &env.data_dir,
+            applied.parse().unwrap(),
+            100,
+            false,
+        )
+        .unwrap();
+        env.command().args(["sync", "calendar"]).assert().success();
+    }
+    let path = drop_recurrence(&env, HABIT);
+    (env, path)
+}
+
+/// The phone makes a synced series a single event, as "does not repeat" does.
+fn drop_recurrence(env: &TestEnv, uid: &str) -> PathBuf {
+    let path = env.data_dir.join(format!("plans/next/{uid}.ics"));
     let series = fs::read_to_string(&path).unwrap();
     let single: String = series
         .lines()
@@ -69,7 +86,7 @@ fn habit_made_one_off() -> (TestEnv, PathBuf) {
         .collect();
     assert_ne!(single.len(), series.len());
     fs::write(&path, single).unwrap();
-    (env, path)
+    path
 }
 
 /// Sync (and the dry run) exit 2, printing `expected`, and change nothing.
@@ -130,7 +147,7 @@ fn a_habit_whose_event_lost_its_recurrence_is_proposed_and_deferred() {
         &[
             "recurring → one-off",
             &format!("Weekly review #{HABIT}"),
-            "@2026-11-09T09:00:00Z/2026-11-09T10:00:00Z",
+            "@2026-11-09T09:00Z/2026-11-09T10:00Z",
             "Clear the inbox",
             "priority 1",
             "+work",
@@ -383,21 +400,167 @@ fn an_answer_that_names_no_proposal_is_refused_and_changes_nothing() {
     assert_eq!(snapshot_tree(&env.data_dir), before);
 }
 
+fn action(env: &TestEnv, id: &str) -> clearhead_core::Action {
+    clearhead_cli::filesystem::load_domain_model(&env.data_dir)
+        .unwrap()
+        .all_actions()
+        .into_iter()
+        .find(|a| a.id.to_string() == id)
+        .unwrap_or_else(|| panic!("no Action #{id}"))
+        .clone()
+}
+
+fn sidecar(env: &TestEnv) -> serde_json::Value {
+    serde_json::from_str(&fs::read_to_string(env.data_dir.join("charters/.next.json")).unwrap())
+        .unwrap()
+}
+
+fn plan_id(uid: &str) -> Option<uuid::Uuid> {
+    Some(clearhead_core::workspace::calendar::ics::plan_id_from_ics_uid(uid))
+}
+
 #[test]
-fn answering_a_recurring_to_one_off_change_is_not_yet_supported() {
-    let (env, _) = habit_made_one_off();
-    let before = snapshot_tree(&env.data_dir);
-    for answer in ["--accept", "--revert"] {
-        env.command()
-            .args(["sync", "calendar", answer, &format!("#{HABIT}")])
-            .assert()
-            .code(1)
-            .stderr(contains("not yet supported"));
-    }
+fn the_proposal_shows_where_the_newest_occurrence_moves() {
+    let (env, _) = habit_made_one_off_after(Some("2026-11-11T12:00:00Z"));
+    let newest = first_occurrence(HABIT, "U:2026-11-11T09:00:00Z");
+    env.command()
+        .args(["sync", "calendar", "--dry-run"])
+        .assert()
+        .code(2)
+        .stdout(contains(format!(
+            "open occurrence #{newest} (@2026-11-11T09:00Z/2026-11-11T10:00Z) becomes the one-off Action at @2026-11-09T09:00Z/2026-11-09T10:00Z, 2 older open occurrence(s) stay open"
+        )));
+}
+
+#[test]
+fn accepting_a_habit_made_one_off_completes_it_and_its_newest_occurrence_becomes_the_one_off() {
+    let (env, path) = habit_made_one_off_after(Some("2026-11-11T12:00:00Z"));
+    let slots = ["09", "10", "11"]
+        .map(|day| first_occurrence(HABIT, &format!("U:2026-11-{day}T09:00:00Z")).to_string());
+    env.command()
+        .args(["sync", "calendar", "--accept", &format!("#{HABIT}")])
+        .assert()
+        .success()
+        .stdout(contains(format!(
+            "kind change accepted, Habit ended: Review #{HABIT}"
+        )));
+
+    let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
+    let closed = REVIEW.replacen("[ ]", "[x]", 1);
+    assert!(habits.starts_with(&closed), "{habits}");
+    assert!(
+        habits.contains(" %20") && habits.contains(&format!("Clear the inbox #{INBOX}")),
+        "{habits}"
+    );
+
+    let one_off = action(&env, &slots[2]);
+    assert!(one_off.native_occurrence.is_none(), "{one_off:?}");
+    assert_eq!(one_off.plan_id, plan_id(HABIT));
+    assert!(
+        one_off
+            .planned
+            .unwrap()
+            .to_string()
+            .starts_with("2026-11-09T09:00"),
+        "the block comes from the event: {:?}",
+        one_off.planned
+    );
+    assert_eq!(sidecar(&env)["actions"][&slots[2]]["plan"]["uid"], HABIT);
+    let older: Vec<_> = habit_occurrences(&env, HABIT)
+        .into_iter()
+        .map(|a| (a.id.to_string(), a.state))
+        .collect();
+    assert_eq!(
+        older,
+        vec![
+            (slots[0].clone(), clearhead_core::ActionState::NotStarted),
+            (slots[1].clone(), clearhead_core::ActionState::NotStarted),
+        ]
+    );
+    assert!(!fs::read_to_string(&path).unwrap().contains("RRULE"));
+    assert_idle(&env);
+}
+
+#[test]
+fn accepting_a_habit_made_one_off_with_no_open_occurrence_keeps_the_habit_uuid() {
+    let (env, _) = habit_made_one_off_after(None);
+    env.command()
+        .args(["sync", "calendar", "--accept", &format!("#{HABIT}")])
+        .assert()
+        .success();
+
+    let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
+    assert!(
+        !habits.contains(HABIT) && !habits.contains(INBOX),
+        "{habits}"
+    );
+    let one_off = action(&env, HABIT);
+    assert_eq!(one_off.name, "Review");
+    assert_eq!(one_off.plan_id, plan_id(HABIT));
+    assert!(one_off.recurrence_rule.is_none(), "{one_off:?}");
+    assert_eq!(one_off.priority, Some(1));
+    assert_eq!(
+        action(&env, INBOX).parent_id.map(|id| id.to_string()),
+        Some(HABIT.to_owned())
+    );
+    let sidecar = sidecar(&env);
+    assert_eq!(sidecar["actions"][HABIT]["plan"]["uid"], HABIT, "{sidecar}");
+    assert!(sidecar["habits"].get(HABIT).is_none(), "{sidecar}");
+    assert_idle(&env);
+}
+
+#[test]
+fn reverting_a_habit_made_one_off_restores_its_series_and_changes_nothing_here() {
+    let (env, path) = habit_made_one_off();
+    let charters = snapshot_tree(&env.data_dir.join("charters"));
+    env.command()
+        .args(["sync", "calendar", "--revert", &format!("#{HABIT}")])
+        .assert()
+        .success()
+        .stdout(contains(format!(
+            "kind change reverted, recurring again: Review #{HABIT}"
+        )));
+    let event = fs::read_to_string(&path).unwrap();
+    assert!(event.contains("RRULE:FREQ=DAILY;COUNT=3"), "{event}");
+    assert_eq!(snapshot_tree(&env.data_dir.join("charters")), charters);
+    assert_idle(&env);
+}
+
+#[test]
+fn accept_all_answers_kind_changes_in_both_directions() {
+    let env = TestEnv::new();
+    env.write_actions(
+        "next.actions",
+        &format!("[ ] Dentist @2026-11-10T09:00:00Z/2026-11-10T10:00:00Z #{ACTION}\n"),
+    );
+    env.write_actions("next.habits.actions", &format!("{REVIEW} #{HABIT}\n"));
+    env.command().args(["sync", "calendar"]).assert().success();
+    let dentist = env.data_dir.join(format!("plans/next/{ACTION}.ics"));
+    let one_off = fs::read_to_string(&dentist).unwrap();
+    fs::write(
+        &dentist,
+        one_off.replacen(
+            "\r\nSUMMARY:",
+            "\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:",
+            1,
+        ),
+    )
+    .unwrap();
+    drop_recurrence(&env, HABIT);
+
     env.command()
         .args(["sync", "calendar", "--accept-all"])
         .assert()
-        .code(2)
-        .stdout(contains("recurring → one-off"));
-    assert_eq!(snapshot_tree(&env.data_dir), before);
+        .success();
+    let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
+    assert!(
+        habits.contains(ACTION) && !habits.contains(HABIT),
+        "{habits}"
+    );
+    let actions = fs::read_to_string(env.data_dir.join("charters/next.actions")).unwrap();
+    assert!(
+        actions.contains(HABIT) && !actions.contains(ACTION),
+        "{actions}"
+    );
+    assert_idle(&env);
 }

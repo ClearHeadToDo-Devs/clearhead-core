@@ -25,6 +25,7 @@ pub use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::habit_fields::{description, equivalent_descriptions, facts};
 use super::habit_time::{fixed_timezone, fixed_tzid};
 use super::ics_write::write;
+use super::kind_change::HabitEnding;
 use super::reconcile::{OutcomeKind, Reconcile, kind, reconcile, reconcile_by, stamp_agreed};
 use super::sync_store::{PlansSyncStore, UID_FIELD};
 
@@ -154,6 +155,7 @@ pub struct HabitSeriesInput {
     observed: Vec<ObservedSeries>,
     pending: BTreeMap<Uuid, BTreeMap<String, String>>,
     adopted: Vec<HabitAdoption>,
+    ended: Vec<HabitEnding>,
     pub(super) warnings: Vec<String>,
     /// Immutable text reads obtained by the host for the resolved pulls.
     pub texts: BTreeMap<PathBuf, (ResourceLocation, String)>,
@@ -474,7 +476,19 @@ impl HabitSeriesInput {
             .filter(|series| pulls.contains(&series.id))
             .map(|series| series.path.as_path())
             .chain(self.adopted.iter().map(|a| a.habits_file.as_path()))
+            .chain(self.ended.iter().map(|e| e.habits_file.as_path()))
             .collect()
+    }
+
+    /// Habits an accepted kind change ended (`kind_change::end_habit`): sync
+    /// writes their habits text, sidecar link and merge bases.
+    pub fn end(&mut self, endings: Vec<HabitEnding>) {
+        self.ended.extend(endings);
+    }
+
+    /// The actions files an ending changed.
+    pub(super) fn ended_actions_files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.ended.iter().map(|ending| &ending.actions_file)
     }
 
     pub(super) fn apply_sidecars(
@@ -484,6 +498,35 @@ impl HabitSeriesInput {
         resources: &mut [super::reconcile::SyncActionResourceState],
     ) -> Result<BTreeSet<PathBuf>, WorkspaceError> {
         let mut dirty = BTreeSet::new();
+        for ending in &self.ended {
+            let resource = resources
+                .iter_mut()
+                .find(|r| r.actions_file == ending.actions_file)
+                .ok_or_else(|| {
+                    WorkspaceError::Parse("ended Habit sidecar evidence is missing".into())
+                })?;
+            let link = resource
+                .sidecar
+                .actions
+                .entry(ending.action_id.to_string())
+                .or_default();
+            link.occurrence = None;
+            link.plan = Some(crate::workspace::sidecar::ActionPlanLink {
+                uid: ending.uid.clone(),
+                occurrence_key: None,
+                extra: Default::default(),
+            });
+            if ending.closed.is_none()
+                && let Some(habits) = resource
+                    .sidecar
+                    .extra
+                    .get_mut("habits")
+                    .and_then(serde_json::Value::as_object_mut)
+            {
+                habits.remove(&ending.habit_id.to_string());
+            }
+            dirty.insert(ending.actions_file.clone());
+        }
         for adoption in &self.adopted {
             let (path, facts) = habit_sidecar(workspace, resources, adoption.id)?;
             facts.extend(adoption.facts.as_object().cloned().unwrap_or_default());
@@ -533,6 +576,15 @@ impl HabitSeriesInput {
     ) -> Result<(), WorkspaceError> {
         for (id, fields) in self.initial {
             fields.stamp(store, id)?;
+        }
+        for ending in &self.ended {
+            for id in [ending.habit_id, ending.action_id] {
+                if let Some(fields) = store.actions.get_mut(&id) {
+                    for key in [TITLE, RULE, DESCRIPTION, BLOCK, EXCEPTIONS] {
+                        fields.remove(key);
+                    }
+                }
+            }
         }
         let mut pulls: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let mut calendars = BTreeMap::new();
@@ -602,6 +654,28 @@ impl HabitSeriesInput {
                 effects.push(Effect::Write {
                     path: location.clone(),
                     bytes: patch_text(source, &entries)?.into_bytes(),
+                });
+            }
+        }
+        // After adoption appends and pulls, so each habits file is one write.
+        for ending in &self.ended {
+            let (location, source) = self.texts.get(&ending.habits_file).ok_or_else(|| {
+                WorkspaceError::Parse(format!(
+                    "missing text evidence for {}",
+                    ending.habits_file.display()
+                ))
+            })?;
+            if let Some(Effect::Write { bytes, .. }) = effects
+                .iter_mut()
+                .find(|effect| matches!(effect, Effect::Write { path, .. } if path == location))
+            {
+                let source = std::str::from_utf8(bytes)
+                    .map_err(|error| WorkspaceError::Parse(error.to_string()))?;
+                *bytes = end_text(source, ending)?.into_bytes();
+            } else {
+                effects.push(Effect::Write {
+                    path: location.clone(),
+                    bytes: end_text(source, ending)?.into_bytes(),
                 });
             }
         }
@@ -920,6 +994,60 @@ fn add_fixed_zone(calendar: &mut Calendar, block: &SeriesBlock) -> Result<(), Wo
         calendar.components.push(zone);
     }
     Ok(())
+}
+
+/// Close an ended Habit's row (`[x]` and its `%` date before its id), or
+/// remove the row and its template when it moved to the actions file. Other
+/// rows keep their bytes.
+fn end_text(source: &str, ending: &HabitEnding) -> Result<String, WorkspaceError> {
+    let parse = |text| parse_tree(text).map_err(WorkspaceError::Parse);
+    let tree = parse(source)?;
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    let row = root
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() == "root_action")
+        .find_map(|row| {
+            let mut metadata_cursor = row.walk();
+            let id = row
+                .children_by_field_name("metadata", &mut metadata_cursor)
+                .find(|node| node.kind() == "id")?;
+            let written = source[id.byte_range()].strip_prefix('#')?.trim();
+            (Uuid::parse_str(written).ok()? == ending.habit_id).then_some((row, id))
+        });
+    let Some((row, id)) = row else {
+        return Err(WorkspaceError::Parse(format!(
+            "cannot locate the Habit row #{}",
+            ending.habit_id
+        )));
+    };
+    let patches = match ending.closed {
+        Some(closed) => {
+            let state = row
+                .child_by_field_name("state")
+                .ok_or_else(|| WorkspaceError::Parse("Habit row has no state".into()))?;
+            vec![
+                (state.byte_range(), "[x]".to_owned()),
+                (id.start_byte()..id.start_byte(), format!("%{closed} ")),
+            ]
+        }
+        None => {
+            let rest = &source[row.end_byte()..];
+            let newline = if rest.starts_with("\r\n") {
+                2
+            } else {
+                usize::from(rest.starts_with('\n'))
+            };
+            vec![(row.start_byte()..row.end_byte() + newline, String::new())]
+        }
+    };
+    let updated = apply_patches(source, patches);
+    if parse(&updated)?.root_node().has_error() {
+        return Err(WorkspaceError::Parse(
+            "the ended Habit cannot be represented in Habit text".into(),
+        ));
+    }
+    Ok(updated)
 }
 
 fn apply_patches(source: &str, mut patches: Vec<(Range<usize>, String)>) -> String {

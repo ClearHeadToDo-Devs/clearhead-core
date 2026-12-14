@@ -86,9 +86,10 @@ exits 2 as for a conflict. Everything else syncs in the same run.
 
 Answers (`--accept <ref>`, `--revert <ref>`, repeatable, and `--accept-all`)
 are resolved against the proposals in `KindAnswers::resolve`; a reference that
-names no proposal stops the run. Only one-off → recurring can be answered so
-far: naming a recurring → one-off proposal is refused as not yet supported, and
-`--accept-all` leaves it deferred.
+names no proposal stops the run. `--accept-all` accepts every proposal no
+answer names, in both directions.
+
+One-off → recurring:
 
 - **Accept** (`convert` in `habit_adoption.rs`) moves the Action's line and
   subtree to the habits file as the Habit and its template, keeping the UUID,
@@ -103,6 +104,28 @@ far: naming a recurring → one-off proposal is refused as not yet supported, an
 - **Revert** rewrites the event from the linked Action through the one-off
   mirror writer, with its recurrence and overrides removed. Nothing changes
   locally.
+
+Recurring → one-off (`end_habit` and `revert_to_habit` in `kind_change.rs`):
+
+- **Accept** ends the Habit. With open occurrences, the Habit is completed:
+  `[x]` with today's `%` date, patched into its row in the habits file
+  (`end_text` in `habit_series.rs`), since `[x]` stops generation and the
+  Habit was converted, not abandoned. The newest open occurrence keeps its id
+  and becomes the one-off: its sidecar lineage gives way to a Plan link to the
+  event's UID, and its block is the event's, written in the occurrence's own
+  zone and precision as a one-off pull writes it. The proposal shows that
+  block beside the occurrence's current one, because a client may leave the
+  single event at the series start. Older open occurrences stay open. With no
+  open occurrence, the Habit row and its template move to the actions file as
+  the one-off and its children, keeping their UUIDs, and the Habit's sidecar
+  facts go. Either way the Habit's merge bases are cleared and the one-off
+  path takes the event in the same run (a completed Habit no longer claims an
+  event a one-off links, in `plan_habit_exports`), so the next sync is idle.
+- **Revert** rewrites the event's master as the Habit's series through the
+  Habit master writer (recurrence, block, exceptions, name, description),
+  keeping its UID, other properties and the resource's other components.
+  Nothing changes locally. A Habit with pending occurrence overrides cannot be
+  rewritten this way and the revert fails.
 
 ## The merge rule
 

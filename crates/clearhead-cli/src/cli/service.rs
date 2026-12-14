@@ -192,7 +192,7 @@ fn exit_if_unresolved(conflicts: usize, kind_changes: usize) {
     }
     if kind_changes > 0 {
         eprintln!(
-            "{kind_changes} kind change(s) proposed and deferred: nothing changed for them, and the next sync asks again; answer with `clearhead sync calendar --accept '#<id>'`, `--revert '#<id>'` or `--accept-all` (recurring → one-off answers are not yet supported)"
+            "{kind_changes} kind change(s) proposed and deferred: nothing changed for them, and the next sync asks again; answer with `clearhead sync calendar --accept '#<id>'`, `--revert '#<id>'` or `--accept-all`"
         );
     }
     if conflicts > 0 || kind_changes > 0 {
@@ -245,11 +245,13 @@ fn render_kind_change(change: &clearhead_core::workspace::calendar::kind_change:
         KindDirection::RecurringToOneOff => {
             match change.open_occurrences.split_last() {
                 Some((newest, older)) => println!(
-                    "  ends the Habit; open occurrence #{newest} becomes the one-off Action, {} older open occurrence(s) stay open",
+                    "  completes the Habit; open occurrence #{newest} ({}) becomes the one-off Action at {}, {} older open occurrence(s) stay open",
+                    change.occurrence_block.as_deref().unwrap_or("no block"),
+                    change.block,
                     older.len()
                 ),
                 None => println!(
-                    "  ends the Habit; with no open occurrence, the one-off Action keeps #{}",
+                    "  ends the Habit; with no open occurrence, it becomes the one-off Action, keeping #{} and its template steps as children",
                     change.id
                 ),
             }
@@ -325,6 +327,14 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
     }
     for (id, name) in &report.kind_reverted {
         println!("push action → calendar kind change reverted, one-off again: {name} #{id}");
+    }
+    for (id, name, action) in &report.kind_ended {
+        println!(
+            "pull calendar → kind change accepted, Habit ended: {name} #{id}; one-off Action #{action}"
+        );
+    }
+    for (id, name) in &report.kind_restored {
+        println!("push habit → calendar kind change reverted, recurring again: {name} #{id}");
     }
     for lifecycle in &report.lifecycle {
         match lifecycle.kind {

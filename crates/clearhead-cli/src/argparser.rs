@@ -1154,8 +1154,7 @@ pub enum SyncTarget {
         #[arg(long, requires = "conflict")]
         action: Option<String>,
 
-        /// Accept a proposed kind change: '#<uuid or prefix>' (quoted) or urn:uuid:<uuid>; repeatable.
-        /// Only one-off → recurring can be answered yet.
+        /// Accept a proposed kind change: '#<uuid or prefix>' (quoted) or urn:uuid:<uuid>; repeatable
         #[arg(long, value_name = "REF")]
         accept: Vec<String>,
 
@@ -1163,7 +1162,7 @@ pub enum SyncTarget {
         #[arg(long, value_name = "REF")]
         revert: Vec<String>,
 
-        /// Accept every proposed one-off → recurring kind change that --revert does not name
+        /// Accept every proposed kind change that --revert does not name
         #[arg(long)]
         accept_all: bool,
     },

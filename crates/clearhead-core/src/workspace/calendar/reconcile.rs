@@ -215,6 +215,11 @@ pub struct SyncReport {
     pub kind_converted: Vec<(Uuid, String)>,
     /// One-offs made recurring whose event was restored as a one-off.
     pub kind_reverted: Vec<(Uuid, String)>,
+    /// Habits made one-off that ended: Habit id and name, and the one-off
+    /// Action that took the event.
+    pub kind_ended: Vec<(Uuid, String, Uuid)>,
+    /// Habits made one-off whose event was restored as their series.
+    pub kind_restored: Vec<(Uuid, String)>,
     pub warnings: Vec<String>,
 }
 
@@ -256,6 +261,8 @@ impl SyncReport {
             && self.kind_changes.is_empty()
             && self.kind_converted.is_empty()
             && self.kind_reverted.is_empty()
+            && self.kind_ended.is_empty()
+            && self.kind_restored.is_empty()
             && self.warnings.is_empty()
     }
 
@@ -338,10 +345,13 @@ impl SyncReport {
 
     pub fn tally(&self) -> SyncTally {
         let mut tally = SyncTally {
-            take_action: self.habit_exports.len() + self.kind_reverted.len(),
+            take_action: self.habit_exports.len()
+                + self.kind_reverted.len()
+                + self.kind_restored.len(),
             take_calendar: self.imports.len()
                 + self.habit_adoptions.len()
-                + self.kind_converted.len(),
+                + self.kind_converted.len()
+                + self.kind_ended.len(),
             ..SyncTally::default()
         };
         for lifecycle in &self.lifecycle {
@@ -961,6 +971,9 @@ pub fn prepare_sync(
             .dirty_actions
             .extend(conversion.retargeted.iter().cloned());
     }
+    changes
+        .dirty_actions
+        .extend(habit_series.ended_actions_files().cloned());
     let mut expected_by_location = BTreeMap::new();
     for (location, expected) in action_resources
         .iter()
