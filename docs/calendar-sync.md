@@ -84,6 +84,26 @@ it is deferred: the one-off's resource is held (its Action stays linked and
 scheduled), the Habit's series is not merged, the proposal is printed, and sync
 exits 2 as for a conflict. Everything else syncs in the same run.
 
+Answers (`--accept <ref>`, `--revert <ref>`, repeatable, and `--accept-all`)
+are resolved against the proposals in `KindAnswers::resolve`; a reference that
+names no proposal stops the run. Only one-off → recurring can be answered so
+far: naming a recurring → one-off proposal is refused as not yet supported, and
+`--accept-all` leaves it deferred.
+
+- **Accept** (`convert` in `habit_adoption.rs`) moves the Action's line and
+  subtree to the habits file as the Habit and its template, keeping the UUID,
+  through the same `adopt` that takes in new phone series, so the sidecar
+  facts (`uid`, `frame`, exceptions) and merge bases are written the same way
+  and the next sync is idle. The Action leaves its actions file, sidecar and
+  one-off merge bases (`KindConversion`, applied in `prepare_sync`). Actions
+  that waited on it now wait on the first occurrence's derived id (waiting on
+  a Habit would wait for the whole series to end); `apply habits` generates
+  that occurrence. A child with its own calendar event refuses the accept.
+  Telemetry records `converted_to_habit`.
+- **Revert** rewrites the event from the linked Action through the one-off
+  mirror writer, with its recurrence and overrides removed. Nothing changes
+  locally.
+
 ## The merge rule
 
 Every field reconciles on its own against the **merge base**, the value both

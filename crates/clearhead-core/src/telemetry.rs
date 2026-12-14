@@ -131,6 +131,12 @@ pub enum TelemetryEvent {
         reason: Option<String>,
     },
 
+    #[serde(rename = "converted_to_habit")]
+    ConvertedToHabit {
+        habit_uuid: String,
+        converted_from: String,
+    },
+
     #[serde(rename = "template_edited")]
     TemplateEdited {
         template_uuid: String,
@@ -219,6 +225,7 @@ impl TelemetryEvent {
             TelemetryEvent::InstanceGenerated { .. } => "instance_generated",
             TelemetryEvent::InstanceCompleted { .. } => "instance_completed",
             TelemetryEvent::InstanceSkipped { .. } => "instance_skipped",
+            TelemetryEvent::ConvertedToHabit { .. } => "converted_to_habit",
             TelemetryEvent::TemplateEdited { .. } => "template_edited",
             TelemetryEvent::SyncStarted { .. } => "sync_started",
             TelemetryEvent::SyncCompleted { .. } => "sync_completed",

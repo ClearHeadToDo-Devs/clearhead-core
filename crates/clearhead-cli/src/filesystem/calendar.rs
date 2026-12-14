@@ -67,10 +67,12 @@ pub struct CalendarSyncPreview {
 }
 
 /// Policy for an explicitly requested calendar synchronization.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct CalendarSyncOptions {
     /// Accept an emptied calendar as deletion evidence instead of refusing sync.
     pub force_delete: bool,
+    /// Answers to kind-change proposals.
+    pub answers: clearhead_core::workspace::calendar::kind_change::KindAnswers,
 }
 
 struct PreparedCalendarSync {
@@ -290,11 +292,14 @@ fn prepare_calendar_sync(
         &calendar_states,
         &mut metadata,
         &store,
+        &options.answers,
         Uuid::now_v7,
-    );
+    )?;
+    let converted: HashSet<Uuid> = found.converted.iter().map(|(id, _)| *id).collect();
     let adopted: Vec<_> = found
         .habits
         .iter()
+        .filter(|a| !converted.contains(&a.id))
         .map(|a| (a.id, a.name.clone()))
         .collect();
     let mut habit_exports =
@@ -458,6 +463,8 @@ fn prepare_calendar_sync(
     report.habit_series = habit_exports.series.plan(&store)?;
     report.habit_pending = habit_exports.series.pending_ids();
     report.kind_changes = found.kind_changes;
+    report.kind_converted = found.converted;
+    report.kind_reverted = found.reverted;
     report.warnings.extend(habit_exports.warnings);
     let mut mirror_resources = linked_mirrors;
     report
@@ -590,6 +597,8 @@ fn prepare_calendar_sync(
             mirror_resources,
             habit_writes,
             habit_series,
+            kind_conversions: found.conversions,
+            kind_reverts: found.reverts,
             codec_migrations,
             observed_resources,
             store_location,

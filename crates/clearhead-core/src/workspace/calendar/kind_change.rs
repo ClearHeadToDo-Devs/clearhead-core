@@ -3,13 +3,18 @@
 //! recurrence. Sync proposes each with the effects a person must review, and
 //! applies none until it is answered.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::path::PathBuf;
 
 use icalendar::{Calendar, Component, Event};
 use uuid::Uuid;
 
+use crate::PlanComponentKind;
+use crate::domain::habit_recurrence::HabitSchedule;
+use crate::domain::habit_slots::{SlotKey, occurrence_id};
 use crate::domain::{Action, ActionState, Habit, collect_subtree_ids};
-use crate::reference::ReferenceEntity;
+use crate::reference::{ReferenceEntity, ReferenceSelection, select_argument_reference};
 use crate::workspace::Workspace;
 use crate::workspace::resource::ResourceLocation;
 
@@ -163,4 +168,154 @@ fn waiting_on(workspace: &Workspace, id: Uuid) -> Vec<(Uuid, String)> {
         .filter(|a| a.depends_on().contains(&id))
         .map(|a| (a.id, a.name.clone()))
         .collect()
+}
+
+/// A person's answers to kind-change proposals, each naming a proposal by
+/// `#<uuid or prefix>` or `urn:uuid:<uuid>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KindAnswers {
+    pub accept: Vec<String>,
+    pub revert: Vec<String>,
+    /// Accept every one-off made recurring that no answer names.
+    pub accept_all: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KindAnswer {
+    Accept,
+    Revert,
+}
+
+impl KindAnswers {
+    /// The answer for each proposal named or covered by `accept_all`. Only
+    /// one-off → recurring can be answered yet; `accept_all` leaves the
+    /// other direction deferred.
+    pub(super) fn resolve(
+        &self,
+        proposals: &[KindChange],
+    ) -> Result<HashMap<Uuid, KindAnswer>, String> {
+        let mut answers = HashMap::new();
+        for (queries, answer) in [
+            (&self.accept, KindAnswer::Accept),
+            (&self.revert, KindAnswer::Revert),
+        ] {
+            for query in queries {
+                let change = select(proposals, query)?;
+                if change.direction == KindDirection::RecurringToOneOff {
+                    return Err(format!(
+                        "answering a recurring → one-off kind change is not yet supported: {} #{}",
+                        change.name, change.id
+                    ));
+                }
+                if answers
+                    .insert(change.id, answer)
+                    .is_some_and(|previous| previous != answer)
+                {
+                    return Err(format!(
+                        "kind change #{} is both accepted and reverted",
+                        change.id
+                    ));
+                }
+            }
+        }
+        if self.accept_all {
+            for change in proposals
+                .iter()
+                .filter(|c| c.direction == KindDirection::OneOffToRecurring)
+            {
+                answers.entry(change.id).or_insert(KindAnswer::Accept);
+            }
+        }
+        Ok(answers)
+    }
+}
+
+fn select<'a>(proposals: &'a [KindChange], query: &str) -> Result<&'a KindChange, String> {
+    match select_argument_reference(proposals, query).map_err(|e| e.to_string())? {
+        ReferenceSelection::Unique { index, .. } => Ok(&proposals[index]),
+        ReferenceSelection::NotFound => Err(format!("no kind-change proposal matches '{query}'")),
+        ReferenceSelection::Ambiguous { indices, .. } => Err(format!(
+            "'{query}' matches more than one kind-change proposal: {}",
+            indices
+                .iter()
+                .map(|&i| proposals[i].id.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// What accepting a one-off made recurring changes beside the new Habit:
+/// the Action and its subtree leave `actions_file`, and Actions that waited
+/// on it, in `retargeted` files, now wait on the first occurrence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindConversion {
+    pub actions_file: PathBuf,
+    pub removed: Vec<Uuid>,
+    pub retargeted: Vec<PathBuf>,
+}
+
+/// The id of a new Habit's first occurrence: its first slot that no EXDATE
+/// excludes, keyed as catch-up keys it, so the id is the one `apply habits`
+/// will generate.
+pub(super) fn first_occurrence(habit: &Habit, facts: &serde_json::Value) -> Result<Uuid, String> {
+    let lines = |key| -> Vec<String> {
+        facts
+            .get(key)
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    };
+    let schedule = HabitSchedule::new(
+        habit.definition.planned.ok_or("Habit has no block")?.start,
+        &habit.recurrence_rule,
+        facts.get("frame").and_then(|v| v.as_str()),
+        &lines("exdate"),
+        &lines("rdate"),
+    )?;
+    // Whether a slot has arrived does not matter here: any instant will do,
+    // and Core never reads the clock.
+    let any = chrono::DateTime::UNIX_EPOCH.fixed_offset();
+    for (_, slot) in schedule.slots(&any)? {
+        let key: SlotKey = slot?.key;
+        if !schedule.excluded().contains(&key) {
+            return Ok(occurrence_id(habit.definition.id, &key));
+        }
+    }
+    Err("the recurrence has no slot".into())
+}
+
+/// The event as the one-off it was at the last sync: recurrence and its
+/// overrides removed, fields rendered from the linked Action by the one-off
+/// mirror writer. Other properties (alarms, extensions) stay.
+pub(super) fn revert_to_one_off(
+    source: &str,
+    uid: &str,
+    action: &Action,
+) -> Result<String, String> {
+    let mut calendar: Calendar = source.parse()?;
+    calendar.components.retain(|component| {
+        component
+            .as_event()
+            .is_none_or(|e| e.property_value("RECURRENCE-ID").is_none())
+    });
+    for event in calendar.events_mut() {
+        for key in ["RRULE", "EXRULE", "RDATE", "EXDATE"] {
+            event.remove_property(key);
+            event.remove_multi_property(key);
+        }
+    }
+    use super::reconcile::SyncField;
+    super::reconcile::render_action_mirror(
+        Some(&super::ics_write::write(calendar)),
+        uid,
+        action,
+        &[
+            SyncField::ScheduledAt,
+            SyncField::ScheduledEnd,
+            SyncField::Title,
+            SyncField::Description,
+        ],
+        PlanComponentKind::VEvent,
+    )
+    .map_err(|e| e.to_string())
 }

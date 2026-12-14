@@ -211,6 +211,10 @@ pub struct SyncReport {
     pub habit_pending: Vec<Uuid>,
     /// Kind changes proposed and deferred: nothing changed for them.
     pub kind_changes: Vec<super::kind_change::KindChange>,
+    /// One-offs made recurring that became Habits (id and name).
+    pub kind_converted: Vec<(Uuid, String)>,
+    /// One-offs made recurring whose event was restored as a one-off.
+    pub kind_reverted: Vec<(Uuid, String)>,
     pub warnings: Vec<String>,
 }
 
@@ -250,6 +254,8 @@ impl SyncReport {
             && self.habit_series.is_empty()
             && self.habit_pending.is_empty()
             && self.kind_changes.is_empty()
+            && self.kind_converted.is_empty()
+            && self.kind_reverted.is_empty()
             && self.warnings.is_empty()
     }
 
@@ -332,8 +338,10 @@ impl SyncReport {
 
     pub fn tally(&self) -> SyncTally {
         let mut tally = SyncTally {
-            take_action: self.habit_exports.len(),
-            take_calendar: self.imports.len() + self.habit_adoptions.len(),
+            take_action: self.habit_exports.len() + self.kind_reverted.len(),
+            take_calendar: self.imports.len()
+                + self.habit_adoptions.len()
+                + self.kind_converted.len(),
             ..SyncTally::default()
         };
         for lifecycle in &self.lifecycle {
@@ -799,6 +807,10 @@ pub struct CalendarSyncPreparationInput {
     pub mirror_resources: Vec<SyncMirrorResourceState>,
     pub habit_writes: Vec<SyncCalendarWrite>,
     pub habit_series: HabitSeriesInput,
+    /// Accepted kind changes: Actions that became Habits leave their file.
+    pub kind_conversions: Vec<super::kind_change::KindConversion>,
+    /// Reverted kind changes: events rewritten as their one-off.
+    pub kind_reverts: Vec<SyncCalendarWrite>,
     pub codec_migrations: Vec<SyncCodecMigration>,
     pub observed_resources: Vec<ResourcePrecondition>,
     pub store_location: ResourceLocation,
@@ -823,6 +835,8 @@ pub fn prepare_sync(
         mirror_resources,
         habit_writes,
         habit_series,
+        kind_conversions,
+        kind_reverts,
         codec_migrations,
         observed_resources,
         store_location,
@@ -924,6 +938,28 @@ pub fn prepare_sync(
             extra: Default::default(),
         });
         dirty_sidecars.insert(resource.actions_file.clone());
+    }
+    for conversion in &kind_conversions {
+        let resource = action_resources
+            .iter_mut()
+            .find(|resource| resource.actions_file == conversion.actions_file)
+            .ok_or_else(|| {
+                WorkspaceError::Parse(format!(
+                    "kind change sidecar evidence is missing for {}",
+                    conversion.actions_file.display()
+                ))
+            })?;
+        for id in &conversion.removed {
+            resource.sidecar.actions.remove(&id.to_string());
+            store.clear_action_bases(*id);
+        }
+        dirty_sidecars.insert(conversion.actions_file.clone());
+        changes
+            .dirty_actions
+            .insert(conversion.actions_file.clone());
+        changes
+            .dirty_actions
+            .extend(conversion.retargeted.iter().cloned());
     }
     let mut expected_by_location = BTreeMap::new();
     for (location, expected) in action_resources
@@ -1096,10 +1132,15 @@ pub fn prepare_sync(
             }),
     );
     habit_series.prepare(&report.habit_series, &mut store, &mut effects)?;
-    effects.extend(habit_writes.into_iter().map(|write| Effect::Write {
-        path: write.location,
-        bytes: write.content.into_bytes(),
-    }));
+    effects.extend(
+        habit_writes
+            .into_iter()
+            .chain(kind_reverts)
+            .map(|write| Effect::Write {
+                path: write.location,
+                bytes: write.content.into_bytes(),
+            }),
+    );
     effects.extend(
         plan_unlinks
             .into_iter()
@@ -1629,6 +1670,8 @@ mod tests {
             mirror_resources: vec![],
             habit_writes: vec![],
             habit_series: HabitSeriesInput::default(),
+            kind_conversions: Vec::new(),
+            kind_reverts: Vec::new(),
             codec_migrations: vec![],
             observed_resources: vec![],
             store_location,
@@ -1739,6 +1782,8 @@ mod tests {
             }],
             habit_writes: vec![],
             habit_series: HabitSeriesInput::default(),
+            kind_conversions: Vec::new(),
+            kind_reverts: Vec::new(),
             codec_migrations: vec![],
             observed_resources: vec![],
             store_location: store_location.clone(),

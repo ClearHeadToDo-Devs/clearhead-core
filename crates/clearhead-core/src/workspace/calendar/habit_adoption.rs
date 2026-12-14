@@ -13,15 +13,16 @@ use icalendar::{Calendar, CalendarComponent, Component};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::domain::Action;
-use crate::workspace::Workspace;
+use crate::domain::{Action, collect_subtree_ids};
 use crate::workspace::actions::{OutputFormat, SourceMetadata, format};
 use crate::workspace::habit_files::habits_from_actions;
 use crate::workspace::resource::{ExpectedResource, ResourceLocation};
+use crate::workspace::{Workspace, WorkspaceError};
 
 use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::ics::plan_id_from_ics_uid;
-use super::kind_change::{self, KindChange};
+use super::kind_change::{self, KindAnswer, KindAnswers, KindChange, KindConversion};
+use super::reconcile::SyncCalendarWrite;
 use super::sync_store::PlansSyncStore;
 
 /// A calendar resource the host read, handed to pure calendar preparation.
@@ -41,6 +42,12 @@ pub struct SeriesAdoption {
     pub held: Vec<(ResourceLocation, Uuid)>,
     /// Events whose kind changed, proposed and left as they are.
     pub kind_changes: Vec<KindChange>,
+    /// Accepted one-offs made recurring: their Habits are in `habits`.
+    pub conversions: Vec<KindConversion>,
+    pub converted: Vec<(Uuid, String)>,
+    /// Reverted one-offs made recurring: the event rewritten as the one-off.
+    pub reverts: Vec<SyncCalendarWrite>,
+    pub reverted: Vec<(Uuid, String)>,
     pub warnings: Vec<String>,
 }
 
@@ -73,14 +80,16 @@ pub(super) fn habit_uid(id: Uuid, metadata: Option<&Value>) -> String {
 /// (not part of this calendar integration, `workspace.md`). A kind change is
 /// proposed, never silently applied (`process.md`): a one-off a linked Action
 /// still owns that became recurring on the calendar is held, and a Habit whose
-/// event lost its recurrence is left for the series merge to skip.
+/// event lost its recurrence is left for the series merge to skip. `answers`
+/// accept or revert the one-offs made recurring that they name.
 pub fn adopt_series(
     workspace: &mut Workspace,
     resources: &[PlanResourceState],
     sidecars: &mut BTreeMap<PathBuf, Value>,
     store: &PlansSyncStore,
+    answers: &KindAnswers,
     mut new_id: impl FnMut() -> Uuid,
-) -> SeriesAdoption {
+) -> Result<SeriesAdoption, WorkspaceError> {
     let claimed: HashMap<String, Uuid> = workspace
         .charters
         .iter()
@@ -102,6 +111,7 @@ pub fn adopt_series(
         .filter_map(|a| Some((a.action.plan_id?, a.action.id)))
         .collect();
     let mut found = SeriesAdoption::default();
+    let mut made_recurring = Vec::new();
     for resource in resources {
         let Ok(calendar) = resource.source.parse::<Calendar>() else {
             continue;
@@ -135,6 +145,7 @@ pub fn adopt_series(
                 workspace, action, location, &calendar, event,
             ));
             found.held.push((location.clone(), plan_id));
+            made_recurring.push((resource, action.id, plan_id));
             continue;
         }
         if event.is_none() {
@@ -153,14 +164,9 @@ pub fn adopt_series(
         let Some(charter) = owner(workspace, &resource.location.path.to_string()) else {
             continue;
         };
-        match adopt(&calendar, uid, new_id(), workspace, charter, resource) {
+        match adopt(&calendar, uid, new_id(), workspace, charter, resource, &[]) {
             Ok(adoption) => {
-                let charter = &mut workspace.charters[charter];
-                sidecars
-                    .entry(charter.plans_dir.clone())
-                    .or_insert_with(|| json!({}))
-                    .as_object_mut()
-                    .map(|habits| habits.insert(adoption.id.to_string(), adoption.facts.clone()));
+                record_facts(sidecars, workspace, charter, &adoption);
                 found.habits.push(adoption);
             }
             Err(error) => found.warnings.push(format!(
@@ -169,7 +175,133 @@ pub fn adopt_series(
             )),
         }
     }
-    found
+    let answers = answers
+        .resolve(&found.kind_changes)
+        .map_err(WorkspaceError::Actions)?;
+    for (resource, id, plan_id) in made_recurring {
+        let Some(answer) = answers.get(&id) else {
+            continue;
+        };
+        let name = find_action(workspace, id).map_or_else(String::new, |a| a.name.clone());
+        let failed = |error: String| {
+            WorkspaceError::Actions(format!(
+                "cannot answer the kind change of {name} #{id}: {error}"
+            ))
+        };
+        match answer {
+            KindAnswer::Accept => {
+                let (charter, adoption, conversion) =
+                    convert(workspace, resource, id).map_err(failed)?;
+                record_facts(sidecars, workspace, charter, &adoption);
+                found.habits.push(adoption);
+                found.conversions.push(conversion);
+                found.converted.push((id, name));
+                found.held.retain(|(_, held)| *held != plan_id);
+            }
+            KindAnswer::Revert => {
+                let calendar: Calendar = resource.source.parse().map_err(failed)?;
+                let (uid, _) =
+                    recurring_master(&calendar).ok_or_else(|| failed("no series".into()))?;
+                let action =
+                    find_action(workspace, id).ok_or_else(|| failed("no Action".into()))?;
+                found.reverts.push(SyncCalendarWrite {
+                    location: resource.location.clone(),
+                    content: kind_change::revert_to_one_off(&resource.source, uid, action)
+                        .map_err(failed)?,
+                });
+                found.reverted.push((id, name));
+            }
+        }
+        found.kind_changes.retain(|change| change.id != id);
+    }
+    Ok(found)
+}
+
+fn record_facts(
+    sidecars: &mut BTreeMap<PathBuf, Value>,
+    workspace: &Workspace,
+    charter: usize,
+    adoption: &HabitAdoption,
+) {
+    sidecars
+        .entry(workspace.charters[charter].plans_dir.clone())
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .map(|habits| habits.insert(adoption.id.to_string(), adoption.facts.clone()));
+}
+
+/// Accept a one-off made recurring as a text kind change does (`process.md`):
+/// its line and subtree become the Habit and its template, keeping the
+/// Action's UUID, and leave the actions file. Actions that waited on it wait
+/// on the first occurrence instead: waiting on a Habit waits for the whole
+/// series to end (`linting.md`, E009).
+fn convert(
+    workspace: &mut Workspace,
+    resource: &PlanResourceState,
+    id: Uuid,
+) -> Result<(usize, HabitAdoption, KindConversion), String> {
+    let calendar: Calendar = resource.source.parse()?;
+    let (uid, _) = recurring_master(&calendar).ok_or("no series")?;
+    let charter = workspace
+        .charters
+        .iter()
+        .position(|c| c.actions.iter().any(|a| a.action.id == id))
+        .ok_or("no Action")?;
+    let actions: Vec<Action> = workspace.charters[charter]
+        .actions
+        .iter()
+        .map(|a| a.action.clone())
+        .collect();
+    let removed = collect_subtree_ids(&actions, id);
+    let tree: Vec<Action> = actions
+        .into_iter()
+        .filter(|a| removed.contains(&a.id))
+        .collect();
+    if let Some(child) = tree.iter().find(|a| a.id != id && a.plan_id.is_some()) {
+        return Err(format!(
+            "its child {} #{} has its own calendar event; unschedule it first",
+            child.name, child.id
+        ));
+    }
+    let actions_file = workspace.charters[charter]
+        .actions_file
+        .clone()
+        .ok_or("no actions file")?;
+    let adoption = adopt(&calendar, uid, id, workspace, charter, resource, &tree)?;
+    let habit = workspace.charters[charter]
+        .habits
+        .last()
+        .ok_or("no Habit")?;
+    let first = kind_change::first_occurrence(habit, &adoption.facts)?;
+    workspace.charters[charter]
+        .actions
+        .retain(|a| !removed.contains(&a.action.id));
+    let mut retargeted = Vec::new();
+    for charter in &mut workspace.charters {
+        let mut touched = false;
+        for predecessor in charter
+            .actions
+            .iter_mut()
+            .flat_map(|a| a.action.predecessors.iter_mut().flatten())
+            .filter(|p| p.resolved_uuid == Some(id))
+        {
+            predecessor.raw_ref = format!("#{first}");
+            predecessor.resolved_uuid = Some(first);
+            touched = true;
+        }
+        if touched && let Some(file) = &charter.actions_file {
+            retargeted.push(file.clone());
+        }
+    }
+    Ok((
+        charter,
+        adoption,
+        KindConversion {
+            actions_file,
+            removed,
+            retargeted,
+        },
+    ))
 }
 
 /// The UID of a resource's recurring master, and the master when it is a
@@ -226,6 +358,8 @@ fn owner(workspace: &Workspace, path: &str) -> Option<usize> {
         .position(|c| c.plans_dir == collection && c.actions_file.is_some())
 }
 
+/// `local` is the tree a conversion moves (empty for a new event): the root
+/// keeps its local-only fields and its descendants become the template.
 fn adopt(
     calendar: &Calendar,
     uid: &str,
@@ -233,6 +367,7 @@ fn adopt(
     workspace: &mut Workspace,
     charter: usize,
     resource: &PlanResourceState,
+    local: &[Action],
 ) -> Result<HabitAdoption, String> {
     super::ics::validate_plan_component_identities(
         calendar,
@@ -251,7 +386,7 @@ fn adopt(
     }
     let block = SeriesBlock::peer(calendar, event)?;
     let exceptions = SeriesExceptions::peer(event)?;
-    let root = Action {
+    let mut root = Action {
         id,
         name: name.to_owned(),
         description: event.get_description().map(str::to_owned),
@@ -265,10 +400,30 @@ fn adopt(
         ),
         ..Default::default()
     };
-    let line = format(&vec![root.clone()], OutputFormat::Actions, None, None)?;
-    let habit = habits_from_actions(std::slice::from_ref(&root))
-        .pop()
-        .ok_or("no Habit")?;
+    if let Some(action) = local.iter().find(|a| a.id == id) {
+        // A text move keeps the line's local-only fields (`process.md`).
+        root = Action {
+            name: root.name,
+            description: root.description,
+            planned: root.planned,
+            recurrence_rule: root.recurrence_rule,
+            plan_id: None,
+            parent_id: None,
+            external_occurrence_key: None,
+            native_occurrence: None,
+            charter: None,
+            ..action.clone()
+        };
+    }
+    // The charter hint is hydrated on load, not written by the user.
+    let lines: Vec<Action> = std::iter::once(root.clone())
+        .chain(local.iter().filter(|a| a.id != id).map(|a| Action {
+            charter: None,
+            ..a.clone()
+        }))
+        .collect();
+    let line = format(&lines, OutputFormat::Actions, None, None)?;
+    let habit = habits_from_actions(&lines).pop().ok_or("no Habit")?;
     habit.validate()?;
     let charter = &mut workspace.charters[charter];
     let anchor = charter

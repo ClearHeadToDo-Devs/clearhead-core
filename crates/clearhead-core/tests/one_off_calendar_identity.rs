@@ -62,6 +62,8 @@ fn an_agreeing_linked_one_off_leaves_its_actions_file_alone() {
             mirror_resources: vec![],
             habit_writes: vec![],
             habit_series: Default::default(),
+            kind_conversions: Vec::new(),
+            kind_reverts: Vec::new(),
             codec_migrations: vec![],
             observed_resources: vec![],
             store_location: location("sync/plans.json"),

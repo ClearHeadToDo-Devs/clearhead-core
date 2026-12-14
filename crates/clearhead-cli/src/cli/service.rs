@@ -100,11 +100,10 @@ pub fn sync_calendar(
     dry_run: bool,
     conflict: Option<crate::argparser::ConflictResolutionArg>,
     action: Option<String>,
-    force_delete: bool,
+    options: clearhead_cli::filesystem::CalendarSyncOptions,
 ) -> anyhow::Result<()> {
     ctx.require_source_integrity("sync calendar")?;
     let choice = conflict_choice(conflict, action);
-    let options = clearhead_cli::filesystem::CalendarSyncOptions { force_delete };
 
     if dry_run {
         let preview = clearhead_cli::filesystem::preview_calendar_sync_with_options(
@@ -145,6 +144,7 @@ pub fn sync_calendar(
     }
 
     render_sync_report(&result.report);
+    emit_conversions(&result.report);
     let deferred = result.report.kind_changes.len();
 
     if result.report.is_empty() {
@@ -162,6 +162,22 @@ pub fn sync_calendar(
     Ok(())
 }
 
+/// Record each accepted kind change (`observability.md`): the Habit keeps the
+/// converted Action's native UUID.
+fn emit_conversions(report: &clearhead_core::SyncReport) {
+    for (id, _) in &report.kind_converted {
+        let event = TelemetryEvent::ConvertedToHabit {
+            habit_uuid: id.to_string(),
+            converted_from: id.to_string(),
+        };
+        if let Err(error) =
+            clearhead_cli::telemetry::emit_event(Tool::Cli, Some(id.to_string()), event)
+        {
+            warn!(%error, "Failed to emit converted_to_habit");
+        }
+    }
+}
+
 /// Exit status for a sync that finished but left conflicts for a person to
 /// decide, distinct from `1` for a sync that could not run.
 const UNRESOLVED_CONFLICTS: i32 = 2;
@@ -176,7 +192,7 @@ fn exit_if_unresolved(conflicts: usize, kind_changes: usize) {
     }
     if kind_changes > 0 {
         eprintln!(
-            "{kind_changes} kind change(s) proposed and deferred: nothing changed for them, and the next sync asks again"
+            "{kind_changes} kind change(s) proposed and deferred: nothing changed for them, and the next sync asks again; answer with `clearhead sync calendar --accept '#<id>'`, `--revert '#<id>'` or `--accept-all` (recurring → one-off answers are not yet supported)"
         );
     }
     if conflicts > 0 || kind_changes > 0 {
@@ -221,6 +237,10 @@ fn render_kind_change(change: &clearhead_core::workspace::calendar::kind_change:
                 "  children (become its template): {}",
                 list(&change.children)
             );
+            println!(
+                "  waiting on it (will wait on its first occurrence): {}",
+                list(&change.waiting)
+            );
         }
         KindDirection::RecurringToOneOff => {
             match change.open_occurrences.split_last() {
@@ -234,9 +254,9 @@ fn render_kind_change(change: &clearhead_core::workspace::calendar::kind_change:
                 ),
             }
             println!("  template steps: {}", list(&change.children));
+            println!("  waiting on it: {}", list(&change.waiting));
         }
     }
-    println!("  waiting on it: {}", list(&change.waiting));
     let contexts = if change.contexts.is_empty() {
         "none".to_owned()
     } else {
@@ -299,6 +319,12 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
     }
     for change in &report.kind_changes {
         render_kind_change(change);
+    }
+    for (id, name) in &report.kind_converted {
+        println!("pull calendar → kind change accepted, now a Habit: {name} #{id}");
+    }
+    for (id, name) in &report.kind_reverted {
+        println!("push action → calendar kind change reverted, one-off again: {name} #{id}");
     }
     for lifecycle in &report.lifecycle {
         match lifecycle.kind {
