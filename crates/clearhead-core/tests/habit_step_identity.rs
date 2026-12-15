@@ -4,7 +4,7 @@ use clearhead_core::parse_document;
 #[cfg(feature = "formatting")]
 use clearhead_core::workspace::actions::{OutputFormat, format};
 use clearhead_core::workspace::charter::MarkdownCharter;
-use clearhead_core::workspace::habit_stamp::{StampSource, stamp_occurrence};
+use clearhead_core::workspace::habit_stamp::{StampSource, StampedOccurrence, stamp_occurrence};
 use clearhead_core::workspace::predecessors::PredecessorScope;
 use uuid::{Uuid, uuid};
 
@@ -92,7 +92,7 @@ fn stable_ids_and_sibling_links_survive_reorder_and_rename() {
 }
 
 #[test]
-fn repeated_stamps_keep_aliases_without_guessing_which_step_a_wait_names() {
+fn repeated_stamps_take_dated_aliases_so_a_wait_still_names_its_own_step() {
     let stamp = |wait: &str, date: &str, scope: &PredecessorScope| {
         let doc = parse_document(&format!(
             "[ ] Habit =review @2026-10-25 R:FREQ=DAILY #{HABIT}\n\
@@ -111,25 +111,41 @@ fn repeated_stamps_keep_aliases_without_guessing_which_step_a_wait_names() {
         .unwrap()
         .unwrap()
     };
+    let aliases = |stamped: &StampedOccurrence| -> Vec<Option<String>> {
+        stamped.actions().iter().map(|a| a.alias.clone()).collect()
+    };
     let prior = stamp("first", "2026-10-25", &PredecessorScope::default());
+    assert_eq!(
+        aliases(&prior),
+        [
+            Some("review-2026-10-25".into()),
+            Some("first-2026-10-25".into()),
+            None
+        ]
+    );
     let scope = PredecessorScope::new(&[MarkdownCharter::from(Charter {
         actions: prior.actions().to_vec(),
         ..Default::default()
     })]);
 
-    let ambiguous = stamp("first", "2026-10-26", &scope);
-    assert_eq!(ambiguous.actions()[0].alias.as_deref(), Some("review"));
-    assert_eq!(ambiguous.actions()[1].alias.as_deref(), Some("first"));
-    let wait = &ambiguous.actions()[2].predecessors.as_ref().unwrap()[0];
-    assert_eq!(wait.raw_ref, "first");
-    assert_eq!(wait.resolved_uuid, None);
-
-    let explicit = stamp(&format!("#{FIRST}"), "2026-10-26", &scope);
+    // The earlier occurrence no longer shares "first", so the wait names this step.
+    let next = stamp("first", "2026-10-26", &scope);
     assert_eq!(
-        explicit.actions()[2].depends_on(),
-        [explicit.actions()[1].id]
+        aliases(&next),
+        [
+            Some("review-2026-10-26".into()),
+            Some("first-2026-10-26".into()),
+            None
+        ]
     );
-    assert_ne!(explicit.actions()[1].id, prior.actions()[1].id);
+    assert_eq!(next.actions()[2].depends_on(), [next.actions()[1].id]);
+    assert_ne!(next.actions()[1].id, prior.actions()[1].id);
+
+    // A generated alias the workspace already defines is left off.
+    assert_eq!(
+        aliases(&stamp("first", "2026-10-25", &scope)),
+        [None, None, None]
+    );
 }
 
 #[test]

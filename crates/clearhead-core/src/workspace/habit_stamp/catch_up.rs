@@ -8,7 +8,7 @@ use crate::domain::habit_slots::{NativeSlot, SlotKey, occurrence_id};
 use crate::domain::time::Bound;
 use crate::workspace::{WorkspaceError, predecessors::PredecessorScope};
 
-use super::{PreparedStamp, StampSource, StampedOccurrence, prepare_stamp};
+use super::{AliasClaims, PreparedStamp, StampSource, StampedOccurrence, prepare_stamp};
 
 pub struct CatchUpInput<'a> {
     pub source: StampSource<'a>,
@@ -127,6 +127,7 @@ fn select_batch(
     let mut batch = CatchUpBatch::default();
     let mut staged = HashSet::new();
     let mut selected = HashSet::new();
+    let mut aliases = AliasClaims::new(input.scope);
     for slot in arrived_slots {
         let slot = slot?;
         let root = occurrence_id(input.habit_id, &slot.key);
@@ -140,7 +141,7 @@ fn select_batch(
             batch.has_backlog = true;
             break;
         }
-        let occurrence = stamp.at(&slot)?;
+        let occurrence = stamp.at(&slot, &mut aliases)?;
         occurrence.require_absent(|id| input.occupied.contains(&id) || staged.contains(&id))?;
         selected.insert(root);
         staged.extend(occurrence.actions().iter().map(|action| action.id));

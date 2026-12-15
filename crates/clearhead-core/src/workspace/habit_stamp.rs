@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::domain::habit_slots::{NativeSlot, occurrence_id, step_id};
 use crate::domain::{Action, ActionState, NativeOccurrence};
-use crate::reference::{LocalActions, ReferenceTarget};
+use crate::reference::{LocalActions, ReferenceErrorKind, ReferenceTarget};
 
 use super::WorkspaceError;
 use super::actions::{ActionList, LintDiagnostic, ParsedDocument, SourceRange};
@@ -160,8 +160,31 @@ pub fn stamp_occurrence(
     charter_id: Option<Uuid>,
 ) -> Result<Option<StampedOccurrence>, WorkspaceError> {
     prepare_stamp(source, habit_id, named_template, scope, charter_id)?
-        .map(|stamp| stamp.at(slot))
+        .map(|stamp| stamp.at(slot, &mut AliasClaims::new(scope)))
         .transpose()
+}
+
+/// Generated aliases already in use: the workspace's, plus those staged earlier
+/// in the same batch. process.md: a stamped line takes `<template alias>-<date>`,
+/// or no alias when that one is taken.
+struct AliasClaims<'a> {
+    scope: &'a PredecessorScope,
+    staged: HashSet<String>,
+}
+
+impl<'a> AliasClaims<'a> {
+    fn new(scope: &'a PredecessorScope) -> Self {
+        Self {
+            scope,
+            staged: HashSet::new(),
+        }
+    }
+
+    /// The alias, if no Action or Charter has it yet; it is then taken.
+    fn claim(&mut self, alias: String) -> Option<String> {
+        let unused = matches!(self.scope.resolve(&alias), Err(error) if error.kind() == ReferenceErrorKind::NotFound);
+        (unused && self.staged.insert(alias.to_lowercase())).then_some(alias)
+    }
 }
 
 struct PreparedStamp<'a> {
@@ -226,7 +249,11 @@ fn prepare_stamp<'a>(
 }
 
 impl PreparedStamp<'_> {
-    fn at(&self, slot: &NativeSlot) -> Result<StampedOccurrence, WorkspaceError> {
+    fn at(
+        &self,
+        slot: &NativeSlot,
+        aliases: &mut AliasClaims<'_>,
+    ) -> Result<StampedOccurrence, WorkspaceError> {
         let tree = &self.tree;
         let habit_id = tree[0].id;
         let shift = SlotShift::new(tree[0].planned.expect("validated Habit").start, slot).map_err(
@@ -284,6 +311,18 @@ impl PreparedStamp<'_> {
                 ))
             })?;
             stamped.push(action);
+        }
+
+        // Never the template's alias, which every occurrence would repeat.
+        let date = stamped[0]
+            .planned
+            .map(|planned| planned.start.local.format("%Y-%m-%d").to_string());
+        for action in &mut stamped {
+            action.alias = action
+                .alias
+                .take()
+                .zip(date.as_deref())
+                .and_then(|(alias, date)| aliases.claim(format!("{alias}-{date}")));
         }
 
         let root = &mut stamped[0];

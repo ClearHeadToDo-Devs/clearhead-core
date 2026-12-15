@@ -344,3 +344,36 @@ fn a_schedule_the_series_frame_cannot_read_is_refused_with_its_reason() {
         .contains("unsupported value type")
     );
 }
+
+#[test]
+fn an_occurrence_alias_takes_its_written_date_and_a_second_slot_that_day_goes_without() {
+    // 21:00 in Los Angeles is 05:00Z the next day: the alias keeps the written date.
+    let doc = parse_document(&format!(
+        "[ ] Review =review @2026-11-23T09:00-08:00 R:FREQ=HOURLY;INTERVAL=12;COUNT=3 #{HABIT}\n"
+    ))
+    .unwrap();
+    let batch = plan_habit_catch_up(
+        CatchUpInput {
+            source: StampSource::new(SOURCE, &doc),
+            habit_id: HABIT,
+            named_template: None,
+            scope: &PredecessorScope::default(),
+            charter_id: None,
+            occupied: &HashSet::new(),
+            excluded: &HashSet::new(),
+            budget: 10,
+        },
+        &schedule_of(&doc, "R:FREQ=HOURLY;INTERVAL=12;COUNT=3", None).unwrap(),
+        &"2026-11-25T00:00:00-08:00".parse().unwrap(),
+    )
+    .unwrap();
+    let aliases: Vec<_> = batch
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.actions()[0].alias.as_deref())
+        .collect();
+    assert_eq!(
+        aliases,
+        [Some("review-2026-11-23"), None, Some("review-2026-11-24")]
+    );
+}
