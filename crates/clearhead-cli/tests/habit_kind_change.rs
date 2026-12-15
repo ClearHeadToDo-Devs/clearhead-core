@@ -30,6 +30,12 @@ fn one_off_made_recurring_on(day: &str) -> (TestEnv, PathBuf) {
         ),
     );
     env.command().args(["sync", "calendar"]).assert().success();
+    let path = make_weekly(&env);
+    (env, path)
+}
+
+/// The phone makes the synced Dentist event weekly.
+fn make_weekly(env: &TestEnv) -> PathBuf {
     let path = env.data_dir.join(format!("plans/next/{ACTION}.ics"));
     let one_off = fs::read_to_string(&path).unwrap();
     assert!(one_off.contains("BEGIN:VEVENT"), "{one_off}");
@@ -42,7 +48,7 @@ fn one_off_made_recurring_on(day: &str) -> (TestEnv, PathBuf) {
         ),
     )
     .unwrap();
-    (env, path)
+    path
 }
 
 /// A synced Habit with one open occurrence, whose event then lost its RRULE.
@@ -687,4 +693,44 @@ fn accept_all_answers_kind_changes_in_both_directions() {
         "{actions}"
     );
     assert_idle(&env);
+}
+
+#[test]
+fn a_floating_one_off_made_recurring_becomes_a_floating_habit_on_any_machine() {
+    for zone in ["UTC", "PST8PDT,M3.2.0,M11.1.0"] {
+        let env = TestEnv::new();
+        env.write_actions(
+            "next.actions",
+            &format!("[ ] Dentist @2030-01-08T09:00/2030-01-08T10:00 #{ACTION}\n"),
+        );
+        env.command()
+            .env("TZ", zone)
+            .args(["sync", "calendar"])
+            .assert()
+            .success();
+        make_weekly(&env);
+        env.command()
+            .env("TZ", zone)
+            .args(["sync", "calendar", "--accept", &format!("#{ACTION}")])
+            .assert()
+            .success();
+
+        let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
+        let line = habits.lines().find(|l| l.contains(ACTION)).unwrap();
+        assert!(line.contains("@2030-01-08T09:00"), "TZ={zone}: {line}");
+        assert!(
+            !line.contains('Z'),
+            "TZ={zone}: the series stays floating: {line}"
+        );
+        let first = first_occurrence(ACTION, "F:2030-01-08T09:00:00");
+        assert_eq!(occurrence_ids(&env), vec![first], "TZ={zone}");
+        let before = snapshot_tree(&env.data_dir);
+        env.command()
+            .env("TZ", zone)
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stdout(contains("Already in sync."));
+        assert_eq!(snapshot_tree(&env.data_dir), before, "TZ={zone}");
+    }
 }

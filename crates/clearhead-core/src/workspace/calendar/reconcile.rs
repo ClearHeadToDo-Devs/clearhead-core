@@ -7,7 +7,7 @@
 
 use crate::domain::time::{planned_end, planned_start, with_planned_end, with_planned_start};
 use chrono::{DateTime, Local, Utc};
-use icalendar::{Calendar, CalendarComponent, Component, Event, EventLike, Todo, TodoStatus};
+use icalendar::{Calendar, CalendarComponent, Component, Event, Todo, TodoStatus};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::habit_series::{HabitSeriesEntry, HabitSeriesInput};
 use super::ics::{
     ICSPlan, PlanActionProjection, action_to_vtodo, parse_ics, plan_id_from_ics_uid, scheduled_end,
-    set_event_end, set_todo_end,
+    set_event_end, set_start, set_todo_end,
 };
 use super::sync_store::{
     CONTEXTS_FIELD, DESCRIPTION_FIELD, PRIORITY_FIELD, PlansSyncStore, SCHEDULED_AT_FIELD,
@@ -1381,10 +1381,8 @@ pub fn render_action_mirror(
                 if let Some(description) = &action.description {
                     event.description(description);
                 }
-                if let Some(value) = planned_start(action.planned.as_ref()) {
-                    event.starts(value.with_timezone(&Utc));
-                }
-                set_event_end(&mut event, planned_end(action.planned.as_ref()));
+                set_start(&mut event, action.planned.as_ref());
+                set_event_end(&mut event, action.planned.as_ref());
                 calendar.push(event);
             }
         }
@@ -1427,13 +1425,10 @@ pub fn render_action_mirror(
 fn patch_event(event: &mut Event, action: &Action, fields: &[SyncField]) {
     let fields: HashSet<_> = fields.iter().copied().collect();
     if fields.contains(&SyncField::ScheduledAt) {
-        event.remove_starts();
-        if let Some(value) = planned_start(action.planned.as_ref()) {
-            event.starts(value.with_timezone(&Utc));
-        }
+        set_start(event, action.planned.as_ref());
     }
     if fields.contains(&SyncField::ScheduledEnd) {
-        set_event_end(event, planned_end(action.planned.as_ref()));
+        set_event_end(event, action.planned.as_ref());
     }
     if fields.contains(&SyncField::Title) {
         event.summary(&action.name);
@@ -1452,10 +1447,7 @@ fn patch_todo(todo: &mut Todo, action: &Action, fields: &[SyncField]) {
     // rewrites it to keep the calendar's end where it was.
     let calendar_end = scheduled_end(todo);
     if fields.contains(&SyncField::ScheduledAt) {
-        todo.remove_starts();
-        if let Some(value) = planned_start(action.planned.as_ref()) {
-            todo.starts(value.with_timezone(&Utc));
-        }
+        set_start(todo, action.planned.as_ref());
     }
     let end = if fields.contains(&SyncField::ScheduledEnd) {
         planned_end(action.planned.as_ref())

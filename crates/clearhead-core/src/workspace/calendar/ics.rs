@@ -9,7 +9,7 @@
 //! VTODO integration profile for linked one-off and recurring realizations.
 
 use crate::config::PlanComponentKind;
-use crate::domain::time::{planned_end, planned_start};
+use crate::domain::time::{Bound, Planned, Precision, planned_end, planned_start};
 use crate::domain::{Action, ActionState, Plan, Recurrence};
 use crate::workspace::store::WorkspaceError;
 use chrono::{DateTime, Local, TimeZone, Utc};
@@ -290,13 +290,49 @@ pub(crate) fn scheduled_end<T: Component>(component: &T) -> Option<DateTime<Loca
     Some(start + chrono::Duration::from_std(duration.into()).ok()?)
 }
 
-/// Write the planned block's end on a VEVENT as `DTEND`.
-pub(crate) fn set_event_end(event: &mut Event, end: Option<DateTime<Local>>) {
+/// Write the planned block's start as `DTSTART`, in its written frame.
+pub(crate) fn set_start<T: Component + EventLike>(component: &mut T, planned: Option<&Planned>) {
+    component.remove_starts();
+    if let Some(property) = planned.and_then(|p| block_property(p, false)) {
+        component.append_property(property);
+    }
+}
+
+/// Write the planned block's end on a VEVENT as `DTEND`, in its written frame.
+pub(crate) fn set_event_end(event: &mut Event, planned: Option<&Planned>) {
     event.remove_ends();
     event.remove_property("DURATION");
-    if let Some(end) = end {
-        event.ends(end.with_timezone(&Utc));
+    if let Some(property) = planned.and_then(|p| block_property(p, true)) {
+        event.append_property(property);
     }
+}
+
+/// One bound of a planned block as written (ics_schedule_spec.md: time frames
+/// are preserved): a date is a `VALUE=DATE`, a time without an offset stays
+/// floating, and one with an offset is the UTC instant it names. A block
+/// whose bounds differ in frame, which one RFC 5545 component cannot hold, is
+/// written as UTC instants.
+fn block_property(planned: &Planned, is_end: bool) -> Option<Property> {
+    let (name, bound) = if is_end {
+        ("DTEND", planned.end?)
+    } else {
+        ("DTSTART", planned.start)
+    };
+    let frame = |b: Bound| (b.precision == Precision::Day, b.offset.is_some());
+    if planned
+        .end
+        .is_none_or(|end| frame(end) == frame(planned.start))
+        && let Ok(property) = super::habit_projection::bound_property(name, bound, None, is_end)
+    {
+        return Some(property);
+    }
+    let at = if is_end {
+        bound.end_instant()
+    } else {
+        bound.at()
+    };
+    let utc = at.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ");
+    Some(Property::new(name, utc.to_string()))
 }
 
 /// Write the planned block's end on a VTODO as a `DURATION` from its start.
@@ -695,9 +731,7 @@ pub fn action_to_vtodo(action: &Action) -> Todo {
     if action.state == ActionState::BlockedOrAwaiting {
         todo.add_property("X-CLEARHEAD-STATUS", "blocked");
     }
-    if let Some(scheduled_at) = planned_start(action.planned.as_ref()) {
-        todo.starts(scheduled_at.with_timezone(&Utc));
-    }
+    set_start(&mut todo, action.planned.as_ref());
     set_todo_end(
         &mut todo,
         planned_start(action.planned.as_ref()),

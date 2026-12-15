@@ -1,3 +1,8 @@
+mod common;
+
+use common::{TestEnv, snapshot_tree};
+use predicates::str::contains;
+
 use clearhead_cli::filesystem::{
     calendar::{read_calendar_resources, read_plans_sync_store, sync_calendar_with_component},
     init_workspace, insert_action, load_domain_model,
@@ -80,5 +85,144 @@ fn user_workspace_one_off_stays_one_action_after_three_calendar_syncs() {
                 stable = Some(snapshot);
             }
         }
+    }
+}
+
+// A one-off's block keeps its written time frame (ics_schedule_spec.md: time
+// frames are preserved): a floating time stays floating, a date stays a date,
+// and an offset names its instant. The machine's zone never enters the event.
+
+/// The zones a host may run in: UTC and US Pacific (as a POSIX rule, so no
+/// tzdata is needed).
+const ZONES: [&str; 2] = ["UTC", "PST8PDT,M3.2.0,M11.1.0"];
+const DENTIST: &str = "01951111-0000-7000-8000-0000000000d1";
+
+fn sync(env: &TestEnv, zone: &str) {
+    env.command()
+        .env("TZ", zone)
+        .args(["sync", "calendar"])
+        .assert()
+        .success();
+}
+
+fn assert_idle(env: &TestEnv, zone: &str) {
+    let before = snapshot_tree(&env.data_dir);
+    env.command()
+        .env("TZ", zone)
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains("Already in sync."));
+    assert_eq!(snapshot_tree(&env.data_dir), before, "TZ={zone}");
+}
+
+/// A workspace holding one Dentist one-off planned at `block`, synced once
+/// in `zone` with `component`; returns its event's file.
+fn pushed(component: &str, zone: &str, block: &str) -> (TestEnv, std::path::PathBuf) {
+    let env = TestEnv::new();
+    env.write_config(&format!(r#"{{"plan_component":"{component}"}}"#));
+    env.write_actions(
+        "next.actions",
+        &format!("[ ] Dentist @{block} #{DENTIST}\n"),
+    );
+    sync(&env, zone);
+    let path = env.data_dir.join(format!("plans/next/{DENTIST}.ics"));
+    (env, path)
+}
+
+fn actions(env: &TestEnv) -> String {
+    std::fs::read_to_string(env.data_dir.join("charters/next.actions")).unwrap()
+}
+
+#[test]
+fn a_one_off_is_pushed_in_its_written_frame_on_any_machine() {
+    let cases: [(&str, &[&str]); 5] = [
+        ("2027-01-05T12:00", &["DTSTART:20270105T120000\r\n"]),
+        (
+            "2027-01-05T12:00/2027-01-05T13:00",
+            &["DTSTART:20270105T120000\r\n", "DTEND:20270105T130000\r\n"],
+        ),
+        ("2027-01-05", &["DTSTART;VALUE=DATE:20270105\r\n"]),
+        (
+            "2027-01-05/2027-01-06",
+            &[
+                "DTSTART;VALUE=DATE:20270105\r\n",
+                "DTEND;VALUE=DATE:20270107\r\n",
+            ],
+        ),
+        ("2027-01-05T12:00-05:00", &["DTSTART:20270105T170000Z\r\n"]),
+    ];
+    for zone in ZONES {
+        for (block, lines) in cases {
+            let (env, path) = pushed("vevent", zone, block);
+            let event = std::fs::read_to_string(&path).unwrap();
+            for line in lines {
+                assert!(
+                    event.contains(line),
+                    "TZ={zone} @{block}: {line:?} in {event}"
+                );
+            }
+            assert!(!event.contains("TZID"), "TZ={zone} @{block}: {event}");
+            assert_idle(&env, zone);
+            assert!(
+                actions(&env).contains(&format!("@{block} ")),
+                "{}",
+                actions(&env)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_floating_one_off_is_pushed_floating_as_a_task_on_any_machine() {
+    for zone in ZONES {
+        let (env, path) = pushed("vtodo", zone, "2027-01-05T12:00/2027-01-05T13:00");
+        let task = std::fs::read_to_string(&path).unwrap();
+        assert!(task.contains("BEGIN:VTODO"), "{task}");
+        assert!(
+            task.contains("DTSTART:20270105T120000\r\n"),
+            "TZ={zone}: {task}"
+        );
+        assert_idle(&env, zone);
+    }
+}
+
+#[test]
+fn a_floating_peer_is_pulled_floating_on_any_machine() {
+    for zone in ZONES {
+        let (env, path) = pushed("vevent", zone, "2027-01-05T12:00/2027-01-05T13:00");
+        let event = std::fs::read_to_string(&path).unwrap();
+        // The phone moves the floating block three hours later.
+        let moved = event
+            .replace("DTSTART:20270105T120000", "DTSTART:20270105T150000")
+            .replace("DTEND:20270105T130000", "DTEND:20270105T160000");
+        assert_ne!(moved, event, "TZ={zone}: {event}");
+        std::fs::write(&path, moved).unwrap();
+        sync(&env, zone);
+        assert!(
+            actions(&env).contains("@2027-01-05T15:00/2027-01-05T16:00 "),
+            "TZ={zone}: {}",
+            actions(&env)
+        );
+        assert_idle(&env, zone);
+    }
+}
+
+#[test]
+fn a_floating_event_from_the_calendar_arrives_floating_on_any_machine() {
+    for zone in ZONES {
+        let env = TestEnv::new();
+        env.write_actions("next.actions", "");
+        env.write_text(
+            "plans/next/phone.ics",
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Phone//EN\r\nBEGIN:VEVENT\r\nUID:phone-dentist@example.com\r\nDTSTAMP:20261201T000000Z\r\nSUMMARY:Dentist\r\nDTSTART:20270105T120000\r\nDTEND:20270105T130000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        );
+        sync(&env, zone);
+        assert!(
+            actions(&env).contains("@2027-01-05T12:00/2027-01-05T13:00 "),
+            "TZ={zone}: {}",
+            actions(&env)
+        );
+        assert_idle(&env, zone);
     }
 }
