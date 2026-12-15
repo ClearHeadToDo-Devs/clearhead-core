@@ -16,17 +16,16 @@ use tracing::info;
 
 use clearhead_core::telemetry::{TelemetryEmitter, TelemetryRecord};
 
-/// XDG state directory for ClearHead telemetry files.
+/// Telemetry directory: `telemetry/` under `$XDG_STATE_HOME/clearhead`, else
+/// under the system's state default (`~/.local/state` on Linux, the local
+/// application data folder on macOS and Windows).
 pub fn get_telemetry_dir() -> PathBuf {
-    let state_dir = dirs::state_dir()
-        .or_else(|| dirs::data_local_dir().map(|p| p.join("state")))
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .expect("Could not determine home directory")
-                .join(".local")
-                .join("state")
-        });
-    state_dir.join("clearhead").join("telemetry")
+    super::config::user_dir(
+        std::env::var_os("XDG_STATE_HOME"),
+        dirs::state_dir().or_else(dirs::data_local_dir),
+    )
+    .expect("Could not determine the state directory")
+    .join("telemetry")
 }
 
 fn get_current_file() -> PathBuf {

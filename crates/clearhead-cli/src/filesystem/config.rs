@@ -14,21 +14,31 @@
 
 use config::builder::DefaultState;
 use config::{ConfigBuilder, Environment, File, FileFormat};
-use dirs::{config_dir, data_dir};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// XDG config directory for clearhead (`~/.config/clearhead`).
-pub fn get_config_dir() -> PathBuf {
-    config_dir()
-        .expect("Failed to determine config directory")
-        .join("clearhead")
+/// ClearHead's directory under an XDG base: the variable when it holds an
+/// absolute path, on every operating system, else the system's own default
+/// (`dirs`: `~/.local/share` on Linux, `~/Library/Application Support` on
+/// macOS, `%APPDATA%` on Windows). Configuration spec, XDG Base Directory
+/// Compliance; a relative value is ignored, as the XDG spec requires.
+pub(crate) fn user_dir(xdg: Option<OsString>, os_default: Option<PathBuf>) -> Option<PathBuf> {
+    xdg.map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or(os_default)
+        .map(|base| base.join("clearhead"))
 }
 
-/// XDG data directory for clearhead (`~/.local/share/clearhead`).
+/// Config directory: `$XDG_CONFIG_HOME/clearhead`, else the system default.
+pub fn get_config_dir() -> PathBuf {
+    user_dir(std::env::var_os("XDG_CONFIG_HOME"), dirs::config_dir())
+        .expect("Failed to determine config directory")
+}
+
+/// User workspace directory: `$XDG_DATA_HOME/clearhead`, else the system default.
 pub fn get_data_dir() -> PathBuf {
-    data_dir()
+    user_dir(std::env::var_os("XDG_DATA_HOME"), dirs::data_dir())
         .expect("Failed to determine data directory")
-        .join("clearhead")
 }
 
 /// Walk up from the current directory looking for a `.clearhead/` directory.
@@ -159,5 +169,28 @@ pub fn resolve_file_path(file: &str, fallback: &Path) -> PathBuf {
         expanded
     } else {
         fallback.join(expanded)
+    }
+}
+
+#[cfg(test)]
+mod user_dir_tests {
+    use super::user_dir;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_set_xdg_variable_wins_over_the_system_default_on_every_os() {
+        let xdg = if cfg!(windows) { r"C:\xdg" } else { "/xdg" };
+        assert_eq!(
+            user_dir(Some(xdg.into()), Some(PathBuf::from("/os-default"))),
+            Some(PathBuf::from(xdg).join("clearhead"))
+        );
+    }
+
+    #[test]
+    fn an_unset_empty_or_relative_xdg_variable_falls_back_to_the_system_default() {
+        let fallback = Some(PathBuf::from("/os-default").join("clearhead"));
+        for xdg in [None, Some("".into()), Some("relative/dir".into())] {
+            assert_eq!(user_dir(xdg, Some(PathBuf::from("/os-default"))), fallback);
+        }
     }
 }

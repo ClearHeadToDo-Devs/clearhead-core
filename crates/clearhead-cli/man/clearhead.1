@@ -753,7 +753,10 @@ plans, objectives, and configuration.
 There are two workspace scopes:
 .TP
 .B Global (user) workspace
-\fI$XDG_DATA_HOME/clearhead/\fR (default: \fI~/.local/share/clearhead/\fR)
+\fI$XDG_DATA_HOME/clearhead/\fR when \fBXDG_DATA_HOME\fR is set, on any system;
+otherwise \fI~/.local/share/clearhead/\fR on Linux,
+\fI~/Library/Application Support/clearhead/\fR on macOS and
+\fI%APPDATA%\\clearhead\fR on Windows.
 .TP
 .B Project workspace
 The nearest ancestor directory containing a \fB.clearhead/\fR subdirectory.
@@ -1014,13 +1017,23 @@ Override the default capture file, resolved relative to the workspace's
 \fBcharters/\fR directory (default: \fBnext.actions\fR).
 .TP
 \fBXDG_DATA_HOME\fR
-Base for \fI$XDG_DATA_HOME/clearhead\fR (default: \fI~/.local/share\fR).
+Base for \fI$XDG_DATA_HOME/clearhead\fR, honoured on every system when absolute
+(unset: \fI~/.local/share\fR on Linux, \fI~/Library/Application Support\fR on macOS,
+\fI%APPDATA%\fR on Windows).
 .TP
 \fBXDG_CONFIG_HOME\fR
-Base for \fI$XDG_CONFIG_HOME/clearhead\fR (default: \fI~/.config\fR).
+Base for \fI$XDG_CONFIG_HOME/clearhead\fR, honoured on every system when absolute
+(unset: \fI~/.config\fR on Linux, \fI~/Library/Application Support\fR on macOS,
+\fI%APPDATA%\fR on Windows).
+.TP
+\fBXDG_STATE_HOME\fR
+Base for \fI$XDG_STATE_HOME/clearhead/telemetry\fR, honoured on every system when
+absolute (unset: \fI~/.local/state\fR on Linux, the local application data folder
+on macOS and Windows).
 .\" ====================================================================
 .SH FILES
 .\" ====================================================================
+Paths below are the Linux defaults; see \fBENVIRONMENT\fR for macOS and Windows.
 .TP
 \fI~/.config/clearhead/config.json\fR
 User configuration file.
