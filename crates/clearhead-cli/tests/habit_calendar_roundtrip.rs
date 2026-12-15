@@ -1478,3 +1478,81 @@ fn a_reopened_habit_publishes_its_series_again() {
         )));
     assert!(path.exists());
 }
+
+fn write_event(env: &TestEnv, uid: &str, fields: &str) {
+    fs::write(
+        env.data_dir.join(format!("plans/next/{uid}.ics")),
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261101T000000Z\r\n{fields}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_new_uid_is_a_new_one_off_even_when_a_synced_series_was_deleted_in_the_same_sync() {
+    let (env, path) = two_synced_series();
+    fs::remove_file(&path).unwrap();
+    write_event(
+        &env,
+        "replacement-uid",
+        "DTSTART;VALUE=DATE:20261110\r\nSUMMARY:Review",
+    );
+
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains(format!("Habit completed: Review #{SERIES}")))
+        .stdout(contains("pull calendar → new action: Review"));
+
+    assert!(habit_row(&env, SERIES).starts_with("[x] Review"));
+    let model = clearhead_cli::filesystem::load_domain_model(&env.data_dir).unwrap();
+    let new = model
+        .all_actions()
+        .into_iter()
+        .filter(|a| a.name == "Review" && a.native_occurrence.is_none())
+        .collect::<Vec<_>>();
+    assert_eq!(new.len(), 1, "{new:?}");
+    assert_ne!(new[0].id.to_string(), SERIES);
+    assert_series_stable(&env);
+}
+
+#[test]
+fn a_new_uid_is_a_new_habit_even_when_a_synced_series_was_cut_short_in_the_same_sync() {
+    let (env, path) = two_synced_series();
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        source.replace(
+            "RRULE:FREQ=DAILY;COUNT=3",
+            "RRULE:FREQ=DAILY;UNTIL=20261110",
+        ),
+    )
+    .unwrap();
+    write_event(
+        &env,
+        "continuation-uid",
+        "DTSTART;VALUE=DATE:20261111\r\nSUMMARY:Review\r\nRRULE:FREQ=DAILY;COUNT=2",
+    );
+
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains("pull calendar → new habit: Review"));
+
+    let original = habit_row(&env, SERIES);
+    assert!(original.starts_with("[ ] Review"), "{original}");
+    assert!(
+        original.contains("R:FREQ=DAILY;UNTIL=20261110"),
+        "{original}"
+    );
+    let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
+    assert_eq!(
+        habits.lines().filter(|l| l.contains("] Review")).count(),
+        2,
+        "{habits}"
+    );
+    assert_series_stable(&env);
+}
