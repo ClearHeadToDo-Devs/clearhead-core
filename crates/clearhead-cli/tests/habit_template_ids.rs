@@ -27,11 +27,15 @@ fn habit_template_ids_reader_identifies_missing_steps_from_parser_records() {
         assert_eq!(record.is_id_generated, index != 0);
         assert_eq!(record.root.start_row, index);
     }
-    let missing: Vec<_> = lint_action_file(&doc, Path::new("templates/review.actions"))
-        .into_iter()
-        .filter(|d| d.code == "habit-id-missing")
-        .map(|d| d.range.start_row)
-        .collect();
+    let missing: Vec<_> = lint_action_file(
+        &doc,
+        Path::new("templates/review.actions"),
+        &"2026-11-01T00:00:00Z".parse().unwrap(),
+    )
+    .into_iter()
+    .filter(|d| d.code == "habit-id-missing")
+    .map(|d| d.range.start_row)
+    .collect();
     assert_eq!(missing, vec![1, 2]);
 }
 

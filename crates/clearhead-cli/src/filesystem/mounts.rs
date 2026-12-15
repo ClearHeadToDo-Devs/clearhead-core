@@ -283,6 +283,7 @@ fn assemble_native(
         inventory,
         reads,
         charter_ids,
+        now: chrono::Local::now().fixed_offset(),
     })
 }
 

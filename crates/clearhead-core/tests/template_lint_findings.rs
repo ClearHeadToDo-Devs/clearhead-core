@@ -31,6 +31,7 @@ fn template_lint_findings_keep_distinct_source_ranges_in_assembly() {
             external_plans: None,
         },
         charter_ids: std::collections::HashMap::<PathBuf, Uuid>::new(),
+        now: "2026-11-01T00:00:00Z".parse().unwrap(),
     };
     let read = assemble_workspace(&input).unwrap();
     let findings: Vec<_> = read

@@ -54,6 +54,7 @@ pub fn compute_file_diagnostics(
                     .unwrap_or_else(|| {
                         std::path::PathBuf::from(path.file_name().unwrap_or_default())
                     }),
+                &chrono::Local::now().fixed_offset(),
             )
             .into_iter()
             .map(lint_diagnostic_to_lsp),

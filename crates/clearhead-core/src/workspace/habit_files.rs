@@ -2,6 +2,7 @@
 use super::action_files::{ActionFileRole, classify_action_file};
 use super::actions::{LintDiagnostic, ParsedDocument};
 use crate::domain::{Action, Habit, collect_subtree_ids};
+use chrono::{DateTime, FixedOffset};
 use std::path::Path;
 
 pub fn habits_from_actions(actions: &[Action]) -> Vec<Habit> {
@@ -68,8 +69,32 @@ pub(super) fn template_step_recurrence(
     ))
 }
 
+/// W019: an open Habit whose rule ends (`COUNT` or `UNTIL`) has no slot
+/// after `now`; an endless rule always has one. A file cannot see its
+/// sidecar's EXDATE and RDATE, so this reads the rule and anchor alone.
+fn rule_has_run_out(habit: &Habit, now: &DateTime<FixedOffset>) -> bool {
+    let rule = habit.recurrence_rule.to_ascii_uppercase();
+    let ends = rule
+        .split(';')
+        .any(|part| part.starts_with("COUNT=") || part.starts_with("UNTIL="));
+    if !ends || habit.definition.state.is_terminal() {
+        return false;
+    }
+    let Some(planned) = habit.definition.planned else {
+        return false;
+    };
+    crate::domain::habit_recurrence::HabitSchedule::new(planned.start, &rule, None, &[], &[])
+        .and_then(|schedule| schedule.slots(now))
+        .is_ok_and(|mut slots| slots.all(|(arrived, _)| arrived))
+}
+
 /// Semantic diagnostics never turn syntactically valid R: into parser recovery.
-pub fn lint_action_file(doc: &ParsedDocument, path: &Path) -> Vec<LintDiagnostic> {
+/// `now` is the host's clock, for rules that depend on the date (W019).
+pub fn lint_action_file(
+    doc: &ParsedDocument,
+    path: &Path,
+    now: &DateTime<FixedOffset>,
+) -> Vec<LintDiagnostic> {
     let template =
         super::action_files::resource_role(path) == super::action_files::ResourceRole::Template;
     let habits = !template
@@ -117,6 +142,14 @@ pub fn lint_action_file(doc: &ParsedDocument, path: &Path) -> Vec<LintDiagnostic
         let root_range = range(habit.definition.id);
         if let Err(error) = habit.validate() {
             diagnostics.push(LintDiagnostic::error("E002", error, root_range));
+        }
+        if rule_has_run_out(&habit, now) {
+            diagnostics.push(LintDiagnostic::warning(
+                "W019",
+                "the Habit's rule has run out; complete it, or extend its UNTIL or COUNT (W019)"
+                    .into(),
+                root_range,
+            ));
         }
         if habit.template.is_some() && !habit.children.is_empty() {
             diagnostics.push(LintDiagnostic::warning(

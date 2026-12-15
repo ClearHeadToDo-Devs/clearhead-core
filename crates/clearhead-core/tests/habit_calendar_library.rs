@@ -38,6 +38,7 @@ fn library_series_edit_preserves_facts_but_reorders_lines_and_augments_alarm() {
             external_plans: None,
         },
         charter_ids: Default::default(),
+        now: "2026-11-01T00:00:00Z".parse().unwrap(),
     };
     let read = assemble_workspace(&input).unwrap();
     let workspace = Workspace::from_parts(

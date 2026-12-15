@@ -85,7 +85,9 @@ pub fn lint_file(
         workspace
             .into_iter()
             .chain(clearhead_core::workspace::habit_files::lint_action_file(
-                &parsed, &role,
+                &parsed,
+                &role,
+                &chrono::Local::now().fixed_offset(),
             ))
     {
         match diagnostic.severity {

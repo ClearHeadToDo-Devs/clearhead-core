@@ -47,9 +47,13 @@ fn habit_reader_conformance_invalid_recurrence_is_e002_not_parser_recovery() {
         let document = clearhead_core::workspace::parse_document(source).unwrap();
         assert!(document.syntax_errors.is_empty(), "{source}");
         assert!(
-            lint_action_file(&document, Path::new("review.habits.actions"))
-                .iter()
-                .any(|d| d.code == "E002"),
+            lint_action_file(
+                &document,
+                Path::new("review.habits.actions"),
+                &"2026-11-01T00:00:00Z".parse().unwrap(),
+            )
+            .iter()
+            .any(|d| d.code == "E002"),
             "{source}"
         );
     }

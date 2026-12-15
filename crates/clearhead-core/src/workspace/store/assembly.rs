@@ -42,6 +42,8 @@ pub struct WorkspaceAssemblyInput {
     /// document the host inventoried; a declared id never reads it. Supplying
     /// these keeps Core free of the clock and RNG (I1, I3).
     pub charter_ids: HashMap<PathBuf, Uuid>,
+    /// The host's clock, for lint rules that depend on the date (W019).
+    pub now: chrono::DateTime<chrono::FixedOffset>,
 }
 
 impl WorkspaceAssemblyInput {
@@ -140,6 +142,7 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
         for diagnostic in crate::workspace::habit_files::lint_action_file(
             &parsed_doc,
             &Path::new("charters").join(&relative),
+            &input.now,
         ) {
             findings.push(finding_from_lint_diagnostic(&relative, diagnostic));
         }
@@ -207,7 +210,9 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
         if let Ok(Some(source)) = input.workspace_text(relative)
             && let Ok(doc) = crate::workspace::parse_document(source)
         {
-            for diagnostic in crate::workspace::habit_files::lint_action_file(&doc, relative) {
+            for diagnostic in
+                crate::workspace::habit_files::lint_action_file(&doc, relative, &input.now)
+            {
                 findings.push(finding_from_lint_diagnostic(relative, diagnostic));
             }
             template_documents.push((relative, doc));
@@ -978,6 +983,7 @@ mod tests {
                 external_plans: external_reads,
             },
             charter_ids,
+            now: "2026-11-01T00:00:00Z".parse().unwrap(),
         }
     }
 
