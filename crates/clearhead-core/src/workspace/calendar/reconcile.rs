@@ -220,6 +220,8 @@ pub struct SyncReport {
     pub kind_ended: Vec<(Uuid, String, Uuid)>,
     /// Habits made one-off whose event was restored as their series.
     pub kind_restored: Vec<(Uuid, String)>,
+    /// Habits completed because their series was deleted on the calendar.
+    pub habit_closures: Vec<(Uuid, String)>,
     pub warnings: Vec<String>,
 }
 
@@ -263,6 +265,7 @@ impl SyncReport {
             && self.kind_reverted.is_empty()
             && self.kind_ended.is_empty()
             && self.kind_restored.is_empty()
+            && self.habit_closures.is_empty()
             && self.warnings.is_empty()
     }
 
@@ -351,7 +354,8 @@ impl SyncReport {
             take_calendar: self.imports.len()
                 + self.habit_adoptions.len()
                 + self.kind_converted.len()
-                + self.kind_ended.len(),
+                + self.kind_ended.len()
+                + self.habit_closures.len(),
             ..SyncTally::default()
         };
         for lifecycle in &self.lifecycle {

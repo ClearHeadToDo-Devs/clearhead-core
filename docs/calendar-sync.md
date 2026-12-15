@@ -57,7 +57,10 @@ drives a run; Core decides each step:
    line and sidecar facts. `plan_habit_exports` then matches each Habit to its
    resource by UID, plans creation of missing ones, and reads each series and
    its overrides into `HabitSeriesInput`. An adopted series agrees on every
-   field, so the merge only records its bases.
+   field, so the merge only records its bases. A Habit whose series was
+   synced (it has a merge base for its rule) and is now gone was deleted on
+   the calendar: it is completed (`HabitClosure`), its occurrences stay
+   open, and its bases are cleared, so reopening it publishes it again.
 3. **Link one-offs.** Each one-off `.ics` either matches the Action linked to
    it or is a new event: it gets a new Action UUID and is imported into its
    charter (`SyncImport`). A linked Action whose event vanished, or whose `@`

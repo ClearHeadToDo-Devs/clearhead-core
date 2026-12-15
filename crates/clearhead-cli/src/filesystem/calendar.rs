@@ -306,7 +306,7 @@ fn prepare_calendar_sync(
         .map(|a| (a.id, a.name.clone()))
         .collect();
     let mut habit_exports =
-        plan_habit_exports(&workspace, &calendar_states, &metadata, now.to_utc())?;
+        plan_habit_exports(&workspace, &calendar_states, &metadata, &store, now)?;
     habit_exports.warnings.extend(found.warnings);
     for adoption in &found.habits {
         let location = ResourceLocation::workspace(logical_path(
@@ -476,6 +476,7 @@ fn prepare_calendar_sync(
     report.kind_reverted = found.reverted;
     report.kind_ended = ended;
     report.kind_restored = found.restored;
+    report.habit_closures = habit_exports.series.closures();
     report.warnings.extend(habit_exports.warnings);
     let mut mirror_resources = linked_mirrors;
     report

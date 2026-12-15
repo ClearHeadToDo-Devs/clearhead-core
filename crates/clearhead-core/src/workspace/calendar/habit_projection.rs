@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use icalendar::{Calendar, CalendarComponent, Component, Event, Property};
 use uuid::Uuid;
 
@@ -14,9 +14,10 @@ use crate::workspace::{Workspace, WorkspaceError};
 
 use super::habit_adoption::PlanResourceState;
 use super::habit_fields::{SeriesBlock, SeriesExceptions, description, facts};
-use super::habit_series::HabitSeriesInput;
+use super::habit_series::{HabitClosure, HabitSeriesInput, has_series_bases};
 use super::habit_time::fixed_timezone;
 use super::reconcile::SyncCalendarWrite;
+use super::sync_store::PlansSyncStore;
 
 #[derive(Default)]
 pub struct HabitExports {
@@ -27,12 +28,14 @@ pub struct HabitExports {
 }
 
 /// Plan first publication and identify existing native series. Matching
-/// resources are kept out of legacy sync and occurrence stamping.
+/// resources are kept out of legacy sync and occurrence stamping. A synced
+/// series that is gone was deleted on the calendar, and completes its Habit.
 pub fn plan_habit_exports(
     workspace: &Workspace,
     resources: &[PlanResourceState],
     sidecars: &BTreeMap<PathBuf, serde_json::Value>,
-    now: DateTime<Utc>,
+    store: &PlansSyncStore,
+    now: DateTime<Local>,
 ) -> Result<HabitExports, WorkspaceError> {
     let mut exports = HabitExports::default();
     let mut habits = BTreeMap::new();
@@ -138,10 +141,21 @@ pub fn plan_habit_exports(
         if observed.contains(&uid) || habit.definition.state.is_terminal() {
             continue;
         }
+        if has_series_bases(store, id)
+            && let Some(habits_file) = charter.habits_file.clone()
+        {
+            exports.series.close(HabitClosure {
+                habit_id: id,
+                name: habit.definition.name.clone(),
+                habits_file,
+                closed: Bound::minute(now),
+            });
+            continue;
+        }
         let content = if uid != id.to_string() {
             Err("recreating a previously linked calendar resource is not supported yet".into())
         } else {
-            render_habit_master(habit, metadata, now)
+            render_habit_master(habit, metadata, now.to_utc())
         };
         let content = match content {
             Ok(content) => content,

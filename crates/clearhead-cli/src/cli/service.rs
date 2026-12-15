@@ -275,6 +275,9 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
             "pull calendar → kind change accepted, Habit ended: {name} #{id}; one-off Action #{action}"
         );
     }
+    for (id, name) in &report.habit_closures {
+        println!("pull calendar → series deleted, Habit completed: {name} #{id}");
+    }
     for (id, name) in &report.kind_restored {
         println!("push habit → calendar kind change reverted, recurring again: {name} #{id}");
     }

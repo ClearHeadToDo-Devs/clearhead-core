@@ -1397,3 +1397,84 @@ fn a_recurring_task_on_the_calendar_is_left_alone_with_a_warning() {
     assert_eq!(fs::read_to_string(&path).unwrap(), PHONE_TASK_SERIES);
     assert!(!env.data_dir.join("charters/next.habits.actions").exists());
 }
+
+const OTHER_SERIES: &str = "01951111-0000-7000-8000-000000000093";
+
+/// Two synced Habits, so deleting one series leaves the collection's sync
+/// history visible to the lost-calendar guard; occurrences of SERIES exist.
+fn two_synced_series() -> (TestEnv, std::path::PathBuf) {
+    let env = TestEnv::new();
+    env.write_actions(
+        "next.habits.actions",
+        &format!(
+            "[ ] Review @2026-11-09 R:FREQ=DAILY;COUNT=3 #{SERIES}\n[ ] Plan @2026-11-09 R:FREQ=WEEKLY #{OTHER_SERIES}\n"
+        ),
+    );
+    env.command().args(["sync", "calendar"]).assert().success();
+    assert_eq!(materialize(&env, "2026-11-10T12:00:00Z"), 3);
+    env.command().args(["sync", "calendar"]).assert().success();
+    let path = env.data_dir.join(format!("plans/next/{SERIES}.ics"));
+    assert!(path.exists());
+    (env, path)
+}
+
+fn habit_row(env: &TestEnv, id: &str) -> String {
+    fs::read_to_string(env.data_dir.join("charters/next.habits.actions"))
+        .unwrap()
+        .lines()
+        .find(|line| line.contains(id))
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_series_deleted_from_the_calendar_completes_its_habit_and_stays_deleted() {
+    let (env, path) = two_synced_series();
+    let other = habit_row(&env, OTHER_SERIES);
+    fs::remove_file(&path).unwrap();
+
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains(format!("Habit completed: Review #{SERIES}")));
+
+    let row = habit_row(&env, SERIES);
+    assert!(row.starts_with("[x] Review"), "{row}");
+    assert!(row.contains(" %20"), "{row}");
+    assert!(
+        !path.exists(),
+        "a closed Habit's deleted series is not re-created"
+    );
+    for key in ["D:2026-11-09", "D:2026-11-10"] {
+        let occurrence = native_occurrence(&env, key);
+        assert_eq!(
+            occurrence.state,
+            clearhead_core::ActionState::NotStarted,
+            "{key}"
+        );
+    }
+    assert_eq!(habit_row(&env, OTHER_SERIES), other);
+    assert_series_stable(&env);
+}
+
+#[test]
+fn a_reopened_habit_publishes_its_series_again() {
+    let (env, path) = two_synced_series();
+    fs::remove_file(&path).unwrap();
+    env.command().args(["sync", "calendar"]).assert().success();
+    let habits = env.data_dir.join("charters/next.habits.actions");
+    let source = fs::read_to_string(&habits).unwrap();
+    let row = habit_row(&env, SERIES);
+    let reopened = format!("[ ] Review @2026-11-09 R:FREQ=DAILY;COUNT=3 #{SERIES}");
+    fs::write(&habits, source.replace(&row, &reopened)).unwrap();
+
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains(format!(
+            "push habit → calendar series created: #{SERIES}"
+        )));
+    assert!(path.exists());
+}

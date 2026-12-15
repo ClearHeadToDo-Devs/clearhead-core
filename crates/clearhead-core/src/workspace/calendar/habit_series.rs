@@ -149,6 +149,27 @@ struct ObservedSeries {
     peer: SeriesFields<Option<SeriesBlock>>,
 }
 
+/// A Habit whose series was deleted on the calendar: the user meant it, so
+/// sync completes the Habit (`[x]` with `closed` as its `%` date). Its
+/// occurrences stay as they are (`process.md`, Habits).
+#[derive(Debug, Clone)]
+pub struct HabitClosure {
+    pub habit_id: Uuid,
+    pub name: String,
+    /// Relative to the charters directory, as the charter records it.
+    pub habits_file: PathBuf,
+    pub closed: crate::domain::time::Bound,
+}
+
+/// Whether a Habit's series was synced before: a merge base for its rule
+/// exists only after both sides agreed on it.
+pub(super) fn has_series_bases(store: &PlansSyncStore, id: Uuid) -> bool {
+    store
+        .actions
+        .get(&id)
+        .is_some_and(|fields| fields.contains_key(RULE))
+}
+
 #[derive(Default)]
 pub struct HabitSeriesInput {
     initial: BTreeMap<Uuid, SeriesFields>,
@@ -156,6 +177,7 @@ pub struct HabitSeriesInput {
     pending: BTreeMap<Uuid, BTreeMap<String, String>>,
     adopted: Vec<HabitAdoption>,
     ended: Vec<HabitEnding>,
+    closed: Vec<HabitClosure>,
     pub(super) warnings: Vec<String>,
     /// Immutable text reads obtained by the host for the resolved pulls.
     pub texts: BTreeMap<PathBuf, (ResourceLocation, String)>,
@@ -477,6 +499,19 @@ impl HabitSeriesInput {
             .map(|series| series.path.as_path())
             .chain(self.adopted.iter().map(|a| a.habits_file.as_path()))
             .chain(self.ended.iter().map(|e| e.habits_file.as_path()))
+            .chain(self.closed.iter().map(|c| c.habits_file.as_path()))
+            .collect()
+    }
+
+    pub(super) fn close(&mut self, closure: HabitClosure) {
+        self.closed.push(closure);
+    }
+
+    /// Habits completed because their series was deleted: id and name.
+    pub fn closures(&self) -> Vec<(Uuid, String)> {
+        self.closed
+            .iter()
+            .map(|c| (c.habit_id, c.name.clone()))
             .collect()
     }
 
@@ -577,12 +612,16 @@ impl HabitSeriesInput {
         for (id, fields) in self.initial {
             fields.stamp(store, id)?;
         }
-        for ending in &self.ended {
-            for id in [ending.habit_id, ending.action_id] {
-                if let Some(fields) = store.actions.get_mut(&id) {
-                    for key in [TITLE, RULE, DESCRIPTION, BLOCK, EXCEPTIONS] {
-                        fields.remove(key);
-                    }
+        // A closed Habit forgets its bases, so reopening it publishes it again.
+        let forgotten = self
+            .ended
+            .iter()
+            .flat_map(|ending| [ending.habit_id, ending.action_id])
+            .chain(self.closed.iter().map(|closure| closure.habit_id));
+        for id in forgotten {
+            if let Some(fields) = store.actions.get_mut(&id) {
+                for key in [TITLE, RULE, DESCRIPTION, BLOCK, EXCEPTIONS] {
+                    fields.remove(key);
                 }
             }
         }
@@ -658,11 +697,20 @@ impl HabitSeriesInput {
             }
         }
         // After adoption appends and pulls, so each habits file is one write.
-        for ending in &self.ended {
-            let (location, source) = self.texts.get(&ending.habits_file).ok_or_else(|| {
+        let endings = self
+            .ended
+            .iter()
+            .map(|e| (&e.habits_file, e.habit_id, e.closed))
+            .chain(
+                self.closed
+                    .iter()
+                    .map(|c| (&c.habits_file, c.habit_id, Some(c.closed))),
+            );
+        for (habits_file, habit_id, closed) in endings {
+            let (location, source) = self.texts.get(habits_file).ok_or_else(|| {
                 WorkspaceError::Parse(format!(
                     "missing text evidence for {}",
-                    ending.habits_file.display()
+                    habits_file.display()
                 ))
             })?;
             if let Some(Effect::Write { bytes, .. }) = effects
@@ -671,11 +719,11 @@ impl HabitSeriesInput {
             {
                 let source = std::str::from_utf8(bytes)
                     .map_err(|error| WorkspaceError::Parse(error.to_string()))?;
-                *bytes = end_text(source, ending)?.into_bytes();
+                *bytes = end_text(source, habit_id, closed)?.into_bytes();
             } else {
                 effects.push(Effect::Write {
                     path: location.clone(),
-                    bytes: end_text(source, ending)?.into_bytes(),
+                    bytes: end_text(source, habit_id, closed)?.into_bytes(),
                 });
             }
         }
@@ -996,10 +1044,14 @@ fn add_fixed_zone(calendar: &mut Calendar, block: &SeriesBlock) -> Result<(), Wo
     Ok(())
 }
 
-/// Close an ended Habit's row (`[x]` and its `%` date before its id), or
-/// remove the row and its template when it moved to the actions file. Other
-/// rows keep their bytes.
-fn end_text(source: &str, ending: &HabitEnding) -> Result<String, WorkspaceError> {
+/// Complete a Habit's row (`[x]` and its `%` date before its id), or, with
+/// no `closed` date, remove the row and its template because it moved to the
+/// actions file. Other rows keep their bytes.
+fn end_text(
+    source: &str,
+    habit_id: Uuid,
+    closed: Option<crate::domain::time::Bound>,
+) -> Result<String, WorkspaceError> {
     let parse = |text| parse_tree(text).map_err(WorkspaceError::Parse);
     let tree = parse(source)?;
     let root = tree.root_node();
@@ -1013,15 +1065,14 @@ fn end_text(source: &str, ending: &HabitEnding) -> Result<String, WorkspaceError
                 .children_by_field_name("metadata", &mut metadata_cursor)
                 .find(|node| node.kind() == "id")?;
             let written = source[id.byte_range()].strip_prefix('#')?.trim();
-            (Uuid::parse_str(written).ok()? == ending.habit_id).then_some((row, id))
+            (Uuid::parse_str(written).ok()? == habit_id).then_some((row, id))
         });
     let Some((row, id)) = row else {
         return Err(WorkspaceError::Parse(format!(
-            "cannot locate the Habit row #{}",
-            ending.habit_id
+            "cannot locate the Habit row #{habit_id}"
         )));
     };
-    let patches = match ending.closed {
+    let patches = match closed {
         Some(closed) => {
             let state = row
                 .child_by_field_name("state")
