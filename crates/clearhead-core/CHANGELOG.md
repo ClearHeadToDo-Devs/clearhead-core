@@ -4,7 +4,9 @@ All notable changes to clearhead-core will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.0] - 2026-12-16
+
+Included in the ClearHead 0.9.0 binary release. Declares specification v0.11.0 and uses registry tree-sitter-actions `=0.14.0`.
 
 ### Added
 

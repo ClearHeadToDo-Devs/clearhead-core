@@ -4,7 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
-## Unreleased
+## 0.9.0 - 2026-12-16
+
+Ships Core 0.9.0 with specification v0.11.0 and grammar v0.14.0 unchanged. Adds `clearhead rename charter`.
+
+Known gap: rename moves the local calendar collection but not the remote one. Your calendar sync has to follow it; [the vdirsyncer cookbook](docs/cookbook/radicale-vdirsyncer.md#renaming-a-charter) gives the steps.
 
 ### Added
 
