@@ -399,7 +399,7 @@ pub fn edit_charter_document(content: &str, update: &CharterUpdate) -> Result<St
     Ok(edited)
 }
 
-fn yaml_string(value: &str) -> String {
+pub(crate) fn yaml_string(value: &str) -> String {
     serde_yaml_ng::to_string(value)
         .expect("serializing a string as YAML cannot fail")
         .trim_end()
@@ -434,7 +434,7 @@ fn frontmatter_span(content: &str) -> Option<(usize, usize)> {
         .map(|closing| (first.2, closing.0))
 }
 
-fn frontmatter_has_key(content: &str, key: &str) -> bool {
+pub(crate) fn frontmatter_has_key(content: &str, key: &str) -> bool {
     let Some((start, end)) = frontmatter_span(content) else {
         return false;
     };
@@ -447,7 +447,7 @@ fn frontmatter_has_key(content: &str, key: &str) -> bool {
     })
 }
 
-fn set_frontmatter_field(content: &str, key: &str, value: &str) -> String {
+pub(crate) fn set_frontmatter_field(content: &str, key: &str, value: &str) -> String {
     let newline = if content.contains("\r\n") {
         "\r\n"
     } else {

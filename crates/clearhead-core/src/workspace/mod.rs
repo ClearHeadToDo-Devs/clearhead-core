@@ -24,6 +24,7 @@ pub mod markdown;
 pub mod mutate_actions;
 pub mod objective;
 pub mod predecessors;
+pub mod rename_charter;
 pub mod resource;
 pub mod selector;
 pub mod sidecar;
@@ -77,6 +78,7 @@ pub use mutate_actions::{
     prepare_action_insert, prepare_action_update,
 };
 pub use objective::{objective_file_name, parse_objective};
+pub use rename_charter::{CharterRename, CharterRenameError, plan_charter_rename};
 pub use resource::{
     DeliveryError, Effect, EffectBatch, EffectBatchError, ExpectedResource, MountId,
     MountInventory, MountReadEvidence, ReadPlan, ReadScope, ResourceConflict, ResourceLocation,

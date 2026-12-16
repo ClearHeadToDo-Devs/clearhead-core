@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `plan_charter_rename` plans the text rewrites of a charter rename: the charter's alias, and every `*alias`, alias path segment and `parent:` that resolves to it, in live, completed and archived files. Moving files stays with the host.
+
 ## [0.8.0] - 2026-12-16
 
 Included in the ClearHead 0.8.0 binary release. Declares specification v0.11.0 and uses registry tree-sitter-actions `=0.14.0`.
