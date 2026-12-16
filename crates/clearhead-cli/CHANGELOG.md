@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
-## Unreleased
+## 0.10.0 - 2026-12-16
+
+Ships Core 0.10.0 and specification v0.12.0; grammar v0.14.0 stays pinned. A charter's calendar collection is named by its id, so renaming a charter never moves its calendar, closing 0.9.0's known gap.
 
 ### Changed
 
