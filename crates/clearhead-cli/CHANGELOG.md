@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-16
+
+Ships Core 0.8.0 and specification v0.11.0; grammar v0.14.0 stays pinned. Habits now sync with the calendar both ways, and the old recurring-Plan path is gone.
+
+### Changed
+
+- **Breaking:** the plan commands leave the CLI (`add plan`, `update plan` and the rest); `export plans` stays. A recurring event is a Habit in `<charter>.habits.actions`.
+- **Breaking:** calendar sync no longer stamps, reconciles or rolls forward recurring-Plan token lines, and `complete`, `cancel` and `update` leave recurring Plan masters alone.
+- **Breaking:** a stamped occurrence takes its own dated alias (`review-2026-12-08`), not its Habit's; reach older occurrences by UUID.
+- **Breaking:** a calendar kind change (a one-off made recurring, or a series made one-off) is proposed, not applied. Answer it with `--accept`, `--revert` or `--accept-all`, or at the prompt in a terminal.
+- `sync calendar` leaves a recurring task, and a one-off made recurring that waits for an answer, untouched with a warning.
+
+### Added
+
+- Habits sync both ways: a series edit on the calendar (name, rule, description, block, exceptions) lands on the Habit, an occurrence edit on its Action, and a local occurrence edit reaches the calendar as an override.
+- A recurring event made on the phone becomes a Habit.
+- `clearhead apply habits` generates Habits in a calendar zone, a fixed offset, or with RDATEs.
+- A series deleted on the calendar completes its Habit.
+- Lint W019 reports an open Habit whose rule has run out.
+
+### Fixed
+
+- `clearhead apply habits` before the first `sync calendar` no longer makes that sync refuse as if the calendar were lost.
+- A new event from the calendar keeps the frame it was written in (a UTC time as `Z`, a date as a date), and a floating one-off is pushed and pulled floating.
+- One-off events merge their name and description both ways and keep the phone's alarm.
+- `--accept` and `--revert` take an alias; a calendar write-back no longer stars every line; XDG variables apply on every OS.
+
+### Known gaps
+
+- An event written with a `TZID` comes in as local floating time until a written time can name its zone.
+- Calendar overrides kept for archived or never-due slots are not pruned.
+
 ## 0.7.0 - 2026-12-05
 
 Ships Core 0.7.0, specification v0.10.0 and grammar v0.14.0. Files that use `<#uuid` need this release; `clearhead lint file --fix` migrates older files.

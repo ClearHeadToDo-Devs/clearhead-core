@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
+Included in the ClearHead 0.8.0 binary release. Declares specification v0.11.0 and uses registry tree-sitter-actions `=0.14.0`.
+
+### Changed
+
+- **Breaking:** the recurring-Plan sync path is removed: token stamping, materialized-occurrence resolution, master roll-forwards, `expand.rs` and the recurring ICS readers and writers. Habits in habits files replace it.
+- **Breaking:** a stamped occurrence and its steps take the template line's alias plus the occurrence's date, not the Habit's alias.
+- **Breaking:** same-UID calendar kind changes are proposed against the merge base and resolved by an explicit accept, revert or defer.
+- `ICSPlan` and `PlanActionProjection` carry `planned`, the block in the frame the calendar wrote it.
+
+### Added
+
+- Native Habit series merge name, rule, description, block and exceptions; occurrence overrides merge into their Actions, unarrived ones wait in the sidecar, and local occurrence edits push as overrides.
+- Calendar adoption turns a recurring event made elsewhere into a Habit; catch-up expands DATE, floating, offset and IANA frames with RDATE and EXDATE.
+- A series deleted on the calendar completes its Habit (Decision 73); a new UID is always a new event.
+- Lint W019: an open Habit whose rule has run out.
+
+### Fixed
+
+- Catch-up records occurrence merge bases only for a pushed series, so a never-synced workspace is not mistaken for a lost calendar.
+- New calendar events keep their written frame; floating one-offs are written floating.
+- One-off events merge name and description both ways and keep peer alarms.
+
 ## [0.7.0] - 2026-12-05
 
 Included in the ClearHead 0.7.0 binary release. Declares specification v0.10.0 and uses registry tree-sitter-actions `=0.14.0`.
