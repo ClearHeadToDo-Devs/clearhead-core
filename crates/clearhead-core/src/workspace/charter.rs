@@ -125,6 +125,7 @@ impl From<Charter> for MarkdownCharter {
                     plan,
                     component_kind: crate::config::PlanComponentKind::default(),
                     schedule_end: None,
+                    planned: None,
                     task_fields: None,
                 })
                 .collect(),

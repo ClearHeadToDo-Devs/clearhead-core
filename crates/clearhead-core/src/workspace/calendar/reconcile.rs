@@ -1241,10 +1241,7 @@ fn action_from_projection(source: &PlanActionProjection) -> Action {
         description: source.description.clone(),
         priority: source.priority,
         contexts: normalized_contexts(source.contexts.clone()),
-        planned: with_planned_end(
-            with_planned_start(None, source.scheduled_at),
-            source.scheduled_end,
-        ),
+        planned: source.planned,
         completed_at: (source.state == ActionState::Completed)
             .then_some(source.completed_at)
             .flatten()
@@ -2253,6 +2250,7 @@ mod tests {
             uid: "foreign@example.com".to_string(),
             scheduled_at: Some(t(20)),
             scheduled_end: Some(t(25)),
+            planned: with_planned_end(with_planned_start(None, Some(t(20))), Some(t(25))),
             state: ActionState::Completed,
             title: "Imported title".to_string(),
             description: Some("Imported description".to_string()),
@@ -2272,10 +2270,7 @@ mod tests {
                 description: source.description,
                 priority: source.priority,
                 contexts: source.contexts,
-                planned: with_planned_end(
-                    with_planned_start(None, source.scheduled_at),
-                    source.scheduled_end
-                ),
+                planned: source.planned,
                 completed_at: Some(crate::domain::time::Bound::minute(completed_at)),
                 ..Action::default()
             }
@@ -2291,6 +2286,7 @@ mod tests {
                     uid: "foreign@example.com".to_string(),
                     scheduled_at: None,
                     scheduled_end: None,
+                    planned: None,
                     state: ActionState::NotStarted,
                     title: "Imported".to_string(),
                     description: None,

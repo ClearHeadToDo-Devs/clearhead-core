@@ -226,3 +226,43 @@ fn a_floating_event_from_the_calendar_arrives_floating_on_any_machine() {
         assert_idle(&env, zone);
     }
 }
+
+#[test]
+fn a_phone_one_off_is_taken_in_in_its_written_frame_on_any_machine() {
+    let cases = [
+        (
+            "DTSTART:20270105T170000Z\r\nDTEND:20270105T180000Z",
+            "@2027-01-05T17:00Z/2027-01-05T18:00Z ",
+        ),
+        (
+            "DTSTART:20270105T120000\r\nDTEND:20270105T130000",
+            "@2027-01-05T12:00/2027-01-05T13:00 ",
+        ),
+        (
+            "DTSTART;VALUE=DATE:20270105\r\nDTEND;VALUE=DATE:20270107",
+            "@2027-01-05/2027-01-06 ",
+        ),
+    ];
+    for zone in ZONES {
+        for (block, written) in cases {
+            let env = TestEnv::new();
+            env.write_actions("next.actions", "");
+            let path = env.data_dir.join("plans/next/phone.ics");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                &path,
+                format!(
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:phone@example\r\nSUMMARY:Dentist\r\n{block}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+                ),
+            )
+            .unwrap();
+            sync(&env, zone);
+            assert!(
+                actions(&env).contains(written),
+                "TZ={zone} {block}: {}",
+                actions(&env)
+            );
+            assert_idle(&env, zone);
+        }
+    }
+}

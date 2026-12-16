@@ -796,6 +796,7 @@ fn action_projection_from_plan(
         uid,
         scheduled_at: plan.plan.dtstart,
         scheduled_end: plan.schedule_end,
+        planned: plan.planned,
         state: task.map_or(ActionState::NotStarted, |task| task.state),
         title: plan.plan.name.clone(),
         description: plan.plan.description.clone(),

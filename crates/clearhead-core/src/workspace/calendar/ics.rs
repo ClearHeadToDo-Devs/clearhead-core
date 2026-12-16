@@ -9,10 +9,12 @@
 //! VTODO integration profile for linked one-off and recurring realizations.
 
 use crate::config::PlanComponentKind;
-use crate::domain::time::{Bound, Planned, Precision, planned_end, planned_start};
+use crate::domain::time::{
+    Bound, Planned, Precision, planned_end, planned_start, with_planned_end,
+};
 use crate::domain::{Action, ActionState, Plan, Recurrence};
 use crate::workspace::store::WorkspaceError;
-use chrono::{DateTime, Local, TimeZone, Utc};
+use chrono::{DateTime, FixedOffset, Local, NaiveDateTime, TimeZone, Timelike, Utc};
 use icalendar::{
     Calendar, CalendarComponent, CalendarDateTime, Component, DatePerhapsTime, Event, EventLike,
     Property, Todo, TodoStatus,
@@ -34,6 +36,8 @@ pub struct ICSPlan {
     pub plan: Plan,
     /// The end of the Plan's planned block: `DTEND`, or `DTSTART` plus `DURATION`.
     pub schedule_end: Option<DateTime<Local>>,
+    /// The planned block in the frame the calendar wrote it, for a new Action.
+    pub planned: Option<Planned>,
     /// Task-client fields present only when the observed codec is VTODO.
     pub task_fields: Option<PlanTaskFields>,
     /// Observed wire codec. Mutation follows the resource being patched rather
@@ -213,9 +217,11 @@ fn component_to_plan<T: Component>(
         .map(parse_description_directives)
         .unwrap_or((None, None));
 
+    let schedule_end = scheduled_end(component);
     Some(ICSPlan {
         path: path.to_path_buf(),
-        schedule_end: scheduled_end(component),
+        planned: written_block(component, schedule_end),
+        schedule_end,
         task_fields: None,
         component_kind,
         plan: Plan {
@@ -273,6 +279,43 @@ pub(crate) fn parse_description_directives(desc: &str) -> (Option<String>, Optio
     };
 
     (template, rest)
+}
+
+/// The planned block as the calendar wrote it (ics_schedule_spec.md: time
+/// frames are preserved): a date stays a date, a floating time floating, and a
+/// UTC time `Z`. The actions syntax cannot name a zone yet, so a TZID time is
+/// still read as local floating time. The end takes the start's frame.
+fn written_block<T: Component>(component: &T, end: Option<DateTime<Local>>) -> Option<Planned> {
+    let timed = |local: NaiveDateTime, offset: Option<FixedOffset>| Bound {
+        local,
+        offset,
+        precision: if local.second() == 0 && local.nanosecond() == 0 {
+            Precision::Minute
+        } else {
+            Precision::Second
+        },
+    };
+    let start = match component.get_start()? {
+        DatePerhapsTime::Date(date) => Bound {
+            local: date.and_time(chrono::NaiveTime::MIN),
+            offset: None,
+            precision: Precision::Day,
+        },
+        DatePerhapsTime::DateTime(CalendarDateTime::Floating(local)) => timed(local, None),
+        DatePerhapsTime::DateTime(CalendarDateTime::Utc(utc)) => {
+            timed(utc.naive_utc(), FixedOffset::east_opt(0))
+        }
+        zoned => Bound::minute(date_perhaps_time_to_local(zoned)?),
+    };
+    // Seeding the end with the start makes with_planned_end shift it in the
+    // start's frame rather than reading it as local time.
+    with_planned_end(
+        Some(Planned {
+            start,
+            end: Some(start),
+        }),
+        end,
+    )
 }
 
 fn parse_dtstart<T: Component>(component: &T) -> Option<DateTime<Local>> {
@@ -408,6 +451,8 @@ pub struct PlanActionProjection {
     pub uid: String,
     pub scheduled_at: Option<DateTime<Local>>,
     pub scheduled_end: Option<DateTime<Local>>,
+    /// The block in the frame the calendar wrote it (ICSPlan::planned).
+    pub planned: Option<Planned>,
     pub state: ActionState,
     pub title: String,
     pub description: Option<String>,
