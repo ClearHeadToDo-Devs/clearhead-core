@@ -1556,3 +1556,31 @@ fn a_new_uid_is_a_new_habit_even_when_a_synced_series_was_cut_short_in_the_same_
     );
     assert_series_stable(&env);
 }
+
+#[test]
+fn a_calendar_rule_edit_right_after_the_first_push_is_pulled() {
+    for (written, edited) in [
+        ("FREQ=WEEKLY", "FREQ=WEEKLY;INTERVAL=2"),
+        ("FREQ=WEEKLY", "FREQ=WEEKLY;UNTIL=20270201T090000"),
+    ] {
+        let env = TestEnv::new();
+        let text = format!("[=] Review @2026-12-01T09:00 R:{written} #{SERIES}\n");
+        env.write_actions("next.habits.actions", &text);
+        env.command().args(["sync", "calendar"]).assert().success();
+        let path = env.data_dir.join(format!("plans/next/{SERIES}.ics"));
+        let peer = fs::read_to_string(&path)
+            .unwrap()
+            .replace(&format!("RRULE:{written}"), &format!("RRULE:{edited}"));
+        fs::write(&path, &peer).unwrap();
+        env.command()
+            .args(["sync", "calendar"])
+            .assert()
+            .success()
+            .stdout(contains("0 push, 1 pull"));
+        assert!(
+            fs::read_to_string(env.data_dir.join("charters/next.habits.actions"))
+                .unwrap()
+                .contains(&format!("R:{edited}"))
+        );
+    }
+}
