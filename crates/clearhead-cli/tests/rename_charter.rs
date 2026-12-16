@@ -1,5 +1,6 @@
 //! `clearhead rename charter`: a charter takes a new alias and every piece
-//! follows, files, calendar collections and references (=rename-charter).
+//! follows, files and references (=rename-charter); its calendar collection
+//! is named by its id and stays, taking the new name as its display name.
 //! Which references change is Core's promise (clearhead-core
 //! tests/charter_rename.rs); these tests cover where things move.
 mod common;
@@ -104,24 +105,17 @@ fn a_directory_charter_rename_moves_its_directory_and_every_reference_follows() 
 }
 
 #[test]
-fn the_calendar_collections_of_the_charter_and_its_subcharters_move_with_it() {
+fn a_renamed_charter_keeps_its_calendar_collection_and_only_its_name_changes() {
     let env = TestEnv::new();
+    let collection = "plans/01a27e10-0000-7000-8000-000000000002";
     env.write_text("charters/work/README.md", &charter(2, "work", ""));
     env.write_text(
-        "charters/work/feature/README.md",
-        &charter(3, "feature", ""),
+        &format!("{collection}/a.ics"),
+        &TestEnv::ics_content(&["A"]),
     );
-    env.write_text("plans/work/a.ics", &TestEnv::ics_content(&["A"]));
-    env.write_text("plans/work/displayname", "work");
-    env.write_text("plans/work-feature/b.ics", &TestEnv::ics_content(&["B"]));
-    env.write_text("plans/other/c.ics", &TestEnv::ics_content(&["C"]));
+    env.write_text(&format!("{collection}/displayname"), "work");
 
-    rename(&env, &["work", "job"])
-        .success()
-        .stdout(predicates::str::contains("plans/work → plans/job"))
-        .stdout(predicates::str::contains(
-            "plans/work-feature → plans/job-feature",
-        ));
+    rename(&env, &["work", "job"]).success();
 
     let plans: Vec<String> = files(&env)
         .into_iter()
@@ -130,16 +124,12 @@ fn the_calendar_collections_of_the_charter_and_its_subcharters_move_with_it() {
     assert_eq!(
         plans,
         [
-            "plans/job/a.ics",
-            "plans/job/displayname",
-            "plans/job-feature/b.ics",
-            "plans/job-feature/displayname",
-            "plans/other/c.ics",
+            format!("{collection}/a.ics"),
+            format!("{collection}/displayname")
         ]
     );
-    assert!(!env.data_dir.join("plans/work").exists());
     // Calendar clients read the collection's name from its displayname.
-    assert_eq!(read(&env, "plans/job/displayname"), "job");
+    assert_eq!(read(&env, &format!("{collection}/displayname")), "job");
 }
 
 #[test]
@@ -150,32 +140,33 @@ fn renaming_the_root_moves_nothing() {
         "charters/next.actions",
         "[ ] Root task\n#01a27e10-0000-7000-8000-000000000101\n",
     );
-    env.write_text("plans/next/a.ics", &TestEnv::ics_content(&["A"]));
+    let event = "plans/01a27e10-0000-7000-8000-000000000001/a.ics";
+    env.write_text(event, &TestEnv::ics_content(&["A"]));
 
     rename(&env, &["home", "base"]).success();
 
-    assert_eq!(
-        files(&env),
-        [
-            "charters/README.md",
-            "charters/next.actions",
-            "plans/next/a.ics"
-        ]
-    );
+    let mut expected = vec![
+        "charters/README.md".to_string(),
+        "charters/next.actions".to_string(),
+        event.to_string(),
+        "plans/01a27e10-0000-7000-8000-000000000001/displayname".to_string(),
+    ];
+    expected.sort();
+    assert_eq!(files(&env), expected);
     assert_eq!(read(&env, "charters/README.md"), charter(1, "base", ""));
 }
 
 #[test]
-fn a_rename_onto_an_existing_collection_is_refused_and_writes_nothing() {
+fn a_rename_onto_an_existing_file_is_refused_and_writes_nothing() {
     let env = TestEnv::new();
-    env.write_text("charters/work/README.md", &charter(2, "work", ""));
-    env.write_text("plans/work/a.ics", &TestEnv::ics_content(&["A"]));
-    env.write_text("plans/job/stray.ics", &TestEnv::ics_content(&["Stray"]));
+    env.write_text("charters/side.md", &charter(5, "side", ""));
+    env.write_text("charters/.side.json", "{}");
+    env.write_text("charters/.aside.json", "{}");
     let before = snapshot_tree(&env.data_dir);
 
-    rename(&env, &["work", "job"])
+    rename(&env, &["side", "aside"])
         .failure()
-        .stderr(predicates::str::contains("plans/job/stray.ics"));
+        .stderr(predicates::str::contains("charters/.aside.json"));
 
     assert_eq!(snapshot_tree(&env.data_dir), before);
 }

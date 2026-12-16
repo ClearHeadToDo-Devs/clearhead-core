@@ -20,11 +20,17 @@ fn assert_future_phone_one_off_import(component: &str) {
     let project = temp.path().join("project");
     let plans_root = project.join(".clearhead/plans");
     let actions = project.join(".clearhead/charters/inbox.actions");
-    let calendar = plans_root.join("inbox/phone-selected-name.ics");
+    let inbox = "01951111-0000-7000-8000-0000000000e2";
+    let calendar = plans_root.join(format!("{inbox}/phone-selected-name.ics"));
     let sidecar = actions.parent().unwrap().join(".inbox.json");
     std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
     std::fs::create_dir_all(calendar.parent().unwrap()).unwrap();
     std::fs::write(&actions, "").unwrap();
+    std::fs::write(
+        actions.with_file_name("inbox.md"),
+        format!("---\nid: {inbox}\n---\n# Inbox\n"),
+    )
+    .unwrap();
     let uid = format!("phone-{component}@example.com");
     std::fs::write(
         &calendar,

@@ -4,12 +4,13 @@ const SERIES: &str = "01951111-0000-7000-8000-000000000091";
 
 fn series_fixture(block: &str, description: &str) -> (TestEnv, std::path::PathBuf, String) {
     let env = TestEnv::new();
+    env.declare_root();
     let text = format!(
         "[=] Review {description} @{block} R:FREQ=DAILY;COUNT=3 :2026-12-01 !2 +work #{SERIES}\n  >[ ]  Keep step #01951111-0000-7000-8000-000000000092\n"
     );
     env.write_actions("next.habits.actions", &text);
     env.command().args(["sync", "calendar"]).assert().success();
-    let path = env.data_dir.join(format!("plans/next/{SERIES}.ics"));
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{SERIES}.ics"));
     (env, path, text)
 }
 
@@ -305,7 +306,7 @@ fn a_description_conflict_does_not_block_safe_block_and_exception_edits() {
 
 use std::fs;
 
-use common::{TestEnv, snapshot_tree};
+use common::{ROOT_ID, TestEnv, snapshot_tree};
 use predicates::str::contains;
 
 #[test]
@@ -418,6 +419,7 @@ fn block_and_exception_conflicts_leave_a_safe_description_pull_applied() {
 fn sync_exports_one_recurring_event_from_a_native_habit() {
     const HABIT: &str = "01951111-0000-7000-8000-000000000011";
     const STEP: &str = "01951111-0000-7000-8000-000000000012";
+    const REVIEW: &str = "01951111-0000-7000-8000-0000000000e1";
     let env = TestEnv::new();
     let definition = format!(
         "[=] Review $Weekly checklist$ @2026-11-05/2026-11-06 R:FREQ=WEEKLY;COUNT=2 :2026-11-09 !2 +work #{HABIT}\n  >[ ] Template step #{STEP}\n"
@@ -425,6 +427,10 @@ fn sync_exports_one_recurring_event_from_a_native_habit() {
     env.write_actions("review.habits.actions", &definition);
     let actions = "[ ] Unscheduled #01951111-0000-7000-8000-000000000013\n";
     env.write_actions("review.actions", actions);
+    env.write_text(
+        "charters/review.md",
+        &format!("---\nid: {REVIEW}\n---\n# Review\n"),
+    );
     env.write_text(
         "charters/.review.json",
         &format!(r#"{{"habits":{{"{HABIT}":{{"exdate":["EXDATE;VALUE=DATE:20261112"]}}}}}}"#),
@@ -443,7 +449,7 @@ fn sync_exports_one_recurring_event_from_a_native_habit() {
         .assert()
         .success()
         .stdout(contains("1 push, 0 pull"));
-    let path = env.data_dir.join(format!("plans/review/{HABIT}.ics"));
+    let path = env.data_dir.join(format!("plans/{REVIEW}/{HABIT}.ics"));
     let event = fs::read_to_string(&path).unwrap();
     assert_eq!(event.matches("BEGIN:VEVENT").count(), 1, "{event}");
     for line in [
@@ -491,6 +497,7 @@ fn series_merges_a_local_rename_and_calendar_rule_edit_independently() {
     const HABIT: &str = "01951111-0000-7000-8000-000000000051";
     const STEP: &str = "01951111-0000-7000-8000-000000000052";
     let env = TestEnv::new();
+    env.declare_root();
     let original = format!(
         "[=] Review $Keep this$ @2026-11-09T09:00 R:FREQ=DAILY;COUNT=2 :2026-11-09T11:00 !2 +work #{HABIT}\n  >[ ]  Template step #{STEP}\n"
     );
@@ -504,7 +511,7 @@ fn series_merges_a_local_rename_and_calendar_rule_edit_independently() {
 
     let local = original.replace("Review", "Weekly review");
     env.write_actions("next.habits.actions", &local);
-    let path = env.data_dir.join(format!("plans/next/{HABIT}.ics"));
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{HABIT}.ics"));
     let peer = fs::read_to_string(&path)
         .unwrap()
         .replace("FREQ=DAILY;COUNT=2", "FREQ=WEEKLY;COUNT=4")
@@ -584,13 +591,14 @@ fn series_merges_a_local_rename_and_calendar_rule_edit_independently() {
 fn fixed_offset_export_keeps_the_weekday_and_hour_in_the_written_frame() {
     const HABIT: &str = "01951111-0000-7000-8000-000000000021";
     let env = TestEnv::new();
+    env.declare_root();
     env.write_config(r#"{"plan_component":"vtodo"}"#);
     env.write_actions(
         "next.habits.actions",
         &format!("[ ] Monday review @2026-11-09T00:15+05:30/2026-11-09T01:15+05:30 R:FREQ=WEEKLY;BYDAY=MO;BYHOUR=0;COUNT=2 #{HABIT}\n"),
     );
     env.command().args(["sync", "calendar"]).assert().success();
-    let canonical = env.data_dir.join(format!("plans/next/{HABIT}.ics"));
+    let canonical = env.data_dir.join(format!("plans/{ROOT_ID}/{HABIT}.ics"));
     let event = fs::read_to_string(&canonical).unwrap();
     for line in [
         "BEGIN:VEVENT",
@@ -626,11 +634,12 @@ fn an_unsupported_zone_holds_only_its_habit_resource() {
     const HELD: &str = "01951111-0000-7000-8000-000000000041";
     const OTHER: &str = "01951111-0000-7000-8000-000000000042";
     let env = TestEnv::new();
+    env.declare_root();
     let text = format!(
         "[ ] Review @2026-11-09T09:15 R:FREQ=DAILY #{HELD}\n[ ] Other @2026-11-10T09:15 R:FREQ=DAILY #{OTHER}\n"
     );
     env.write_actions("next.habits.actions", &text);
-    let resource = "plans/next/peer-resource.ics";
+    let resource = format!("plans/{ROOT_ID}/peer-resource.ics");
     let peer = format!(
         concat!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n",
@@ -641,7 +650,7 @@ fn an_unsupported_zone_holds_only_its_habit_resource() {
         ),
         HELD
     );
-    env.write_text(resource, &peer);
+    env.write_text(&resource, &peer);
     env.command()
         .args(["sync", "calendar"])
         .assert()
@@ -656,10 +665,14 @@ fn an_unsupported_zone_holds_only_its_habit_resource() {
         fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
         text
     );
-    assert!(!env.data_dir.join(format!("plans/next/{HELD}.ics")).exists());
+    assert!(
+        !env.data_dir
+            .join(format!("plans/{ROOT_ID}/{HELD}.ics"))
+            .exists()
+    );
     assert!(
         env.data_dir
-            .join(format!("plans/next/{OTHER}.ics"))
+            .join(format!("plans/{ROOT_ID}/{OTHER}.ics"))
             .exists()
     );
 }
@@ -1062,13 +1075,14 @@ fn floating_and_utc_anchors_keep_their_value_forms() {
     for (offset, suffix) in [("", ""), ("+00:00", "Z")] {
         const HABIT: &str = "01951111-0000-7000-8000-000000000031";
         let env = TestEnv::new();
+        env.declare_root();
         env.write_actions(
             "next.habits.actions",
             &format!("[ ] Review @2026-11-09T09:15{offset} R:FREQ=DAILY #{HABIT}\n"),
         );
         env.command().args(["sync", "calendar"]).assert().success();
         let event =
-            fs::read_to_string(env.data_dir.join(format!("plans/next/{HABIT}.ics"))).unwrap();
+            fs::read_to_string(env.data_dir.join(format!("plans/{ROOT_ID}/{HABIT}.ics"))).unwrap();
         assert!(
             event
                 .lines()
@@ -1284,8 +1298,11 @@ fn occurrence_at(env: &TestEnv, key: &str) -> clearhead_core::Action {
 #[test]
 fn a_recurring_event_made_on_the_phone_becomes_a_habit_that_generates_its_slots() {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions("next.actions", "");
-    let path = env.data_dir.join("plans/next/phone-series.ics");
+    let path = env
+        .data_dir
+        .join(format!("plans/{ROOT_ID}/phone-series.ics"));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, PHONE_SERIES).unwrap();
 
@@ -1386,14 +1403,15 @@ const PHONE_TASK_SERIES: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//pho
 #[test]
 fn a_recurring_task_on_the_calendar_is_left_alone_with_a_warning() {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions("next.actions", "");
-    let path = env.data_dir.join("plans/next/phone-task.ics");
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/phone-task.ics"));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     // An already-synced calendar, so the store and collection name exist.
     env.command().args(["sync", "calendar"]).assert().success();
     fs::write(&path, PHONE_TASK_SERIES).unwrap();
 
-    assert_held(&env, "plans/next/phone-task.ics");
+    assert_held(&env, &format!("plans/{ROOT_ID}/phone-task.ics"));
     assert_eq!(fs::read_to_string(&path).unwrap(), PHONE_TASK_SERIES);
     assert!(!env.data_dir.join("charters/next.habits.actions").exists());
 }
@@ -1404,6 +1422,7 @@ const OTHER_SERIES: &str = "01951111-0000-7000-8000-000000000093";
 /// history visible to the lost-calendar guard; occurrences of SERIES exist.
 fn two_synced_series() -> (TestEnv, std::path::PathBuf) {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions(
         "next.habits.actions",
         &format!(
@@ -1413,7 +1432,7 @@ fn two_synced_series() -> (TestEnv, std::path::PathBuf) {
     env.command().args(["sync", "calendar"]).assert().success();
     assert_eq!(materialize(&env, "2026-11-10T12:00:00Z"), 3);
     env.command().args(["sync", "calendar"]).assert().success();
-    let path = env.data_dir.join(format!("plans/next/{SERIES}.ics"));
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{SERIES}.ics"));
     assert!(path.exists());
     (env, path)
 }
@@ -1481,7 +1500,7 @@ fn a_reopened_habit_publishes_its_series_again() {
 
 fn write_event(env: &TestEnv, uid: &str, fields: &str) {
     fs::write(
-        env.data_dir.join(format!("plans/next/{uid}.ics")),
+        env.data_dir.join(format!("plans/{ROOT_ID}/{uid}.ics")),
         format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261101T000000Z\r\n{fields}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
         ),
@@ -1564,10 +1583,11 @@ fn a_calendar_rule_edit_right_after_the_first_push_is_pulled() {
         ("FREQ=WEEKLY", "FREQ=WEEKLY;UNTIL=20270201T090000"),
     ] {
         let env = TestEnv::new();
+        env.declare_root();
         let text = format!("[=] Review @2026-12-01T09:00 R:{written} #{SERIES}\n");
         env.write_actions("next.habits.actions", &text);
         env.command().args(["sync", "calendar"]).assert().success();
-        let path = env.data_dir.join(format!("plans/next/{SERIES}.ics"));
+        let path = env.data_dir.join(format!("plans/{ROOT_ID}/{SERIES}.ics"));
         let peer = fs::read_to_string(&path)
             .unwrap()
             .replace(&format!("RRULE:{written}"), &format!("RRULE:{edited}"));
@@ -1588,6 +1608,7 @@ fn a_calendar_rule_edit_right_after_the_first_push_is_pulled() {
 #[test]
 fn habits_applied_before_the_first_sync_still_sync() {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions(
         "next.habits.actions",
         &format!("[ ] Review @2026-12-01T09:00 R:FREQ=WEEKLY;COUNT=3 #{SERIES}\n"),
@@ -1601,7 +1622,7 @@ fn habits_applied_before_the_first_sync_still_sync() {
     assert_series_stable(&env);
 
     // An occurrence generated before the first push still takes a phone edit.
-    let path = env.data_dir.join(format!("plans/next/{SERIES}.ics"));
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{SERIES}.ics"));
     let peer = fs::read_to_string(&path).unwrap().replace(
         "END:VCALENDAR",
         &format!("BEGIN:VEVENT\r\nUID:{SERIES}\r\nDTSTAMP:20261216T000000Z\r\nRECURRENCE-ID:20261208T090000\r\nDTSTART:20261208T090000\r\nSUMMARY:Review on the phone\r\nEND:VEVENT\r\nEND:VCALENDAR"),

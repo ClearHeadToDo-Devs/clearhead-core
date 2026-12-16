@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## Unreleased
+
+### Changed
+
+- **Breaking:** a charter's calendar collection is `plans/<id>/`, the id its document declares (specification v0.12.0, platform Decision 74), for the root too: `plans/next/` is gone. Renaming, moving or re-parenting a charter never moves its calendar; `rename charter` and `update charter --alias` only rewrite the collection's `displayname`. Move an existing collection by hand, once, to its charter's id; until then doctor reports it as unowned.
+- A charter whose document declares no `id` has no calendar collection: `sync calendar` warns and leaves its scheduled Actions and Habits out.
+- The vdirsyncer cookbook adds `metadata = ["displayname"]` and `vdirsyncer metasync`, which carry the charter's name to the remote calendar. Its rename steps are gone: nothing moves.
+
 ## 0.9.0 - 2026-12-16
 
 Ships Core 0.9.0 with specification v0.11.0 and grammar v0.14.0 unchanged. Adds `clearhead rename charter`.

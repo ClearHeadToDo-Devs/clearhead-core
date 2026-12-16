@@ -119,7 +119,7 @@ pub fn adopt_series(
         .charters
         .iter()
         .flat_map(|charter| {
-            let metadata = sidecars.get(&charter.plans_dir);
+            let metadata = charter.plans_dir.as_ref().and_then(|dir| sidecars.get(dir));
             charter.habits.iter().map(move |habit| {
                 (
                     habit_uid(habit.definition.id, metadata),
@@ -271,7 +271,7 @@ pub fn adopt_series(
                     content: kind_change::revert_to_habit(
                         &resource.source,
                         habit,
-                        sidecars.get(&charter.plans_dir),
+                        charter.plans_dir.as_ref().and_then(|dir| sidecars.get(dir)),
                         now.to_utc(),
                     )
                     .map_err(failed)?,
@@ -290,8 +290,12 @@ fn record_facts(
     charter: usize,
     adoption: &HabitAdoption,
 ) {
+    // Adoption reads a resource from the charter's own collection, so it has one.
+    let Some(collection) = workspace.charters[charter].plans_dir.clone() else {
+        return;
+    };
     sidecars
-        .entry(workspace.charters[charter].plans_dir.clone())
+        .entry(collection)
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .map(|habits| habits.insert(adoption.id.to_string(), adoption.facts.clone()));
@@ -499,7 +503,7 @@ fn owner(workspace: &Workspace, path: &str) -> Option<usize> {
     workspace
         .charters
         .iter()
-        .position(|c| c.plans_dir == collection && c.actions_file.is_some())
+        .position(|c| c.plans_dir.as_deref() == Some(collection) && c.actions_file.is_some())
 }
 
 /// `local` is the tree a conversion moves (empty for a new event): the root

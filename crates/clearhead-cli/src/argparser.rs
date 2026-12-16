@@ -862,10 +862,10 @@ pub enum PatchTarget {
 
 #[derive(Subcommand)]
 pub enum RenameTarget {
-    /// Give a charter a new alias: move its files and calendar collections and rewrite every reference to it, history included.
+    /// Give a charter a new alias: move its files and rewrite every reference to it, history included.
     ///
-    /// `update charter --alias` changes only the alias. A moved collection is a new
-    /// calendar to sync tooling such as vdirsyncer, which must follow it.
+    /// `update charter --alias` changes only the alias. The calendar collection is
+    /// named by the charter's id and stays; only its display name changes.
     Charter {
         /// Charter to rename: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title
         query: String,

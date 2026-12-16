@@ -1,6 +1,6 @@
 mod common;
 use chrono::{Local, TimeZone};
-use common::{TestEnv, snapshot_tree};
+use common::{ROOT_ID, TestEnv, charter_id, snapshot_tree};
 use predicates::prelude::*;
 use std::fs;
 
@@ -76,9 +76,14 @@ fn fresh_init_charter_calendar_sync_stamps_into_the_real_charter() {
     )
     .unwrap();
 
-    let series = env
-        .work_dir
-        .join(".clearhead/plans/dogfood/019f0000-0000-7000-8000-0000000000d1.ics");
+    // A new charter's document declares a minted id, which names its collection.
+    let dogfood_id = document
+        .lines()
+        .find_map(|line| line.strip_prefix("id: "))
+        .expect("add charter declares an id");
+    let series = env.work_dir.join(format!(
+        ".clearhead/plans/{dogfood_id}/019f0000-0000-7000-8000-0000000000d1.ics"
+    ));
     fs::create_dir_all(series.parent().unwrap()).unwrap();
     fs::write(
         &series,
@@ -127,9 +132,13 @@ fn fresh_init_charter_calendar_sync_stamps_into_the_real_charter() {
 #[test]
 fn a_calendar_series_with_an_invalid_template_generates_nothing_until_fixed() {
     let env = TestEnv::new();
+    env.declare("review");
     env.write_actions("review.actions", "");
     env.write_text(
-        "plans/review/019f0000-0000-7000-8000-0000000000d2.ics",
+        &format!(
+            "plans/{}/019f0000-0000-7000-8000-0000000000d2.ics",
+            charter_id("review")
+        ),
         &daily_series_ics(
             "019f0000-0000-7000-8000-0000000000d2",
             "Recurring review",
@@ -216,12 +225,14 @@ fn test_sync_calendar_dry_run_matches_vevent_creation_and_unlink_lifecycle_witho
     let env = TestEnv::new();
     let uuid = "019baaec-00b6-7991-be34-94b6821261e1";
     // Deleting inbox's only event is a deletion while work remains populated.
+    env.declare("work");
     env.write_actions(
         "work.actions",
         "[ ] Still here @2026-06-01 #019baaec-00b6-7991-be34-94b6821261ef\n",
     );
     let actions_path = env.data_dir.join("charters/inbox.actions");
-    let resource = env.data_dir.join(format!("plans/inbox/{uuid}.ics"));
+    let resource = env.plans("inbox").join(format!("{uuid}.ics"));
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!("[ ] Focus @2026-04-28T10:00 :2026-04-28T11:00 #{uuid}"),
@@ -309,10 +320,11 @@ fn test_sync_calendar_dry_run_matches_vevent_creation_and_unlink_lifecycle_witho
 fn test_sync_calendar_dry_run_matches_vtodo_adoption_without_writes() {
     let env = TestEnv::new();
     env.write_config(r#"{"plan_component":"vtodo"}"#);
+    env.declare("inbox");
     env.write_actions("inbox.actions", "");
-    let resource = env.data_dir.join("plans/inbox/client-resource.ics");
+    let resource = env.plans("inbox").join("client-resource.ics");
     env.write_text(
-        "plans/inbox/client-resource.ics",
+        &format!("plans/{}/client-resource.ics", charter_id("inbox")),
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:foreign-dry-run@example.test\r\nSUMMARY:Peer task\r\nDESCRIPTION:Peer detail\r\nDTSTART:20260420T100000Z\r\nDUE:20260420T110000Z\r\nSTATUS:IN-PROCESS\r\nPRIORITY:3\r\nCATEGORIES:home,phone\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
     );
 
@@ -354,6 +366,7 @@ fn test_sync_calendar_dry_run_matches_vtodo_adoption_without_writes() {
 fn test_sync_calendar_creates_action_mirror_and_stamps_sync_store() {
     let env = TestEnv::new();
     let uuid = "019baaec-00b6-7991-be34-94b68212619a";
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!("[ ] Sync me @2026-04-28T10:00 #{}", uuid),
@@ -372,7 +385,7 @@ fn test_sync_calendar_creates_action_mirror_and_stamps_sync_store() {
     let ics_path = env
         .data_dir
         .join("plans")
-        .join("inbox")
+        .join(charter_id("inbox"))
         .join(format!("{}.ics", uuid));
     let ics = fs::read_to_string(&ics_path).unwrap();
     assert!(ics.contains(&format!("UID:{}", uuid)));
@@ -387,6 +400,7 @@ fn test_sync_calendar_creates_action_mirror_and_stamps_sync_store() {
 fn test_sync_calendar_pulls_calendar_edit_into_action_file() {
     let env = TestEnv::new();
     let uuid = "019baaec-00b6-7991-be34-94b68212619a";
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!("[ ] Pull me @2026-04-28T10:00 #{}", uuid),
@@ -398,7 +412,7 @@ fn test_sync_calendar_pulls_calendar_edit_into_action_file() {
         .to_rfc3339();
     write_plans_sync_store(&env, uuid, &base);
     env.write_text(
-        &format!("plans/inbox/{}.ics", uuid),
+        &format!("plans/{}/{}.ics", charter_id("inbox"), uuid),
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:VTODO\r\nUID:{}\r\nSUMMARY:Pull me\r\nSTATUS:NEEDS-ACTION\r\nDTSTART:20260429T100000\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
             uuid
@@ -428,6 +442,7 @@ fn test_sync_calendar_pulls_all_owned_vtodo_fields_from_arbitrary_vdir_filename(
     let env = TestEnv::new();
     env.write_config(r#"{"plan_component":"vtodo"}"#);
     let uuid = "019baaec-00b6-7991-be34-94b68212619a";
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!(
@@ -440,7 +455,7 @@ fn test_sync_calendar_pulls_all_owned_vtodo_fields_from_arbitrary_vdir_filename(
     let canonical = env
         .data_dir
         .join("plans")
-        .join("inbox")
+        .join(charter_id("inbox"))
         .join(format!("{}.ics", uuid));
     let transported = canonical.parent().unwrap().join("server-resource-name.ics");
     fs::rename(&canonical, &transported).unwrap();
@@ -478,10 +493,11 @@ fn test_sync_calendar_pulls_all_owned_vtodo_fields_from_arbitrary_vdir_filename(
 fn test_sync_calendar_imports_calendar_created_vtodo_with_arbitrary_uid() {
     let env = TestEnv::new();
     env.write_config(r#"{"plan_component":"vtodo"}"#);
+    env.declare("inbox");
     env.write_actions("inbox.actions", "");
     let uid = "calendar-client-generated@example.test";
     env.write_text(
-        "plans/inbox/client-resource.ics",
+        &format!("plans/{}/client-resource.ics", charter_id("inbox")),
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Calendar Client//EN\r\nBEGIN:VTODO\r\nUID:{}\r\nSUMMARY:Captured in calendar\r\nDESCRIPTION:created from the calendar UI\r\nSTATUS:IN-PROCESS\r\nPRIORITY:8\r\nCATEGORIES:errands,phone\r\nDTSTART:20260501T170000Z\r\nDUE:20260501T180000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
             uid
@@ -512,12 +528,13 @@ fn test_sync_calendar_imports_calendar_created_vtodo_with_arbitrary_uid() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Already in sync."));
-    let original_resource = env.data_dir.join("plans/inbox/client-resource.ics");
+    let original_resource = env.plans("inbox").join("client-resource.ics");
     let resource = fs::read_to_string(&original_resource).unwrap();
     assert!(resource.contains(&format!("UID:{}", uid)));
 
     // Deleting the collection's only resource unschedules and unlinks the
     // Action; a different collection still holds an event.
+    env.declare("work");
     env.write_actions(
         "work.actions",
         "[ ] Still here @2026-06-01 #019baaec-00b6-7991-be34-94b6821261ef\n",
@@ -528,7 +545,7 @@ fn test_sync_calendar_imports_calendar_created_vtodo_with_arbitrary_uid() {
     assert!(!original_resource.exists());
     assert!(
         !env.data_dir
-            .join(format!("plans/inbox/{adopted_id}.ics"))
+            .join(format!("plans/{}/{adopted_id}.ics", charter_id("inbox")))
             .exists()
     );
     let actions = fs::read_to_string(env.data_dir.join("charters/inbox.actions")).unwrap();
@@ -538,8 +555,9 @@ fn test_sync_calendar_imports_calendar_created_vtodo_with_arbitrary_uid() {
 }
 
 #[test]
-fn test_sync_calendar_routes_next_collection_to_root_not_nested_primary_file() {
+fn test_sync_calendar_routes_the_root_collection_to_root_not_nested_primary_file() {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions(
         "next.actions",
         "[ ] Root sentinel #019baaec-00b6-7991-be34-94b6821261a0",
@@ -549,7 +567,7 @@ fn test_sync_calendar_routes_next_collection_to_root_not_nested_primary_file() {
         "[ ] Nested sentinel #019baaec-00b6-7991-be34-94b6821261a1",
     );
     env.write_text(
-        "plans/next/client-resource.ics",
+        &format!("plans/{ROOT_ID}/client-resource.ics"),
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Calendar Client//EN\r\nBEGIN:VTODO\r\nUID:root-capture@example.test\r\nSUMMARY:Captured in root collection\r\nDTSTART:20260501T170000Z\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
     );
 
@@ -592,11 +610,13 @@ fn test_sync_calendar_refuses_to_invent_a_charter_for_an_unowned_collection() {
 #[test]
 fn test_sync_calendar_deletion_unschedules_without_recreating_projection() {
     let env = TestEnv::new();
+    env.declare("work");
     env.write_actions(
         "work.actions",
         "[ ] Still here @2026-06-01 #019baaec-00b6-7991-be34-94b6821261ef\n",
     );
     let uuid = "019baaec-00b6-7991-be34-94b68212619a";
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!(
@@ -605,7 +625,7 @@ fn test_sync_calendar_deletion_unschedules_without_recreating_projection() {
         ),
     );
     env.command().arg("sync").arg("calendar").assert().success();
-    let resource = env.data_dir.join(format!("plans/inbox/{}.ics", uuid));
+    let resource = env.plans("inbox").join(format!("{}.ics", uuid));
     fs::remove_file(&resource).unwrap();
 
     env.command().arg("sync").arg("calendar").assert().success();
@@ -626,6 +646,7 @@ fn test_sync_calendar_status_cancelled_is_the_explicit_cancellation_signal() {
     let env = TestEnv::new();
     env.write_config(r#"{"plan_component":"vtodo"}"#);
     let uuid = "019baaec-00b6-7991-be34-94b68212619a";
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!(
@@ -635,7 +656,7 @@ fn test_sync_calendar_status_cancelled_is_the_explicit_cancellation_signal() {
     );
     env.command().arg("sync").arg("calendar").assert().success();
     env.write_text(
-        &format!("plans/inbox/{}.ics", uuid),
+        &format!("plans/{}/{}.ics", charter_id("inbox"), uuid),
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:{}\r\nSUMMARY:Cancel from calendar\r\nDTSTART:20260420T100000Z\r\nSTATUS:CANCELLED\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
             uuid
@@ -656,6 +677,7 @@ fn test_sync_calendar_status_cancelled_is_the_explicit_cancellation_signal() {
 fn test_sync_calendar_exits_2_while_a_conflict_is_unresolved() {
     let env = TestEnv::new();
     let uuid = "019baaec-00b6-7991-be34-94b68212619a";
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!("[ ] Clash @2026-04-29T10:00 #{}", uuid),
@@ -666,7 +688,7 @@ fn test_sync_calendar_exits_2_while_a_conflict_is_unresolved() {
         .to_rfc3339();
     write_plans_sync_store(&env, uuid, &base);
     env.write_text(
-        &format!("plans/inbox/{}.ics", uuid),
+        &format!("plans/{}/{}.ics", charter_id("inbox"), uuid),
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:VTODO\r\nUID:{}\r\nSUMMARY:Clash\r\nSTATUS:NEEDS-ACTION\r\nDTSTART:20260430T100000\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
             uuid
@@ -699,6 +721,7 @@ fn test_sync_calendar_exits_2_while_a_conflict_is_unresolved() {
 fn test_sync_calendar_conflict_can_be_resolved_toward_action() {
     let env = TestEnv::new();
     let uuid = "019baaec-00b6-7991-be34-94b68212619a";
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!("[ ] Clash @2026-04-29T10:00 #{}", uuid),
@@ -710,7 +733,7 @@ fn test_sync_calendar_conflict_can_be_resolved_toward_action() {
         .to_rfc3339();
     write_plans_sync_store(&env, uuid, &base);
     env.write_text(
-        &format!("plans/inbox/{}.ics", uuid),
+        &format!("plans/{}/{}.ics", charter_id("inbox"), uuid),
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:VTODO\r\nUID:{}\r\nSUMMARY:Clash\r\nSTATUS:NEEDS-ACTION\r\nDTSTART:20260430T100000\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
             uuid
@@ -732,7 +755,7 @@ fn test_sync_calendar_conflict_can_be_resolved_toward_action() {
     let ics_path = env
         .data_dir
         .join("plans")
-        .join("inbox")
+        .join(charter_id("inbox"))
         .join(format!("{}.ics", uuid));
     let plans = clearhead_core::workspace::calendar::ics::parse_ics(
         &fs::read_to_string(&ics_path).unwrap(),
@@ -749,6 +772,7 @@ fn test_sync_calendar_conflict_can_be_resolved_toward_action() {
 fn test_sync_calendar_conflict_can_be_resolved_toward_calendar() {
     let env = TestEnv::new();
     let uuid = "019baaec-00b6-7991-be34-94b68212619a";
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!("[ ] Clash @2026-04-29T10:00 #{}", uuid),
@@ -760,7 +784,7 @@ fn test_sync_calendar_conflict_can_be_resolved_toward_calendar() {
         .to_rfc3339();
     write_plans_sync_store(&env, uuid, &base);
     env.write_text(
-        &format!("plans/inbox/{}.ics", uuid),
+        &format!("plans/{}/{}.ics", charter_id("inbox"), uuid),
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:VTODO\r\nUID:{}\r\nSUMMARY:Clash\r\nSTATUS:NEEDS-ACTION\r\nDTSTART:20260430T100000\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
             uuid
@@ -788,6 +812,7 @@ fn test_sync_calendar_conflict_can_be_resolved_for_one_action() {
     let env = TestEnv::new();
     let chosen = "019baaec-00b6-7991-be34-94b68212619a";
     let other = "019bffff-0000-7000-8000-000000000001";
+    env.declare("inbox");
     env.write_actions(
         "inbox.actions",
         &format!("[ ] Chosen @2026-04-29T10:00 #{chosen}\n[ ] Other @2026-04-29T10:00 #{other}"),
@@ -799,7 +824,7 @@ fn test_sync_calendar_conflict_can_be_resolved_for_one_action() {
     write_plans_sync_store_for(&env, &[chosen, other], &base);
     for (uid, title) in [(chosen, "Chosen"), (other, "Other")] {
         env.write_text(
-            &format!("plans/inbox/{uid}.ics"),
+            &format!("plans/{}/{uid}.ics", charter_id("inbox")),
             &format!(
                 "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:VTODO\r\nUID:{uid}\r\nSUMMARY:{title}\r\nSTATUS:NEEDS-ACTION\r\nDTSTART:20260430T100000\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
             ),
@@ -871,4 +896,29 @@ fn test_sync_events_file_recover_mode_warns_and_succeeds() {
         .success()
         .stdout(predicate::str::contains("1 events backfilled"))
         .stderr(predicate::str::contains("parsed with"));
+}
+
+#[test]
+fn a_charter_whose_document_declares_no_id_has_no_calendar_and_sync_says_so() {
+    let env = TestEnv::new();
+    env.write_actions(
+        "loose.actions",
+        "[ ] Dentist @2026-04-28T10:00 #019baaec-00b6-7991-be34-94b6821261b1\n",
+    );
+    env.write_actions(
+        "loose.habits.actions",
+        "[=] Stretch @2026-04-28 R:FREQ=DAILY #019baaec-00b6-7991-be34-94b6821261b2\n",
+    );
+
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "charter 'loose' declares no id in its document, so it has no calendar collection",
+        ))
+        .stderr(predicate::str::contains(
+            "Habit 'Stretch' not exported: its charter's document declares no id",
+        ));
+    assert!(!env.data_dir.join("plans").exists());
 }

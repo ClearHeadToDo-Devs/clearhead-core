@@ -1,5 +1,5 @@
 mod common;
-use common::TestEnv;
+use common::{TestEnv, charter_id};
 use predicates::prelude::*;
 use std::fs;
 
@@ -169,10 +169,16 @@ fn update_charter_saves_the_document_when_the_collection_rename_fails() {
     // derived from it. A failed refresh is a warning with a repair, not a
     // failed update, because the document write already landed.
     let env = TestEnv::new();
-    env.write_text("charters/work.md", "---\nalias: work\n---\n# Work\n");
+    env.write_text(
+        "charters/work.md",
+        &format!(
+            "---\nid: {}\nalias: work\n---\n# Work\n",
+            charter_id("work")
+        ),
+    );
     env.write_actions("work.actions", "");
     // A directory where the displayname file belongs makes the refresh fail.
-    fs::create_dir_all(env.data_dir.join("plans/work/displayname")).unwrap();
+    fs::create_dir_all(env.plans("work").join("displayname")).unwrap();
 
     env.command()
         .args(["update", "charter", "work", "--alias", "job"])
@@ -192,9 +198,18 @@ fn update_charter_saves_the_document_when_the_collection_rename_fails() {
 #[test]
 fn doctor_fix_renames_a_stale_collection_once() {
     let env = TestEnv::new();
-    env.write_text("charters/work.md", "---\nalias: work\n---\n# Work\n");
+    env.write_text(
+        "charters/work.md",
+        &format!(
+            "---\nid: {}\nalias: work\n---\n# Work\n",
+            charter_id("work")
+        ),
+    );
     env.write_actions("work.actions", "");
-    env.write_text("plans/work/displayname", "old name");
+    env.write_text(
+        &format!("plans/{}/displayname", charter_id("work")),
+        "old name",
+    );
 
     env.command()
         .args(["doctor"])
@@ -203,11 +218,9 @@ fn doctor_fix_renames_a_stale_collection_once() {
     env.command()
         .args(["doctor", "--fix"])
         .assert()
-        .stdout(predicate::str::contains(
-            "Named calendar collection work as 'work'",
-        ));
+        .stdout(predicate::str::contains("as 'work'"));
     assert_eq!(
-        fs::read_to_string(env.data_dir.join("plans/work/displayname")).unwrap(),
+        fs::read_to_string(env.plans("work").join("displayname")).unwrap(),
         "work"
     );
     env.command()

@@ -5,7 +5,7 @@ use clearhead_core::workspace::{parse_actions, parse_sidecar};
 use uuid::Uuid;
 
 mod common;
-use common::{TestEnv, snapshot_tree};
+use common::{TestEnv, charter_id, collection, declare_charter, snapshot_tree};
 use predicates::str::contains;
 
 fn absent_projection(missing: bool, whole_vdir: bool) {
@@ -18,6 +18,8 @@ fn absent_projection(missing: bool, whole_vdir: bool) {
         let sidecar = data.join("charters/.inbox.json");
         let id = "019baaec-00b6-7991-be34-94b6821261c0";
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_charter(&data, "inbox");
+        declare_charter(&data, "work");
         std::fs::write(
             &actions,
             format!(
@@ -32,14 +34,14 @@ fn absent_projection(missing: bool, whole_vdir: bool) {
         )
         .unwrap();
         sync_calendar_with_component(&project, None, component_kind).unwrap();
-        let resource = plans.join(format!("inbox/{id}.ics"));
+        let resource = collection(&data, "inbox").join(format!("{id}.ics"));
         let resource_before = std::fs::read(&resource).unwrap();
         let actions_before = std::fs::read(&actions).unwrap();
         let sidecar_before = std::fs::read(&sidecar).unwrap();
         let target = if whole_vdir {
             plans.clone()
         } else {
-            plans.join("inbox")
+            collection(&data, "inbox")
         };
         std::fs::remove_dir_all(&target).unwrap();
         if !missing {
@@ -103,6 +105,7 @@ fn cli_refuses_missing_or_emptied_historied_calendars_and_force_delete_unschedul
             for unrelated_event in [false, true] {
                 let env = TestEnv::new();
                 env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
+                env.declare("inbox").declare("work");
                 env.write_actions(
                     "inbox.actions",
                     "[ ] Keep @2026-04-20 #019baaec-00b6-7991-be34-94b6821261c0\n",
@@ -115,15 +118,16 @@ fn cli_refuses_missing_or_emptied_historied_calendars_and_force_delete_unschedul
                 let plans = env.data_dir.join("plans");
                 std::fs::remove_dir_all(&plans).unwrap();
                 if !missing {
-                    std::fs::create_dir_all(plans.join("inbox")).unwrap();
-                    std::fs::create_dir_all(plans.join("work")).unwrap();
-                    std::fs::write(plans.join("inbox/.displayname"), "Inbox\n").unwrap();
+                    std::fs::create_dir_all(env.plans("inbox")).unwrap();
+                    std::fs::create_dir_all(env.plans("work")).unwrap();
+                    std::fs::write(env.plans("inbox").join(".displayname"), "Inbox\n").unwrap();
                 }
                 if unrelated_event {
                     // A never-synced collection must not mask the loss of every
                     // collection that has sync history.
                     env.write_actions("fresh.actions", "");
-                    env.write_plan_ics("fresh", "foreign.ics", &["Unrelated"]);
+                    env.declare("fresh");
+                    env.write_plan_ics(charter_id("fresh"), "foreign.ics", &["Unrelated"]);
                 }
                 let before = snapshot_tree(&env.data_dir);
                 for dry_run in [false, true] {
@@ -171,6 +175,7 @@ fn a_moved_action_and_never_synced_event_cannot_mask_an_emptied_historied_collec
             env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
             let id = "019baaec-00b6-7991-be34-94b6821261c0";
             let source = format!("[ ] Keep @2026-04-20 #{id}\n");
+            env.declare("inbox").declare("work");
             env.write_actions("inbox.actions", &source);
             env.command().args(["sync", "calendar"]).assert().success();
 
@@ -180,12 +185,12 @@ fn a_moved_action_and_never_synced_event_cannot_mask_an_emptied_historied_collec
             env.write_actions("inbox.actions", "");
             env.write_actions("work.actions", &source);
             env.write_text(
-                "plans/work/phone.ics",
+                &format!("plans/{}/phone.ics", charter_id("work")),
                 &format!(
                     "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:{component}\r\nUID:never-synced-phone-event\r\nSUMMARY:Phone event\r\nDTSTART;VALUE=DATE:20260421\r\nEND:{component}\r\nEND:VCALENDAR\r\n"
                 ),
             );
-            let inbox = env.data_dir.join("plans/inbox");
+            let inbox = env.plans("inbox");
             std::fs::remove_dir_all(&inbox).unwrap();
             if !missing {
                 std::fs::create_dir_all(&inbox).unwrap();
@@ -214,6 +219,7 @@ fn a_moved_action_and_never_synced_event_cannot_mask_an_emptied_historied_collec
 #[test]
 fn habit_only_history_also_refuses_an_emptied_calendar_without_lowering_steps() {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions("next.habits.actions", "[=] Review @2026-11-09 R:FREQ=DAILY;COUNT=3 #01951111-0000-7000-8000-000000000091\n  >[ ] Keep step #01951111-0000-7000-8000-000000000092\n");
     env.command().args(["sync", "calendar"]).assert().success();
     std::fs::remove_dir_all(env.data_dir.join("plans")).unwrap();
@@ -234,12 +240,13 @@ fn first_sync_publishes_into_missing_or_empty_vdir_without_force_delete() {
             let env = TestEnv::new();
             env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
             let id = "019baaec-00b6-7991-be34-94b6821261c0";
+            env.declare("inbox");
             env.write_actions("inbox.actions", &format!("[ ] First @2026-04-20 #{id}\n"));
             if !missing {
-                std::fs::create_dir_all(env.data_dir.join("plans/inbox")).unwrap();
+                std::fs::create_dir_all(env.plans("inbox")).unwrap();
             }
             env.command().args(["sync", "calendar"]).assert().success();
-            assert!(env.data_dir.join(format!("plans/inbox/{id}.ics")).exists());
+            assert!(env.plans("inbox").join(format!("{id}.ics")).exists());
         }
     }
 }
@@ -251,6 +258,7 @@ fn moving_a_synced_action_to_a_new_collection_does_not_duplicate_or_defer_it() {
         env.write_config(&format!(r#"{{"plan_component":"{codec}"}}"#));
         let id = "019baaec-00b6-7991-be34-94b6821261c0";
         let source = format!("[ ] Keep @2026-04-20T10:00:00Z #{id}\n");
+        env.declare("inbox").declare("work");
         env.write_actions("inbox.actions", &source);
         env.command().args(["sync", "calendar"]).assert().success();
         env.write_actions("inbox.actions", "");
@@ -267,8 +275,8 @@ fn moving_a_synced_action_to_a_new_collection_does_not_duplicate_or_defer_it() {
         assert_eq!(parsed[0].id.to_string(), id);
         assert!(work.contains("@2026-04-20T10:00"), "{work}");
         assert!(
-            env.data_dir
-                .join("plans/work/019baaec-00b6-7991-be34-94b6821261c1.ics")
+            env.plans("work")
+                .join("019baaec-00b6-7991-be34-94b6821261c1.ics")
                 .exists()
         );
     }
@@ -285,7 +293,9 @@ fn partial_calendar_deletion_unschedules_unlinks_and_can_be_rescheduled_in_both_
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(plans_root.join("inbox")).unwrap();
+        declare_charter(&project.join(".clearhead"), "inbox");
+        let inbox = collection(&project.join(".clearhead"), "inbox");
+        std::fs::create_dir_all(&inbox).unwrap();
         let action_id =
             Uuid::parse_str(&format!("019baaec-00b6-7991-be34-94b6821261c{index}")).unwrap();
         // Retain an event to exercise deletion within a populated collection.
@@ -300,9 +310,9 @@ fn partial_calendar_deletion_unschedules_unlinks_and_can_be_rescheduled_in_both_
         .unwrap();
 
         sync_calendar_with_component(&project, None, component_kind).unwrap();
-        let resource = plans_root.join(format!("inbox/{action_id}.ics"));
+        let resource = inbox.join(format!("{action_id}.ics"));
         assert!(resource.exists());
-        let survivor_resource = plans_root.join(format!("inbox/{survivor_id}.ics"));
+        let survivor_resource = inbox.join(format!("{survivor_id}.ics"));
         let survivor_bytes = std::fs::read(&survivor_resource).unwrap();
         let original_store = read_plans_sync_store(&project, &plans_root).unwrap();
         std::fs::remove_file(&resource).unwrap();

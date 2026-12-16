@@ -134,52 +134,53 @@ fn project_layout_next_actions_uses_project_name_as_charter() {
 }
 
 #[test]
-fn workspace_construction_assigns_collection_ownership_without_ics_resources() {
+fn a_collection_is_named_by_the_id_its_charter_document_declares() {
     let (_outer, project) = make_named_project(
         "my-project",
         &[
+            (
+                "README.md",
+                "---\nid: 01951111-0000-7000-8000-0000000000a0\n---\n# Root\n",
+            ),
             (
                 "next.actions",
                 "[ ] Root task #01951111-0000-7000-0000-000000000052\n",
             ),
             (
-                "linux/next.actions",
-                "[ ] Linux task #01951111-0000-7000-0000-000000000053\n",
+                "work/README.md",
+                "---\nid: 01951111-0000-7000-8000-0000000000a1\n---\n# Work\n",
             ),
             (
                 "work/next.actions",
                 "[ ] Work task #01951111-0000-7000-0000-000000000055\n",
             ),
             (
-                "work/feature/next.actions",
-                "[ ] Feature task #01951111-0000-7000-0000-000000000054\n",
+                "linux/next.actions",
+                "[ ] Linux task #01951111-0000-7000-0000-000000000053\n",
             ),
         ],
     );
 
     let charters = load_workspace(&project).expect("load failed");
-    let ownership: std::collections::HashMap<_, _> = charters
-        .iter()
-        .map(|charter| {
-            (
-                charter.actions_file.as_deref().unwrap(),
-                charter.plans_dir.as_path(),
-            )
-        })
-        .collect();
+    let collection = |anchor: &str| {
+        charters
+            .iter()
+            .find(|charter| charter.actions_file.as_deref() == Some(Path::new(anchor)))
+            .unwrap()
+            .plans_dir
+            .clone()
+    };
 
     assert_eq!(
-        ownership.get(Path::new("next.actions")),
-        Some(&Path::new("next"))
+        collection("next.actions"),
+        Some("01951111-0000-7000-8000-0000000000a0".into())
     );
     assert_eq!(
-        ownership.get(Path::new("linux/next.actions")),
-        Some(&Path::new("linux"))
+        collection("work/next.actions"),
+        Some("01951111-0000-7000-8000-0000000000a1".into())
     );
-    assert_eq!(
-        ownership.get(Path::new("work/feature/next.actions")),
-        Some(&Path::new("work-feature"))
-    );
+    // No document declares an id, so no collection.
+    assert_eq!(collection("linux/next.actions"), None);
 }
 
 #[test]
@@ -211,17 +212,25 @@ fn unowned_calendar_collection_is_quarantined_instead_of_creating_a_charter() {
 }
 
 #[test]
-fn project_layout_root_plans_dir_uses_project_name_as_charter() {
+fn the_project_root_owns_the_collection_its_readme_id_names() {
     let (_outer, project) = make_named_project(
         "my-project",
-        &[(
-            "next.actions",
-            "[ ] Root task #01951111-0000-7000-0000-000000000051\n",
-        )],
+        &[
+            (
+                "README.md",
+                "---\nid: 01951111-0000-7000-8000-0000000000a0\nalias: my-project\n---\n# My project\n",
+            ),
+            (
+                "next.actions",
+                "[ ] Root task #01951111-0000-7000-0000-000000000051\n",
+            ),
+        ],
     );
-    // Plans live at <data_root>/plans/ (parallel to charters/), root charter uses "next/" slug.
-    let plans_dir = project.join(".clearhead").join("plans").join("next");
-    fs::create_dir_all(&plans_dir).expect("create plans/next dir");
+    // Plans live at <data_root>/plans/<id>/, parallel to charters/.
+    let plans_dir = project
+        .join(".clearhead/plans")
+        .join("01951111-0000-7000-8000-0000000000a0");
+    fs::create_dir_all(&plans_dir).expect("create the root collection");
     fs::write(
         plans_dir.join("root-plan-1.ics"),
         "BEGIN:VCALENDAR\n\
@@ -257,7 +266,10 @@ END:VCALENDAR\n",
     assert_eq!(manifest.len(), 1);
     assert_eq!(manifest[0].path, "next.actions");
     assert_eq!(manifest[0].charter_name, "my-project");
-    assert_eq!(manifest[0].source_type, ManifestSourceType::ActionsPlusIcs);
+    assert_eq!(
+        manifest[0].source_type,
+        ManifestSourceType::ActionsPlusMarkdownPlusIcs
+    );
 }
 
 #[test]
@@ -595,11 +607,13 @@ fn mixed_workspace_loads_actions_and_ics_plans() {
 }
 
 #[test]
-fn flat_project_charter_owns_collection_named_by_its_workspace_anchor() {
+fn a_flat_charter_owns_the_collection_its_document_id_names() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("MixedCaseProject");
     let charters = project.join(".clearhead/charters");
-    let plans = project.join(".clearhead/plans").join("dogfood");
+    let plans = project
+        .join(".clearhead/plans")
+        .join("01951111-0000-7000-8000-0000000000d0");
     fs::create_dir_all(&charters).unwrap();
     fs::create_dir_all(&plans).unwrap();
     fs::write(
@@ -609,6 +623,11 @@ fn flat_project_charter_owns_collection_named_by_its_workspace_anchor() {
     .unwrap();
     fs::write(charters.join("next.actions"), "").unwrap();
     fs::write(charters.join("dogfood.actions"), "").unwrap();
+    fs::write(
+        charters.join("dogfood.md"),
+        "---\nid: 01951111-0000-7000-8000-0000000000d0\n---\n# dogfood\n",
+    )
+    .unwrap();
     fs::write(
         plans.join("daily.ics"),
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:daily\r\nSUMMARY:Daily check\r\nDTSTART:20260730T090000Z\r\nRRULE:FREQ=DAILY\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",

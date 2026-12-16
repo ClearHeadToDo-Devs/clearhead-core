@@ -7,7 +7,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use common::TestEnv;
+use common::{ROOT_ID, TestEnv};
 
 const DENTIST: &str = "01951111-0000-7000-8000-0000000000b1";
 const GROCERIES: &str = "01951111-0000-7000-8000-0000000000b2";
@@ -18,6 +18,7 @@ const CALL: &str = "01951111-0000-7000-8000-0000000000b3";
 /// Dentist event.
 fn synced() -> (TestEnv, PathBuf, [String; 3], PathBuf) {
     let env = TestEnv::new();
+    env.declare_root();
     let lines = [
         format!("[ ] Dentist @2026-12-20T09:00/2026-12-20T10:00 #{DENTIST}"),
         format!("[ ] Groceries !3 +errands #{GROCERIES}"),
@@ -30,7 +31,7 @@ fn synced() -> (TestEnv, PathBuf, [String; 3], PathBuf) {
         fs::read_to_string(&actions).unwrap(),
         format!("{}\n", lines.join("\n"))
     );
-    let event = env.data_dir.join(format!("plans/next/{DENTIST}.ics"));
+    let event = env.data_dir.join(format!("plans/{ROOT_ID}/{DENTIST}.ics"));
     (env, actions, lines, event)
 }
 

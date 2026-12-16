@@ -146,17 +146,21 @@ The default user-workspace vdir is:
 ~/.local/share/clearhead/plans/
 ```
 
-Its immediate child directories are charter-scoped collections:
+Its immediate child directories are charter-scoped collections, each named by the id its charter's document
+declares, with the charter's alias in its `displayname` file:
 
 ```text
 plans/
-├── financial/
+├── 01951111-0000-7000-8000-000000000002/
+│   ├── displayname        (financial)
 │   └── <resource>.ics
-└── reflections/
+└── 01951111-0000-7000-8000-000000000003/
+    ├── displayname        (reflections)
     └── <resource>.ics
 ```
 
-ClearHead calculates this collection topology from the workspace's charter anchors. A new resource in a known collection is expected; an unknown immediate child directory is quarantined rather than silently creating a charter. Inspect it with `clearhead doctor`. `clearhead doctor --fix --dry-run` previews removal, and `clearhead doctor --fix` removes it locally with a warning because vdirsyncer may propagate that deletion to the CalDAV server.
+A charter whose document declares no `id` has no collection; `clearhead doctor` reports it, and `clearhead sync
+calendar` warns that its scheduled Actions are not synced. A new resource in a known collection is expected; an unknown immediate child directory is quarantined rather than silently creating a charter. Inspect it with `clearhead doctor`. `clearhead doctor --fix --dry-run` previews removal, and `clearhead doctor --fix` removes it locally with a warning because vdirsyncer may propagate that deletion to the CalDAV server.
 
 The location is not configurable; point vdirsyncer at it rather than moving it. Confirm the resolved path before connecting a transport:
 
@@ -169,7 +173,7 @@ clearhead debug
 The rehearsal's configuration **is this guide's example**, not a separately maintained INI block:
 
 - [`vdirsyncer.conf.in`](https://github.com/ClearHeadToDo-Devs/platform/blob/main/scripts/calendar-e2e/vdirsyncer.conf.in)
-  defines pair `clearhead`, the `.ics` filesystem storage, CalDAV storage, an explicit `rehearsal` collection,
+  defines pair `clearhead`, the `.ics` filesystem storage, CalDAV storage, an explicit collection (the `rehearsal` charter's id) with `metadata = ["displayname"]`,
   and a separate vdirsyncer status directory.
 - [`radicale.conf.in`](https://github.com/ClearHeadToDo-Devs/platform/blob/main/scripts/calendar-e2e/radicale.conf.in)
   defines the loopback listener, test-user authentication, owner-only rights and private server storage.
@@ -184,8 +188,10 @@ For a real service, adapt these templates rather than copying the throwaway cred
 
 1. Set the filesystem `path` to the resolved live workspace's `plans/`, and `status_path` to a persistent,
    private directory belonging to the service account. Keep it out of the plans vdir and back it up with the pair.
-2. Set an explicit collection list matching your charter anchors and dedicated remote collections. Begin with
-   one collection; do not discover and import unrelated calendars by default.
+2. Set an explicit collection list of your charters' ids (`ls plans/`), and `metadata = ["displayname"]` on
+   the pair so `vdirsyncer metasync clearhead` gives each remote calendar its charter's name. Without it the
+   server names each calendar by its id. Begin with one collection; do not discover and import unrelated
+   calendars by default.
 3. Replace the CalDAV URL with your actual account's HTTPS URL and use real credentials. Replace the test
    `password` line with a secret-manager lookup, for example `password.fetch = ["command", "pass", "radicale/USERNAME"]`.
    Initialize that entry with `pass insert radicale/USERNAME` before discovery. Do not keep both password settings.
@@ -391,21 +397,10 @@ The direct probes do not push to the server.
 
 ## Renaming a charter
 
-`clearhead rename charter` moves the charter's collection (`plans/work/` to `plans/job/`, and its
-subcharters' with it), keeping every resource's UID, so `clearhead sync calendar` afterwards is idle. To
-vdirsyncer it is a new local collection beside an emptied one. Measured with vdirsyncer 0.21:
-
-1. The next sync of the old collection stops: `Storage ".../work" was completely emptied`. Other
-   collections still synchronize, but every timer run exits 1.
-2. `vdirsyncer discover clearhead` approves the new remote collection, and the next sync uploads into it.
-   Until step 3, calendar clients show both calendars with the same events.
-3. Once the new remote collection holds the events, `vdirsyncer sync --force-delete clearhead/work` empties
-   the old one. This is the one deletion this section asks for: the old collection's events live on in the
-   new one. Check that first; never automate the flag.
-4. vdirsyncer cannot delete a collection. Remove the empty remote one in the server's interface or a
-   client. vdirsyncer also recreates an empty local `plans/work/`, which `clearhead doctor` reports as an
-   unowned collection; `clearhead doctor --fix` removes it, then drop `work` from the pair's collection
-   list if you keep an explicit one.
+A collection is named by its charter's id, so `clearhead rename charter` and `update charter --alias` never move
+it. They rewrite its `displayname`, and the next `vdirsyncer metasync clearhead` renames the remote calendar in
+place (measured with Radicale 3 and vdirsyncer 0.21, platform Decision 74). Nothing is created or emptied, so
+no step here needs `--force-delete`.
 
 ## Reset and reseed
 

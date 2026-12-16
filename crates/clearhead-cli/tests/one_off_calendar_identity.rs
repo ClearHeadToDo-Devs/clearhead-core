@@ -1,6 +1,6 @@
 mod common;
 
-use common::{TestEnv, snapshot_tree};
+use common::{ROOT_ID, TestEnv, snapshot_tree};
 use predicates::str::contains;
 
 use clearhead_cli::filesystem::{
@@ -120,13 +120,14 @@ fn assert_idle(env: &TestEnv, zone: &str) {
 /// in `zone` with `component`; returns its event's file.
 fn pushed(component: &str, zone: &str, block: &str) -> (TestEnv, std::path::PathBuf) {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_config(&format!(r#"{{"plan_component":"{component}"}}"#));
     env.write_actions(
         "next.actions",
         &format!("[ ] Dentist @{block} #{DENTIST}\n"),
     );
     sync(&env, zone);
-    let path = env.data_dir.join(format!("plans/next/{DENTIST}.ics"));
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{DENTIST}.ics"));
     (env, path)
 }
 
@@ -212,9 +213,10 @@ fn a_floating_peer_is_pulled_floating_on_any_machine() {
 fn a_floating_event_from_the_calendar_arrives_floating_on_any_machine() {
     for zone in ZONES {
         let env = TestEnv::new();
+        env.declare_root();
         env.write_actions("next.actions", "");
         env.write_text(
-            "plans/next/phone.ics",
+            &format!("plans/{ROOT_ID}/phone.ics"),
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Phone//EN\r\nBEGIN:VEVENT\r\nUID:phone-dentist@example.com\r\nDTSTAMP:20261201T000000Z\r\nSUMMARY:Dentist\r\nDTSTART:20270105T120000\r\nDTEND:20270105T130000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
         );
         sync(&env, zone);
@@ -246,8 +248,9 @@ fn a_phone_one_off_is_taken_in_in_its_written_frame_on_any_machine() {
     for zone in ZONES {
         for (block, written) in cases {
             let env = TestEnv::new();
+            env.declare_root();
             env.write_actions("next.actions", "");
-            let path = env.data_dir.join("plans/next/phone.ics");
+            let path = env.data_dir.join(format!("plans/{ROOT_ID}/phone.ics"));
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(
                 &path,

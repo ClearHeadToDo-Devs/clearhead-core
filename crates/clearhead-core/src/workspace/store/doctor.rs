@@ -958,12 +958,14 @@ fn check_collection_displaynames(
     repairs: &mut Vec<DoctorRepair>,
 ) {
     for charter in charters {
-        let Some(alias) = charter.alias.as_deref() else {
+        let (Some(alias), Some(plans_dir)) =
+            (charter.alias.as_deref(), charter.plans_dir.as_deref())
+        else {
             continue;
         };
         let Some(collection) = collections
             .iter()
-            .find(|collection| Path::new(collection.location.path.as_str()) == charter.plans_dir)
+            .find(|collection| Path::new(collection.location.path.as_str()) == plans_dir)
         else {
             continue;
         };
@@ -977,7 +979,7 @@ fn check_collection_displaynames(
         findings.push(Finding::warning_at(
             collection.location.mount,
             "stale-collection-displayname",
-            &charter.plans_dir,
+            plans_dir,
             format!(
                 "calendar collection {current}, but its charter's alias is '{alias}'; `clearhead doctor --fix` renames it"
             ),

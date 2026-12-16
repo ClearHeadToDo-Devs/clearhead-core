@@ -9,9 +9,7 @@
 //! the manifest assembly are native.
 
 use crate::filesystem::{charter_root, plans_root, root_charter_name};
-use clearhead_core::workspace::calendar::plans::{
-    infer_plan_charter_name_for_workspace, infer_plan_parent_for_workspace,
-};
+use clearhead_core::workspace::calendar::plans::plan_collection_name;
 use clearhead_core::workspace::store::{
     WorkspaceError, infer_charter_name_for_workspace, infer_parent_charter_name_for_workspace,
 };
@@ -41,10 +39,7 @@ fn discover_charter_action_files(dir: &Path) -> Result<Vec<PathBuf>, WorkspaceEr
 }
 
 /// Discover and classify legacy native `.ics` resources.
-pub(crate) fn discover_plan_files(
-    plans_root: &Path,
-    root_charter: &str,
-) -> Result<Vec<PlanFileEntry>, WorkspaceError> {
+pub(crate) fn discover_plan_files(plans_root: &Path) -> Result<Vec<PlanFileEntry>, WorkspaceError> {
     let mut files = Vec::new();
     discover_recursive(plans_root, "ics", &mut files)?;
     let mut entries = Vec::new();
@@ -53,14 +48,12 @@ pub(crate) fn discover_plan_files(
             .strip_prefix(plans_root)
             .map_err(|_| WorkspaceError::InvalidPath(path.clone()))?
             .to_path_buf();
-        let Some(charter_name) =
-            infer_plan_charter_name_for_workspace(&relative_path, root_charter)
-        else {
+        let Some(charter_name) = plan_collection_name(&relative_path) else {
             continue;
         };
         entries.push(PlanFileEntry {
             path,
-            inferred_parent: infer_plan_parent_for_workspace(&relative_path, root_charter),
+            inferred_parent: None,
             relative_path,
             charter_name,
         });
@@ -160,9 +153,11 @@ pub fn collect_workspace_manifest(
 
     let action_files = discover_charter_action_files(&charter_root)?;
     let charter_files = discover_charter_files(&charter_root)?;
-    let plan_files = discover_plan_files(&plans_root, &root_charter)?;
+    let plan_files = discover_plan_files(&plans_root)?;
 
     let mut entries_by_charter: HashMap<String, WorkspaceManifestEntry> = HashMap::new();
+    // A collection is named by the id its charter's document declares.
+    let mut charter_for_collection: HashMap<String, String> = HashMap::new();
 
     // Helper to merge source types
     fn merge_sources(
@@ -213,6 +208,12 @@ pub fn collect_workspace_manifest(
         let charter_name = infer_charter_name_for_workspace(relative, &root_charter)
             .ok_or_else(|| WorkspaceError::Parse("Failed to infer charter name".to_string()))?;
         let inferred_parent = infer_parent_charter_name_for_workspace(relative, &root_charter);
+        if let Ok(Some(id)) = std::fs::read_to_string(&file_path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| clearhead_core::workspace::charter_frontmatter_id(&text))
+        {
+            charter_for_collection.insert(id.to_string(), charter_name.clone());
+        }
 
         if let Some(entry) = entries_by_charter.get_mut(&charter_name) {
             entry.source_type = merge_sources(&entry.source_type, ManifestSourceType::Markdown);
@@ -230,7 +231,10 @@ pub fn collect_workspace_manifest(
     }
 
     for entry in plan_files {
-        let charter_name = entry.charter_name.clone();
+        let charter_name = charter_for_collection
+            .get(&entry.charter_name)
+            .cloned()
+            .unwrap_or_else(|| entry.charter_name.clone());
         let plans_dir = entry
             .relative_path
             .parent()

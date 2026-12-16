@@ -15,9 +15,7 @@ use clearhead_core::workspace::calendar::habit_projection::plan_habit_exports;
 use clearhead_core::workspace::calendar::ics::{
     ICSPlan, PlanActionProjection, calendar_component_uids, parse_ics,
 };
-use clearhead_core::workspace::calendar::plans::{
-    infer_plan_charter_name_for_workspace, infer_plan_parent_for_workspace,
-};
+use clearhead_core::workspace::calendar::plans::plan_collection_name;
 use clearhead_core::workspace::calendar::reconcile::{
     AppliedSync, CalendarSyncPreparationInput, SyncActionResourceState, SyncCodecMigration,
     SyncConflictChoice, SyncImport, SyncLifecycleEntry, SyncLifecycleKind, SyncMirrorResourceState,
@@ -40,8 +38,8 @@ pub struct CalendarResource {
     pub path: PathBuf,
     /// Path relative to the effective plans root, including collection and file.
     pub relative_path: PathBuf,
+    /// The collection directory, which is its owning charter's id.
     pub charter_name: String,
-    pub inferred_parent: Option<String>,
     pub bytes: Vec<u8>,
     pub revision: ResourceRevision,
 }
@@ -115,25 +113,21 @@ pub fn observe_calendar_resources(
         )));
     }
 
-    let root_charter = mounts.root_charter();
     let mut resources = Vec::new();
     for snapshot in evidence.snapshot.resources() {
         let Some(relative_path) = calendar_relative_path(snapshot.path()) else {
             continue;
         };
         let relative = PathBuf::from(relative_path);
-        let Some(charter_name) = infer_plan_charter_name_for_workspace(&relative, root_charter)
-        else {
+        let Some(charter_name) = plan_collection_name(&relative) else {
             continue;
         };
-        let inferred_parent = infer_plan_parent_for_workspace(&relative, root_charter);
         let location = ResourceLocation::workspace(snapshot.path().clone());
         resources.push(CalendarResource {
             path: mounts.physical_path(&location)?,
             location,
             relative_path: relative,
             charter_name,
-            inferred_parent,
             bytes: snapshot.bytes().to_vec(),
             revision: snapshot.revision().clone(),
         });
@@ -368,7 +362,7 @@ fn prepare_calendar_sync(
         let migration_candidates = workspace
             .charters
             .iter()
-            .filter(|charter| charter.plans_dir == observed.plans_dir)
+            .filter(|charter| charter.plans_dir.as_ref() == Some(&observed.plans_dir))
             .flat_map(|charter| &charter.actions)
             .filter(|action| {
                 action.action.plan_id.is_none()
@@ -403,8 +397,18 @@ fn prepare_calendar_sync(
             let action_id = Uuid::now_v7();
             lifecycle_imports.push(SyncImport {
                 action: action_projection_from_plan(action_id, &observed.plan)?,
+                charter_name: workspace
+                    .charters
+                    .iter()
+                    .find(|charter| charter.plans_dir.as_ref() == Some(&observed.plans_dir))
+                    .map(|charter| {
+                        charter
+                            .alias
+                            .clone()
+                            .unwrap_or_else(|| charter.title.clone())
+                    })
+                    .unwrap_or(observed.charter_name),
                 plans_dir: observed.plans_dir,
-                charter_name: observed.charter_name,
             });
             action_id
         };
@@ -482,6 +486,23 @@ fn prepare_calendar_sync(
     report
         .entries
         .retain(|entry| !unlink_ids.contains(&entry.action_id));
+    // A charter whose document declares no id owns no collection, so its
+    // scheduled Actions have nowhere to go (workspace.md, Plans).
+    for charter in workspace.charters.iter().filter(|c| c.plans_dir.is_none()) {
+        let before = report.entries.len();
+        report.entries.retain(|entry| {
+            !charter
+                .actions
+                .iter()
+                .any(|a| a.action.id == entry.action_id)
+        });
+        if report.entries.len() < before {
+            report.warnings.push(format!(
+                "charter '{}' declares no id in its document, so it has no calendar collection; its scheduled Actions are not synced",
+                charter.alias.as_deref().unwrap_or(&charter.title)
+            ));
+        }
+    }
 
     let existing_mirror_ids = mirror_resources
         .iter()
@@ -558,7 +579,13 @@ fn prepare_calendar_sync(
             &plans_root,
             &workspace.charters[charter_idx],
             &workspace.charters[charter_idx].actions[action_idx].action,
-        );
+        )
+        .ok_or_else(|| {
+            WorkspaceError::Parse(format!(
+                "sync action {} has no calendar collection",
+                entry.action_id
+            ))
+        })?;
         let (target_mounts, location, _) = mutation_target(workspace_root, &target)?;
         if target_mounts != mounts {
             return Err(WorkspaceError::Actions(format!(
@@ -644,8 +671,9 @@ fn habit_sync_metadata(
             .iter()
             .find(|resource| &resource.actions_file == anchor)
             .and_then(|resource| resource.sidecar.extra.get("habits"))
+            && let Some(collection) = &charter.plans_dir
         {
-            metadata.insert(charter.plans_dir.clone(), facts.clone());
+            metadata.insert(collection.clone(), facts.clone());
         }
     }
     metadata
@@ -821,7 +849,7 @@ fn sync_action_resources(
         let charter = workspace
             .charters
             .iter()
-            .find(|charter| charter.plans_dir == import.plans_dir)
+            .find(|charter| charter.plans_dir.as_ref() == Some(&import.plans_dir))
             .ok_or_else(|| {
                 WorkspaceError::Parse(format!(
                     "calendar collection '{}' has no owning charter; run `clearhead doctor`",
@@ -980,10 +1008,9 @@ pub const COLLECTION_DISPLAYNAME_FILE: &str = "displayname";
 /// (Re)write the vdir `displayname` metadata for every materialized charter
 /// collection, returning how many files were written or refreshed.
 ///
-/// A collection directory is a stable path key (`plans/next`,
-/// `plans/work-feature`), so the human-readable name belongs in the vdir
-/// metadata file that calendar clients and `vdirsyncer metasync` read rather
-/// than in the folder name. The name is the charter's alias; a charter without
+/// A collection directory is named by its charter's id (`plans/<id>/`), so the
+/// human-readable name belongs in the vdir metadata file that calendar clients
+/// and `vdirsyncer metasync` read. The name is the charter's alias; a charter without
 /// one is skipped, since the folder name is then the only name available.
 ///
 /// Only collections that already exist are named: writing metadata must never
@@ -995,7 +1022,10 @@ pub fn write_collection_displaynames(workspace_root: &Path) -> Result<usize, Wor
         let Some(alias) = charter.alias.as_deref() else {
             continue;
         };
-        let directory = plans_root.join(&charter.plans_dir);
+        let Some(collection) = &charter.plans_dir else {
+            continue;
+        };
+        let directory = plans_root.join(collection);
         if !directory.is_dir() {
             continue;
         }
@@ -1035,6 +1065,19 @@ mod tests {
     use super::*;
     use clearhead_core::workspace::parse_actions;
 
+    /// The inbox charter's declared id, which names its calendar collection.
+    const INBOX: &str = "01951111-0000-7000-8000-0000000000c9";
+
+    /// Declare the inbox charter's id beside its actions file, so it owns
+    /// `plans/<INBOX>/` (workspace.md, Plans).
+    fn declare_inbox(actions: &Path) {
+        std::fs::write(
+            actions.with_file_name("inbox.md"),
+            format!("---\nid: {INBOX}\n---\n# inbox\n"),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn collection_displaynames_come_from_the_charter_alias() {
         let temp = tempfile::tempdir().unwrap();
@@ -1056,16 +1099,17 @@ mod tests {
         std::fs::write(charters.join("anon.actions"), "").unwrap();
 
         let plans = project.join(".clearhead/plans");
-        std::fs::create_dir_all(plans.join("work")).unwrap();
+        let work = plans.join("01951111-0000-7000-8000-0000000000c1");
+        std::fs::create_dir_all(&work).unwrap();
 
         assert_eq!(write_collection_displaynames(&project).unwrap(), 1);
         assert_eq!(
-            std::fs::read_to_string(plans.join("work/displayname")).unwrap(),
+            std::fs::read_to_string(work.join("displayname")).unwrap(),
             "work"
         );
         // A charter without an alias is not named, and metadata never brings a
         // collection into being.
-        assert!(!plans.join("anon").exists());
+        assert!(!plans.join("01951111-0000-7000-8000-0000000000c2").exists());
 
         // Idempotent once it matches.
         assert_eq!(write_collection_displaynames(&project).unwrap(), 0);
@@ -1078,7 +1122,7 @@ mod tests {
         .unwrap();
         assert_eq!(write_collection_displaynames(&project).unwrap(), 1);
         assert_eq!(
-            std::fs::read_to_string(plans.join("work/displayname")).unwrap(),
+            std::fs::read_to_string(work.join("displayname")).unwrap(),
             "labor"
         );
     }
@@ -1099,7 +1143,8 @@ mod tests {
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(plans_root.join("inbox")).unwrap();
+        declare_inbox(&actions);
+        std::fs::create_dir_all(plans_root.join(INBOX)).unwrap();
         let action_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b68212619a").unwrap();
         std::fs::write(
             &actions,
@@ -1110,7 +1155,7 @@ mod tests {
         let result = sync_calendar(&project, None).unwrap();
 
         assert_eq!(result.applied.take_action, 1);
-        let mirror = plans_root.join("inbox").join(format!("{action_id}.ics"));
+        let mirror = plans_root.join(INBOX).join(format!("{action_id}.ics"));
         assert!(
             std::fs::read_to_string(mirror)
                 .unwrap()
@@ -1125,8 +1170,9 @@ mod tests {
         let project = temp.path().join("project");
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
-        let calendar = plans_root.join("inbox/shared.ics");
+        let calendar = plans_root.join(INBOX).join("shared.ics");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_inbox(&actions);
         std::fs::create_dir_all(calendar.parent().unwrap()).unwrap();
         let first = "019baaec-00b6-7991-be34-94b68212619a";
         let second = "019baaec-00b6-7991-be34-94b68212619b";
@@ -1181,8 +1227,9 @@ mod tests {
         let project = temp.path().join("project");
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
-        let calendar = plans_root.join("inbox/event.ics");
+        let calendar = plans_root.join(INBOX).join("event.ics");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_inbox(&actions);
         std::fs::create_dir_all(calendar.parent().unwrap()).unwrap();
         std::fs::write(&actions, "").unwrap();
         std::fs::write(
@@ -1229,7 +1276,8 @@ mod tests {
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(plans_root.join("inbox")).unwrap();
+        declare_inbox(&actions);
+        std::fs::create_dir_all(plans_root.join(INBOX)).unwrap();
         let id = Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261a1").unwrap();
         std::fs::write(
             &actions,
@@ -1239,7 +1287,7 @@ mod tests {
 
         sync_calendar_with_component(&project, None, PlanComponentKind::VEvent).unwrap();
 
-        let resource = plans_root.join(format!("inbox/{id}.ics"));
+        let resource = plans_root.join(INBOX).join(format!("{id}.ics"));
         let rendered = std::fs::read_to_string(&resource).unwrap();
         assert!(rendered.contains("BEGIN:VEVENT"));
         assert!(!rendered.contains("BEGIN:VTODO"));
@@ -1274,7 +1322,8 @@ mod tests {
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(plans_root.join("inbox")).unwrap();
+        declare_inbox(&actions);
+        std::fs::create_dir_all(plans_root.join(INBOX)).unwrap();
         let id = Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261a2").unwrap();
         std::fs::write(
             &actions,
@@ -1284,7 +1333,8 @@ mod tests {
 
         sync_calendar_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
 
-        let rendered = std::fs::read_to_string(plans_root.join(format!("inbox/{id}.ics"))).unwrap();
+        let rendered =
+            std::fs::read_to_string(plans_root.join(INBOX).join(format!("{id}.ics"))).unwrap();
         assert!(rendered.contains("BEGIN:VTODO"));
         assert!(rendered.contains("STATUS:IN-PROCESS"));
         assert!(rendered.contains("PRIORITY:2"));
@@ -1298,8 +1348,9 @@ mod tests {
         let project = temp.path().join("project");
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
-        let resource = plans_root.join("inbox/transport-name.ics");
+        let resource = plans_root.join(INBOX).join("transport-name.ics");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_inbox(&actions);
         std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
         std::fs::write(&actions, "").unwrap();
         std::fs::write(
@@ -1357,8 +1408,9 @@ mod tests {
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
         let id = Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261a3").unwrap();
-        let resource = plans_root.join("inbox/legacy.ics");
+        let resource = plans_root.join(INBOX).join("legacy.ics");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_inbox(&actions);
         std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
         std::fs::write(
             &actions,
@@ -1393,9 +1445,10 @@ mod tests {
         let project = temp.path().join("project");
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
-        let resource = plans_root.join("inbox/legacy.ics");
+        let resource = plans_root.join(INBOX).join("legacy.ics");
         let action_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261a4").unwrap();
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_inbox(&actions);
         std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
         std::fs::write(
             &actions,
@@ -1451,14 +1504,15 @@ mod tests {
         let actions = project.join(".clearhead/charters/inbox.actions");
         let action_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b6821261a5").unwrap();
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(plans_root.join("inbox")).unwrap();
+        declare_inbox(&actions);
+        std::fs::create_dir_all(plans_root.join(INBOX)).unwrap();
         std::fs::write(
             &actions,
             format!("[-] Focus $Detail$ @2026-04-20T10:00:00+00:00 :2026-04-20T11:00:00+00:00 !3 +deep #{action_id}\n"),
         )
         .unwrap();
         sync_calendar_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
-        let resource = plans_root.join(format!("inbox/{action_id}.ics"));
+        let resource = plans_root.join(INBOX).join(format!("{action_id}.ics"));
         let source = std::fs::read_to_string(&resource)
             .unwrap()
             .replace("END:VTODO", "X-VENDOR-KEEP:yes\r\nEND:VTODO");
@@ -1507,7 +1561,8 @@ mod tests {
             let plans_root = project.join(".clearhead/plans");
             let actions = project.join(".clearhead/charters/inbox.actions");
             std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
-            std::fs::create_dir_all(plans_root.join("inbox")).unwrap();
+            declare_inbox(&actions);
+            std::fs::create_dir_all(plans_root.join(INBOX)).unwrap();
             let action_id =
                 Uuid::parse_str(&format!("019baaec-00b6-7991-be34-94b6821261d{index}")).unwrap();
             std::fs::write(
@@ -1518,7 +1573,7 @@ mod tests {
             )
             .unwrap();
             sync_calendar_with_component(&project, None, component_kind).unwrap();
-            let resource = plans_root.join(format!("inbox/{action_id}.ics"));
+            let resource = plans_root.join(INBOX).join(format!("{action_id}.ics"));
             assert!(resource.exists());
 
             std::fs::write(&actions, format!("[ ] Clear me !2 +local #{action_id}\n")).unwrap();
@@ -1555,8 +1610,9 @@ mod tests {
         let project = temp.path().join("project");
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
-        let calendar = plans_root.join("inbox/event.ics");
+        let calendar = plans_root.join(INBOX).join("event.ics");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_inbox(&actions);
         std::fs::create_dir_all(calendar.parent().unwrap()).unwrap();
         let action_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b68212619a").unwrap();
         let uid = "foreign-event@example.com";
@@ -1617,8 +1673,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
         let actions = project.join(".clearhead/charters/inbox.actions");
-        let calendar = project.join(".clearhead/plans/inbox/event.ics");
+        let calendar = project.join(format!(".clearhead/plans/{INBOX}/event.ics"));
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_inbox(&actions);
         std::fs::create_dir_all(calendar.parent().unwrap()).unwrap();
         let action_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b68212619c").unwrap();
         let uid = "foreign-event@example.com";
@@ -1653,8 +1710,9 @@ mod tests {
         let project = temp.path().join("project");
         let plans_root = project.join(".clearhead/plans");
         let actions = project.join(".clearhead/charters/inbox.actions");
-        let calendar = plans_root.join("inbox/task.ics");
+        let calendar = plans_root.join(INBOX).join("task.ics");
         std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_inbox(&actions);
         std::fs::create_dir_all(calendar.parent().unwrap()).unwrap();
         let action_id = Uuid::parse_str("019baaec-00b6-7991-be34-94b68212619b").unwrap();
         let uid = "foreign-task@example.com";

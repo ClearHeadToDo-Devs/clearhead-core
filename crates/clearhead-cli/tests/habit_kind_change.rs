@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use common::{TestEnv, snapshot_tree};
+use common::{ROOT_ID, TestEnv, snapshot_tree};
 use predicates::str::contains;
 
 const ACTION: &str = "01951111-0000-7000-8000-0000000000a1";
@@ -23,6 +23,7 @@ fn one_off_made_recurring() -> (TestEnv, PathBuf) {
 /// one-off beside it) whose event the phone then made weekly.
 fn one_off_made_recurring_on(day: &str) -> (TestEnv, PathBuf) {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions(
         "next.actions",
         &format!(
@@ -36,7 +37,7 @@ fn one_off_made_recurring_on(day: &str) -> (TestEnv, PathBuf) {
 
 /// The phone makes the synced Dentist event weekly.
 fn make_weekly(env: &TestEnv) -> PathBuf {
-    let path = env.data_dir.join(format!("plans/next/{ACTION}.ics"));
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{ACTION}.ics"));
     let one_off = fs::read_to_string(&path).unwrap();
     assert!(one_off.contains("BEGIN:VEVENT"), "{one_off}");
     fs::write(
@@ -65,6 +66,7 @@ const INBOX: &str = "01951111-0000-7000-8000-000000000092";
 /// its RRULE. The single event left stays at the series start.
 fn habit_made_one_off_after(applied: Option<&str>) -> (TestEnv, PathBuf) {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions(
         "next.habits.actions",
         &format!("{REVIEW} #{HABIT}\n  >[ ] Clear the inbox #{INBOX}\n"),
@@ -87,7 +89,7 @@ fn habit_made_one_off_after(applied: Option<&str>) -> (TestEnv, PathBuf) {
 
 /// The phone makes a synced series a single event, as "does not repeat" does.
 fn drop_recurrence(env: &TestEnv, uid: &str) -> PathBuf {
-    let path = env.data_dir.join(format!("plans/next/{uid}.ics"));
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{uid}.ics"));
     let series = fs::read_to_string(&path).unwrap();
     let single: String = series
         .lines()
@@ -169,7 +171,7 @@ fn a_habit_whose_event_lost_its_recurrence_is_proposed_and_deferred() {
 #[test]
 fn other_events_still_sync_beside_a_deferred_kind_change() {
     let (env, _) = one_off_made_recurring();
-    let other = env.data_dir.join(format!("plans/next/{OTHER}.ics"));
+    let other = env.data_dir.join(format!("plans/{ROOT_ID}/{OTHER}.ics"));
     let renamed = fs::read_to_string(&other)
         .unwrap()
         .replace("SUMMARY:Haircut", "SUMMARY:Barber");
@@ -393,6 +395,7 @@ fn accepting_creates_only_the_first_occurrence_and_apply_habits_the_later_arrive
 fn accepting_stamps_the_first_occurrence_from_a_named_template() {
     const STEP: &str = "01951111-0000-7000-8000-0000000000a5";
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions(
         "next.actions",
         &format!("[ ] Checkup @2030-01-08T09:00:00Z/2030-01-08T10:00:00Z #{ACTION}\n"),
@@ -402,7 +405,7 @@ fn accepting_stamps_the_first_occurrence_from_a_named_template() {
         &format!("[ ] Fill the form #{STEP}\n"),
     );
     env.command().args(["sync", "calendar"]).assert().success();
-    let path = env.data_dir.join(format!("plans/next/{ACTION}.ics"));
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{ACTION}.ics"));
     let one_off = fs::read_to_string(&path).unwrap();
     assert!(!one_off.contains("DESCRIPTION"), "{one_off}");
     fs::write(
@@ -493,7 +496,7 @@ fn an_answer_can_name_its_proposal_by_alias() {
 #[test]
 fn accept_all_accepts_every_one_off_made_recurring() {
     let (env, _) = one_off_made_recurring();
-    let other = env.data_dir.join(format!("plans/next/{OTHER}.ics"));
+    let other = env.data_dir.join(format!("plans/{ROOT_ID}/{OTHER}.ics"));
     let one_off = fs::read_to_string(&other).unwrap();
     fs::write(
         &other,
@@ -659,13 +662,14 @@ fn reverting_a_habit_made_one_off_restores_its_series_and_changes_nothing_here()
 #[test]
 fn accept_all_answers_kind_changes_in_both_directions() {
     let env = TestEnv::new();
+    env.declare_root();
     env.write_actions(
         "next.actions",
         &format!("[ ] Dentist @2026-11-10T09:00:00Z/2026-11-10T10:00:00Z #{ACTION}\n"),
     );
     env.write_actions("next.habits.actions", &format!("{REVIEW} #{HABIT}\n"));
     env.command().args(["sync", "calendar"]).assert().success();
-    let dentist = env.data_dir.join(format!("plans/next/{ACTION}.ics"));
+    let dentist = env.data_dir.join(format!("plans/{ROOT_ID}/{ACTION}.ics"));
     let one_off = fs::read_to_string(&dentist).unwrap();
     fs::write(
         &dentist,
@@ -699,6 +703,7 @@ fn accept_all_answers_kind_changes_in_both_directions() {
 fn a_floating_one_off_made_recurring_becomes_a_floating_habit_on_any_machine() {
     for zone in ["UTC", "PST8PDT,M3.2.0,M11.1.0"] {
         let env = TestEnv::new();
+        env.declare_root();
         env.write_actions(
             "next.actions",
             &format!("[ ] Dentist @2030-01-08T09:00/2030-01-08T10:00 #{ACTION}\n"),

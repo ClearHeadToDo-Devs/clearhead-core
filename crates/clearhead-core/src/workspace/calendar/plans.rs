@@ -24,68 +24,38 @@ pub fn plan_file_name(plan: &Plan) -> String {
     format!("{}.ics", slugify(&uid))
 }
 
-/// Relative plans directory for a charter under `plans_root`.
-///
-/// Return collection ownership established when the charter was constructed.
-pub fn charter_plans_dir_relative(charter: &MarkdownCharter) -> PathBuf {
-    charter.plans_dir.clone()
-}
-
-/// Absolute output path for a plan's `.ics` file under `plans_root`.
-pub fn plan_output_path(plans_root: &Path, charter: &MarkdownCharter, plan: &Plan) -> PathBuf {
-    plans_root
-        .join(charter_plans_dir_relative(charter))
-        .join(plan_file_name(plan))
+/// Absolute output path for a plan's `.ics` file under `plans_root`; `None`
+/// when the charter owns no collection.
+pub fn plan_output_path(
+    plans_root: &Path,
+    charter: &MarkdownCharter,
+    plan: &Plan,
+) -> Option<PathBuf> {
+    let collection = charter.plans_dir.as_ref()?;
+    Some(plans_root.join(collection).join(plan_file_name(plan)))
 }
 
 /// Absolute output path for a standalone action's mirrored `.ics` file.
 ///
-/// The mirror is keyed by the action's id (`UID == action.id`), one VTODO per
-/// file, under the same per-charter directory policy as plans.
+/// The mirror is keyed by the action's id (`UID == action.id`), one event per
+/// file, in its charter's collection; `None` when the charter owns none.
 pub fn action_mirror_path(
     plans_root: &Path,
     charter: &MarkdownCharter,
     action: &Action,
-) -> PathBuf {
-    plans_root
-        .join(charter_plans_dir_relative(charter))
-        .join(format!("{}.ics", slugify(&action.id.to_string())))
+) -> Option<PathBuf> {
+    let collection = charter.plans_dir.as_ref()?;
+    Some(
+        plans_root
+            .join(collection)
+            .join(format!("{}.ics", slugify(&action.id.to_string()))),
+    )
 }
 
-/// Infer charter name for an `.ics` path relative to `plans_root`; the `next`
-/// collection belongs to the workspace's root charter.
-pub fn infer_plan_charter_name_for_workspace(
-    relative_path: &Path,
-    root_charter: &str,
-) -> Option<String> {
-    let slug = plan_charter_slug(relative_path)?;
-    if slug == crate::workspace::ROOT_ANCHOR_STEM {
-        Some(root_charter.to_string())
-    } else {
-        Some(slug)
-    }
-}
-
-/// Infer charter name for an `.ics` path relative to `plans_root`.
-pub fn infer_plan_charter_name(relative_path: &Path) -> Option<String> {
+/// The collection directory named by an `.ics` path relative to `plans_root`
+/// (`<collection>/<resource>.ics`); `None` for any other shape.
+pub fn plan_collection_name(relative_path: &Path) -> Option<String> {
     plan_charter_slug(relative_path)
-}
-
-/// Infer parent charter for an `.ics` path relative to `plans_root`.
-///
-/// Named collections are children of the root charter. Sub-charter hierarchy
-/// (e.g. `work-feature`) is resolved at load time via slug matching.
-pub fn infer_plan_parent_for_workspace(relative_path: &Path, root_charter: &str) -> Option<String> {
-    let slug = plan_charter_slug(relative_path)?;
-    (slug != crate::workspace::ROOT_ANCHOR_STEM).then(|| root_charter.to_string())
-}
-
-/// Infer parent charter for an `.ics` path relative to `plans_root`.
-pub fn infer_plan_parent(relative_path: &Path) -> Option<String> {
-    // Without project-root context parent inference is not possible from the path alone.
-    // Callers that need hierarchy should use infer_plan_parent_for_workspace.
-    let _ = plan_charter_slug(relative_path)?;
-    None
 }
 
 /// Extract the charter slug from a path relative to `plans_root`.
@@ -142,86 +112,28 @@ mod tests {
         };
         assert_eq!(plan_file_name(&plan), "weekly-review-and-notes.ics");
 
-        let top = MarkdownCharter::from(implicit_charter("Team & Ops"));
-        assert_eq!(charter_plans_dir_relative(&top), Path::new("team-and-ops"));
+        let mut charter = MarkdownCharter::from(implicit_charter("Team & Ops"));
+        assert_eq!(plan_output_path(Path::new("/plans"), &charter, &plan), None);
 
-        let mut child_domain = implicit_charter("Release Notes");
-        child_domain.parent = Some("Team & Ops".to_string());
-        let child = MarkdownCharter::from(child_domain);
+        charter.plans_dir = Some(PathBuf::from("01951111-0000-7000-8000-000000000001"));
         assert_eq!(
-            charter_plans_dir_relative(&child),
-            Path::new("team-and-ops-release-notes")
-        );
-        assert_eq!(
-            plan_output_path(Path::new("/plans"), &child, &plan),
-            Path::new("/plans/team-and-ops-release-notes/weekly-review-and-notes.ics")
-        );
-
-        let mut top = top;
-        top.plans_dir = PathBuf::from("next");
-        assert_eq!(charter_plans_dir_relative(&top), Path::new("next"));
-    }
-
-    #[test]
-    fn infer_plan_charter_names() {
-        assert_eq!(
-            infer_plan_charter_name(Path::new("inbox/weekly-review.ics")),
-            Some("inbox".into())
-        );
-        assert_eq!(
-            infer_plan_charter_name(Path::new("work/sprint.ics")),
-            Some("work".into())
-        );
-        assert_eq!(
-            infer_plan_charter_name(Path::new("work-feature/deploy.ics")),
-            Some("work-feature".into())
-        );
-        assert_eq!(
-            infer_plan_charter_name(Path::new("subproject/task.ics")),
-            Some("subproject".into())
-        );
-        // Too many components — invalid
-        assert_eq!(
-            infer_plan_charter_name(Path::new("work/feature/deploy.ics")),
-            None
-        );
-        // Single component without .ics — invalid
-        assert_eq!(infer_plan_charter_name(Path::new("inbox")), None);
-    }
-
-    #[test]
-    fn infer_plan_charter_name_workspace_maps_next_to_project_root() {
-        assert_eq!(
-            infer_plan_charter_name_for_workspace(Path::new("next/root.ics"), "platform"),
-            Some("platform".into())
-        );
-        assert_eq!(
-            infer_plan_charter_name_for_workspace(Path::new("inbox/weekly.ics"), "platform"),
-            Some("inbox".into())
+            plan_output_path(Path::new("/plans"), &charter, &plan),
+            Some(PathBuf::from(
+                "/plans/01951111-0000-7000-8000-000000000001/weekly-review-and-notes.ics"
+            ))
         );
     }
 
     #[test]
-    fn infer_plan_parent_names() {
+    fn a_resource_names_its_collection_directory() {
         assert_eq!(
-            infer_plan_parent(Path::new("inbox/weekly-review.ics")),
+            plan_collection_name(Path::new("01951111-0000-7000-8000-000000000001/weekly.ics")),
+            Some("01951111-0000-7000-8000-000000000001".into())
+        );
+        assert_eq!(
+            plan_collection_name(Path::new("work/feature/deploy.ics")),
             None
         );
-        assert_eq!(
-            infer_plan_parent(Path::new("work-feature/deploy.ics")),
-            None
-        );
-    }
-
-    #[test]
-    fn infer_plan_parent_workspace_uses_project_root() {
-        assert_eq!(
-            infer_plan_parent_for_workspace(Path::new("inbox/weekly.ics"), "platform"),
-            Some("platform".into())
-        );
-        assert_eq!(
-            infer_plan_parent_for_workspace(Path::new("next/root.ics"), "platform"),
-            None
-        );
+        assert_eq!(plan_collection_name(Path::new("inbox")), None);
     }
 }

@@ -29,8 +29,7 @@ pub use ics::{
     render_plan_resource_with_component,
 };
 pub use plans::{
-    action_mirror_path, charter_plans_dir_relative, infer_plan_charter_name, infer_plan_parent,
-    plan_file_name, plan_output_path, slugify,
+    action_mirror_path, plan_collection_name, plan_file_name, plan_output_path, slugify,
 };
 pub use reconcile::{
     AppliedSync, CalendarSyncPreparationInput, OutcomeKind, Reconcile, SyncActionResourceState,

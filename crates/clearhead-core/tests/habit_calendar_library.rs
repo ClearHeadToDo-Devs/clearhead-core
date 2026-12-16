@@ -21,18 +21,26 @@ fn library_series_edit_preserves_facts_but_reorders_lines_and_augments_alarm() {
         format!("[=] Review @2026-11-05 R:FREQ=DAILY;COUNT=4 #{HABIT}\n").into_bytes(),
         revision.clone(),
     );
+    // The charter's document declares the id that names its calendar collection.
+    let document = WorkspacePath::new("charters/review.md").unwrap();
+    let document_revision = ResourceRevision::new("document-revision");
+    let document_snapshot = ResourceSnapshot::new(
+        document.clone(),
+        b"---\nid: 01951111-0000-7000-8000-0000000000c4\n---\n# review\n".to_vec(),
+        document_revision.clone(),
+    );
     let input = WorkspaceAssemblyInput {
         root_charter: "workspace".into(),
         inventory: WorkspaceMounts {
             workspace: MountInventory {
-                files: WorkspaceInventory::new([(path, revision)]),
+                files: WorkspaceInventory::new([(path, revision), (document, document_revision)]),
                 collections: Default::default(),
             },
             external_plans: None,
         },
         reads: WorkspaceMounts {
             workspace: MountReadEvidence {
-                snapshot: WorkspaceSnapshot::new([snapshot]).unwrap(),
+                snapshot: WorkspaceSnapshot::new([snapshot, document_snapshot]).unwrap(),
                 failures: vec![],
             },
             external_plans: None,

@@ -9,7 +9,7 @@ repository's.
 ## The picture
 
 ```
- phone / khal ⇄ CalDAV server ⇄ vdirsyncer ⇄  plans/<charter>/*.ics   ⇄  clearhead sync calendar  ⇄  charters/*.actions
+ phone / khal ⇄ CalDAV server ⇄ vdirsyncer ⇄  plans/<id>/*.ics        ⇄  clearhead sync calendar  ⇄  charters/*.actions
                 (outside ClearHead)            (the "plans vdir")          (three-way merge)            *.habits.actions
                                                                                     │                        sidecars .<charter>.json
                                                                                     └── sync/plans.json (merge bases)
@@ -172,7 +172,7 @@ windows stay local (`ics_schedule_spec.md` § Field authority).
 
 | File | Holds | If lost |
 | --- | --- | --- |
-| `plans/<charter>/*.ics` | the calendar side | restored by the phone through vdirsyncer |
+| `plans/<id>/*.ics`, one collection per charter, named by its id | the calendar side | restored by the phone through vdirsyncer |
 | `charters/*.actions`, `*.habits.actions` | the workspace side | it is the work |
 | `charters/.<charter>.json` sidecar | durable links: a one-off's link, occurrence lineage, and per Habit its `uid`, `frame`, `exdate`, `rdate`, `pending_overrides` | identities and calendar-only facts are lost |
 | `sync/plans.json` | merge bases only | reconstructible: the next sync sees no bases and converges or conflicts |

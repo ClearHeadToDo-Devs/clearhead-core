@@ -72,15 +72,20 @@ fn syntax_errors_surface_as_a_violation_finding() {
 
 #[test]
 fn unparseable_ics_is_a_finding_and_the_rest_still_loads() {
-    let workspace = make_workspace(&[(
-        "work.actions",
-        "[ ] Task #01951111-0000-7000-0000-000000000004\n",
-    )]);
+    let workspace = make_workspace(&[
+        (
+            "work.actions",
+            "[ ] Task #01951111-0000-7000-0000-000000000004\n",
+        ),
+        (
+            "work.md",
+            "---\nid: 01951111-0000-7000-8000-0000000000c2\n---\n# work\n",
+        ),
+    ]);
     let plans_dir = workspace
         .path()
-        .join(".clearhead")
-        .join("plans")
-        .join("work");
+        .join(".clearhead/plans")
+        .join("01951111-0000-7000-8000-0000000000c2");
     fs::create_dir_all(&plans_dir).expect("create plans dir");
     fs::write(plans_dir.join("bad.ics"), "this is not a calendar").expect("write bad ics");
 

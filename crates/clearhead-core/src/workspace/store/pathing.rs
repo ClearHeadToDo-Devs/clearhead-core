@@ -23,47 +23,12 @@ pub fn infer_charter_name_for_workspace(
     infer_charter_name(relative_path)
 }
 
-/// Canonical plans collection owned by the charter anchored at `relative_path`.
-///
-/// Workspace construction assigns this once for every charter. Consumers then
-/// attach calendar resources by exact path instead of reconstructing ownership
-/// from aliases, titles, or action-file basenames.
-pub fn charter_collection_from_anchor(relative_path: &Path) -> PathBuf {
-    let anchor = crate::workspace::action_files::actions_anchor(relative_path);
-    let relative_path = anchor.as_deref().unwrap_or(relative_path);
-    let filename = relative_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .expect("a discovered charter anchor has a UTF-8 filename");
-    let components: Vec<_> = relative_path.components().collect();
-
-    if components.len() == 1 && is_primary_filename(filename) {
-        return PathBuf::from(ROOT_ANCHOR_STEM);
-    }
-
-    let named_owner;
-    let owner = if is_primary_filename(filename) {
-        relative_path
-            .parent()
-            .expect("a nested primary charter anchor has a parent")
-    } else {
-        named_owner = relative_path.with_extension("");
-        &named_owner
-    };
-    let slug = owner
-        .components()
-        .filter_map(|component| match component {
-            std::path::Component::Normal(value) => value.to_str().map(crate::workspace::slugify),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("-");
-
-    assert!(
-        !slug.is_empty(),
-        "a charter anchor produces a collection path"
-    );
-    PathBuf::from(slug)
+/// The calendar collection, relative to the plans root, of the charter whose
+/// document declares `id` (workspace.md, Plans): the id itself, so renaming or
+/// moving the charter never moves it. Consumers attach calendar resources by
+/// this exact path, never by alias, title or file name.
+pub fn charter_collection(id: &uuid::Uuid) -> PathBuf {
+    PathBuf::from(id.to_string())
 }
 
 /// The actions anchor that pairs with a charter document in the same directory.
@@ -265,22 +230,11 @@ mod tests {
     }
 
     #[test]
-    fn plans_collection_is_derived_from_the_workspace_anchor() {
+    fn a_collection_is_named_by_its_charter_id() {
+        let id = uuid::Uuid::parse_str("01951111-0000-7000-8000-00000000000A").unwrap();
         assert_eq!(
-            charter_collection_from_anchor(Path::new("next.actions")),
-            PathBuf::from("next")
-        );
-        assert_eq!(
-            charter_collection_from_anchor(Path::new("linux/next.actions")),
-            PathBuf::from("linux")
-        );
-        assert_eq!(
-            charter_collection_from_anchor(Path::new("work/feature/next.actions")),
-            PathBuf::from("work-feature")
-        );
-        assert_eq!(
-            charter_collection_from_anchor(Path::new("inbox.actions")),
-            PathBuf::from("inbox")
+            charter_collection(&id),
+            PathBuf::from("01951111-0000-7000-8000-00000000000a")
         );
     }
 

@@ -4,6 +4,16 @@ All notable changes to clearhead-core will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Declares specification v0.12.0.
+
+### Changed
+
+- **Breaking:** `MarkdownCharter::plans_dir` is `Option<PathBuf>`: the id the charter's document declares, or `None` when no document declares one. `charter_collection(id)` replaces `charter_collection_from_anchor`; `plan_output_path` and `action_mirror_path` return `None` for a charter without a collection; `plan_collection_name` replaces `infer_plan_charter_name`, and `charter_plans_dir_relative`, `infer_plan_parent` and their `_for_workspace` forms are removed.
+- `plan_habit_exports` warns instead of exporting a Habit whose charter has no collection.
+- A synced import into a charter with no actions file goes to `next.actions` beside a `README.md`, not `README.actions`.
+
 ## [0.9.0] - 2026-12-16
 
 Included in the ClearHead 0.9.0 binary release. Declares specification v0.11.0 and uses registry tree-sitter-actions `=0.14.0`.

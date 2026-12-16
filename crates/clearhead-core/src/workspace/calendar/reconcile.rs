@@ -1201,7 +1201,7 @@ fn locate_import_charter(
 ) -> Result<usize, WorkspaceError> {
     charters
         .iter()
-        .position(|charter| charter.plans_dir == import.plans_dir)
+        .position(|charter| charter.plans_dir.as_ref() == Some(&import.plans_dir))
         .ok_or_else(|| {
             WorkspaceError::Parse(format!(
                 "calendar collection '{}' has no owning charter; run `clearhead doctor`",
@@ -1216,14 +1216,8 @@ pub fn sync_import_actions_file(charter: &MarkdownCharter, import: &SyncImport) 
         charter
             .md_file
             .as_ref()
-            .map(|path| path.with_extension("actions"))
-            .unwrap_or_else(|| {
-                if import.plans_dir == Path::new(crate::workspace::ROOT_ANCHOR_STEM) {
-                    PathBuf::from(crate::workspace::PRIMARY_ACTIONS_FILE)
-                } else {
-                    PathBuf::from(format!("{}.actions", import.charter_name))
-                }
-            })
+            .and_then(|path| crate::workspace::actions_anchor_for_document(path))
+            .unwrap_or_else(|| PathBuf::from(format!("{}.actions", import.charter_name)))
     })
 }
 

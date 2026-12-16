@@ -53,8 +53,7 @@ pub use calendar::ics::{
     render_plan_resource_with_component,
 };
 pub use calendar::plans::{
-    action_mirror_path, charter_plans_dir_relative, infer_plan_charter_name, infer_plan_parent,
-    plan_file_name, plan_output_path, slugify,
+    action_mirror_path, plan_collection_name, plan_file_name, plan_output_path, slugify,
 };
 pub use calendar::reconcile::{
     AppliedSync, CalendarSyncPreparationInput, OutcomeKind, Reconcile, SyncActionResourceState,
@@ -103,7 +102,7 @@ pub use store::{
     DoctorSidecarEvidence, DurabilityResidue, DurabilityResidueKind, Finding, FindingSeverity,
     PRIMARY_ACTIONS_FILE, PRIMARY_DOCUMENT_FILE, ROOT_ANCHOR_STEM, Workspace,
     WorkspaceAssemblyInput, WorkspaceError, WorkspaceRead, actions_anchor_for_document,
-    assemble_workspace, assembled_domain_model, charter_collection_from_anchor, diagnose,
+    assemble_workspace, assembled_domain_model, charter_collection, diagnose,
     document_anchor_for_actions, infer_charter_name, infer_charter_name_for_workspace,
     infer_parent_charter_name, infer_parent_charter_name_for_workspace, note_sidecars,
     state_coherence_findings,

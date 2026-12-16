@@ -6,6 +6,41 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
+/// The declared id of each named charter tests use, so that it owns its
+/// calendar collection, `plans/<id>/` (workspace.md, Plans).
+pub fn charter_id(name: &str) -> &'static str {
+    match name {
+        "inbox" => "01951111-0000-7000-8000-0000000000c1",
+        "work" => "01951111-0000-7000-8000-0000000000c2",
+        "fresh" => "01951111-0000-7000-8000-0000000000c3",
+        "review" => "01951111-0000-7000-8000-0000000000c4",
+        "dogfood" => "01951111-0000-7000-8000-0000000000c5",
+        "job" => "01951111-0000-7000-8000-0000000000c6",
+        "feature" => "01951111-0000-7000-8000-0000000000c7",
+        _ => panic!("no test id for charter '{name}'"),
+    }
+}
+
+/// Write `charters/<name>.md` under `data_root`, declaring [`charter_id`].
+pub fn declare_charter(data_root: &Path, name: &str) {
+    let path = data_root.join("charters").join(format!("{name}.md"));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        path,
+        format!("---\nid: {}\n---\n# {name}\n", charter_id(name)),
+    )
+    .unwrap();
+}
+
+/// The calendar collection of the charter `name` under `data_root`.
+pub fn collection(data_root: &Path, name: &str) -> PathBuf {
+    data_root.join("plans").join(charter_id(name))
+}
+
+/// The root charter id [`TestEnv::declare_root`] writes; it names the root's
+/// calendar collection.
+pub const ROOT_ID: &str = "01951111-0000-7000-8000-0000000000f0";
+
 /// Isolated environment with temp XDG directories for CLI integration tests.
 pub struct TestEnv {
     pub _temp_dir: TempDir,
@@ -46,6 +81,32 @@ impl TestEnv {
     pub fn with_workspace_identity(&self) -> &Self {
         self.write_config(r#"{"workspace_id":"test-workspace","workspace_name":"test"}"#);
         self
+    }
+
+    /// Declare the root charter's id in `charters/README.md`, so the root owns
+    /// its calendar collection, `plans/<ROOT_ID>/` (workspace.md, Plans).
+    pub fn declare_root(&self) -> &Self {
+        self.write_text(
+            "charters/README.md",
+            &format!("---\nid: {ROOT_ID}\n---\n# Root\n"),
+        );
+        self
+    }
+
+    /// The root charter's calendar collection, once [`declare_root`](Self::declare_root).
+    pub fn root_plans(&self) -> PathBuf {
+        self.data_dir.join("plans").join(ROOT_ID)
+    }
+
+    /// [`declare_charter`] in this workspace.
+    pub fn declare(&self, name: &str) -> &Self {
+        declare_charter(&self.data_dir, name);
+        self
+    }
+
+    /// [`collection`] in this workspace.
+    pub fn plans(&self, name: &str) -> PathBuf {
+        collection(&self.data_dir, name)
     }
 
     pub fn write_actions(&self, filename: &str, content: &str) {

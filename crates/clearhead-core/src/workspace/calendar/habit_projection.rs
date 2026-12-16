@@ -49,6 +49,15 @@ pub fn plan_habit_exports(
         .filter_map(|a| a.action.plan_id)
         .collect();
     for charter in &workspace.charters {
+        let Some(collection) = charter.plans_dir.as_deref() else {
+            for habit in &charter.habits {
+                exports.warnings.push(format!(
+                    "Habit '{}' not exported: its charter's document declares no id, so it has no calendar collection",
+                    habit.definition.name
+                ));
+            }
+            continue;
+        };
         for habit in &charter.habits {
             let id = habit.definition.id;
             if !charter
@@ -62,7 +71,7 @@ pub fn plan_habit_exports(
                 ));
                 continue;
             }
-            let metadata = sidecars.get(&charter.plans_dir);
+            let metadata = sidecars.get(collection);
             let uid = super::habit_adoption::habit_uid(id, metadata);
             if habit.definition.state.is_terminal()
                 && linked.contains(&super::ics::plan_id_from_ics_uid(&uid))
@@ -70,7 +79,7 @@ pub fn plan_habit_exports(
                 continue;
             }
             if habits
-                .insert(uid.clone(), (charter, habit, metadata))
+                .insert(uid.clone(), (charter, collection, habit, metadata))
                 .is_some()
             {
                 return Err(WorkspaceError::Parse(format!(
@@ -112,7 +121,7 @@ pub fn plan_habit_exports(
             )));
         }
         exports.existing.insert(resource.location.clone());
-        let (charter, habit, metadata) = habits[uid];
+        let (charter, _, habit, metadata) = habits[uid];
         if !habit.definition.state.is_terminal()
             && charter.habits_file.is_some()
             && let Some(event) = calendar
@@ -136,7 +145,7 @@ pub fn plan_habit_exports(
 
     exports.warnings.append(&mut exports.series.warnings);
 
-    for (uid, (charter, habit, metadata)) in habits {
+    for (uid, (charter, collection, habit, metadata)) in habits {
         let id = habit.definition.id;
         if observed.contains(&uid) || habit.definition.state.is_terminal() {
             continue;
@@ -168,7 +177,7 @@ pub fn plan_habit_exports(
             }
         };
         let path = Path::new("plans")
-            .join(&charter.plans_dir)
+            .join(collection)
             .join(format!("{uid}.ics"));
         let logical = path
             .to_str()

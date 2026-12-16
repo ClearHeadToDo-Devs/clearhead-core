@@ -2,7 +2,8 @@
 //!
 //! Core plans the reference rewrites (`plan_charter_rename`); this module
 //! owns the native layout: which files a charter owns, where they go under the
-//! new alias, and which calendar collections follow. Everything is delivered
+//! new alias. A calendar collection is named by the charter's id, so it stays
+//! where it is; only its display name changes. Everything is delivered
 //! as one checked effect batch, writes and moves before removals, as archiving
 //! is: an interrupted rename leaves a duplicate for `doctor`, never a hole.
 
@@ -14,7 +15,7 @@ use clearhead_core::workspace::resource::{
 };
 use clearhead_core::workspace::{
     CharterRenameError, MarkdownCharter, PRIMARY_ACTIONS_FILE, ReadPlan, ReadScope, WorkspaceError,
-    assemble_workspace, charter_collection_from_anchor, plan_charter_rename, plan_workspace_read,
+    assemble_workspace, plan_charter_rename, plan_workspace_read,
 };
 use uuid::Uuid;
 
@@ -28,8 +29,6 @@ pub struct CharterRenamePlan {
     pub moves: Vec<(WorkspacePath, WorkspacePath)>,
     /// Files whose text changes, at their old path.
     pub rewrites: Vec<WorkspacePath>,
-    /// Calendar collections that move, `plans/<old>` to `plans/<new>`.
-    pub collections: Vec<(String, String)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -42,8 +41,8 @@ pub enum RenameCharterError {
     Workspace(#[from] WorkspaceError),
 }
 
-/// Give `charter` the alias `new_alias`, moving its files and calendar
-/// collections and rewriting every reference to it. With `dry_run`, only plan.
+/// Give `charter` the alias `new_alias`, moving its files and rewriting every
+/// reference to it. With `dry_run`, only plan.
 pub fn rename_charter(
     workspace_root: &Path,
     charter: Uuid,
@@ -78,7 +77,6 @@ pub fn rename_charter(
         .collect();
     let relocate = Relocation::of(target, new_alias);
     let mut moves = BTreeMap::new();
-    let mut collections = Vec::new();
     // Directories the rename moves into, which must hold nothing that stays.
     let mut occupied = Vec::new();
     if let Some(Relocation::Directory { to, .. }) = &relocate {
@@ -90,38 +88,6 @@ pub fn rename_charter(
                 && destination != *path
             {
                 moves.insert(path.to_string(), destination);
-            }
-        }
-        for owner in charters.iter() {
-            let Some(anchor) = owner.md_file.as_ref().or(owner.actions_file.as_ref()) else {
-                continue;
-            };
-            let anchor = format!("charters/{}", anchor.display());
-            let Some(moved) = relocate.destination(&anchor) else {
-                continue;
-            };
-            let from = owner.plans_dir.display().to_string();
-            let to = charter_collection_from_anchor(Path::new(
-                moved.strip_prefix("charters/").unwrap_or(&moved),
-            ))
-            .display()
-            .to_string();
-            if from == to {
-                continue;
-            }
-            let prefix = format!("plans/{from}/");
-            // A collection already at the new name is another calendar; never merge.
-            occupied.push(format!("plans/{to}/"));
-            let mut any = false;
-            for path in present.iter().filter(|path| path.starts_with(&prefix)) {
-                moves.insert(
-                    path.to_string(),
-                    format!("plans/{to}/{}", &path[prefix.len()..]),
-                );
-                any = true;
-            }
-            if any {
-                collections.push((format!("plans/{from}"), format!("plans/{to}")));
             }
         }
     }
@@ -148,7 +114,6 @@ pub fn rename_charter(
             .keys()
             .map(|path| workspace_path(path))
             .collect::<Result<_, _>>()?,
-        collections,
     };
     if dry_run {
         return Ok(plan);

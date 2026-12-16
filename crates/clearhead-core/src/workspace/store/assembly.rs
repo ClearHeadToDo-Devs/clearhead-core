@@ -9,7 +9,7 @@ use super::WorkspaceError;
 use super::findings::Finding;
 use super::load::WorkspaceRead;
 use super::pathing::{
-    charter_collection_from_anchor, document_anchor_for_actions, infer_charter_name_for_workspace,
+    charter_collection, document_anchor_for_actions, infer_charter_name_for_workspace,
     infer_parent_charter_name_for_workspace,
 };
 use crate::domain::{Charter, DomainModel, Objective, PredecessorRef};
@@ -171,7 +171,6 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
             let charter = charters.entry(name.clone()).or_insert_with(|| {
                 let mut charter = MarkdownCharter::from(implicit_charter(&name));
                 charter.actions_file = Some(anchor.clone());
-                charter.plans_dir = charter_collection_from_anchor(&anchor);
                 charter
             });
             charter.habits_file = Some(relative.clone());
@@ -193,7 +192,6 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
         );
         let mut charter = MarkdownCharter::from(base);
         charter.actions_file = Some(relative.clone());
-        charter.plans_dir = charter_collection_from_anchor(&relative);
         charter.actions = sourced;
         charters.entry(name.clone()).or_insert(charter);
         path_for_name.entry(name).or_insert(relative);
@@ -308,7 +306,6 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
             .or_insert_with(|| {
                 let mut charter = MarkdownCharter::from(explicit);
                 charter.id_source = id_source;
-                charter.plans_dir = charter_collection_from_anchor(&md_relative);
                 charter.md_file = Some(md_relative);
                 charter
             });
@@ -318,12 +315,7 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
     // yet, so flat charters always resolve to a parent.
     charters
         .entry(input.root_charter.clone())
-        .or_insert_with(|| {
-            let mut root = MarkdownCharter::from(implicit_charter(root_charter));
-            root.plans_dir =
-                charter_collection_from_anchor(Path::new(super::pathing::PRIMARY_ACTIONS_FILE));
-            root
-        });
+        .or_insert_with(|| MarkdownCharter::from(implicit_charter(root_charter)));
     // A root without a README has no document to declare a state, so it
     // stays `New` like any other undeclared charter (implicit_charter leaves
     // `state: None`, and `effective_state()` defaults that to `New`).
@@ -447,6 +439,10 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
         }
     }
 
+    for charter in charters.values_mut() {
+        charter.plans_dir = (charter.id_source == CharterIdSource::Document)
+            .then(|| charter_collection(&charter.id));
+    }
     attach_plans(input, &mut charters, &mut findings)?;
     let mut charters: Vec<_> = charters.into_values().collect();
     let scope = PredecessorScope::new(&charters);
@@ -710,6 +706,10 @@ fn union_action_meta<'a>(
     union
 }
 
+/// A collection is named by its charter's declared id (workspace.md, Plans), so
+/// one made before that rule sits at an old name until it is moved by hand.
+const UNOWNED_COLLECTION: &str = "calendar collection has no owning charter; resources are quarantined. If it belongs to a charter, move it to plans/<that charter's id>/; otherwise `clearhead doctor --fix` can remove the local collection, which may propagate deletion through vdirsyncer";
+
 fn attach_plans(
     input: &WorkspaceAssemblyInput,
     charters: &mut BTreeMap<String, MarkdownCharter>,
@@ -723,7 +723,7 @@ fn attach_plans(
     };
     let owned: HashSet<PathBuf> = charters
         .values()
-        .map(|charter| charter.plans_dir.clone())
+        .filter_map(|charter| charter.plans_dir.clone())
         .collect();
     let mut reported = HashSet::new();
     for collection in &inventory.collections {
@@ -743,7 +743,7 @@ fn attach_plans(
                 mount,
                 "unowned-plans-collection",
                 relative,
-                "calendar collection has no owning charter; resources are quarantined. `clearhead doctor --fix` can remove the local collection, which may propagate deletion through vdirsyncer",
+                UNOWNED_COLLECTION,
             ));
         }
     }
@@ -767,7 +767,7 @@ fn attach_plans(
         };
         let Some(charter) = charters
             .values_mut()
-            .find(|charter| charter.plans_dir == collection)
+            .find(|charter| charter.plans_dir.as_deref() == Some(collection))
         else {
             let collection = collection.to_path_buf();
             if reported.insert(collection.clone()) {
@@ -775,7 +775,7 @@ fn attach_plans(
                     mount,
                     "unowned-plans-collection",
                     collection,
-                    "calendar collection has no owning charter; resources are quarantined. `clearhead doctor --fix` can remove the local collection, which may propagate deletion through vdirsyncer",
+                    UNOWNED_COLLECTION,
                 ));
             }
             continue;
@@ -1135,7 +1135,8 @@ mod tests {
             .collect();
         assert_eq!(roots.len(), 1);
         assert_eq!(roots[0].alias.as_deref(), Some("personal"));
-        assert_eq!(roots[0].plans_dir, PathBuf::from("next"));
+        // No README declares its id, so it owns no calendar collection.
+        assert_eq!(roots[0].plans_dir, None);
         assert_eq!(roots[0].state, None);
         let health = read
             .charters

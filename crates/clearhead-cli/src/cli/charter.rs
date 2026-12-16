@@ -644,8 +644,9 @@ fn print_archive_result(r: &clearhead_cli::filesystem::ArchiveCharterResult) {
 // rename charter
 // ============================================================================
 
-/// Give a charter a new alias and move everything that follows it: files,
-/// calendar collections, and every reference, history included.
+/// Give a charter a new alias and move everything that follows it: its files
+/// and every reference, history included. Its calendar collection is named by
+/// its id and stays; only the collection's display name changes.
 pub fn rename_charter(
     ctx: &CommandContext,
     query: &str,
@@ -661,9 +662,7 @@ pub fn rename_charter(
     let verb = if dry_run { "Would rename" } else { "Renamed" };
     println!("{verb} charter '{old}' → '{alias}'");
     for (from, to) in &plan.moves {
-        if dry_run || !from.as_str().starts_with("plans/") {
-            println!("  {from} → {to}");
-        }
+        println!("  {from} → {to}");
     }
     let moved: std::collections::HashSet<&str> =
         plan.moves.iter().map(|(from, _)| from.as_str()).collect();
@@ -674,11 +673,7 @@ pub fn rename_charter(
     {
         println!("  rewrote references in {path}");
     }
-    for (from, to) in &plan.collections {
-        println!("  calendar collection {from} → {to}: your calendar sync must follow it");
-    }
-
-    if !dry_run && !plan.collections.is_empty() {
+    if !dry_run {
         ctx.refresh_collection_displaynames();
     }
     Ok(())
