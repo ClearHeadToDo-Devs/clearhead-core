@@ -1584,3 +1584,33 @@ fn a_calendar_rule_edit_right_after_the_first_push_is_pulled() {
         );
     }
 }
+
+#[test]
+fn habits_applied_before_the_first_sync_still_sync() {
+    let env = TestEnv::new();
+    env.write_actions(
+        "next.habits.actions",
+        &format!("[ ] Review @2026-12-01T09:00 R:FREQ=WEEKLY;COUNT=3 #{SERIES}\n"),
+    );
+    assert_eq!(materialize(&env, "2026-12-16T00:00:00Z"), 3);
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains("push habit → calendar series created"));
+    assert_series_stable(&env);
+
+    // An occurrence generated before the first push still takes a phone edit.
+    let path = env.data_dir.join(format!("plans/next/{SERIES}.ics"));
+    let peer = fs::read_to_string(&path).unwrap().replace(
+        "END:VCALENDAR",
+        &format!("BEGIN:VEVENT\r\nUID:{SERIES}\r\nDTSTAMP:20261216T000000Z\r\nRECURRENCE-ID:20261208T090000\r\nDTSTART:20261208T090000\r\nSUMMARY:Review on the phone\r\nEND:VEVENT\r\nEND:VCALENDAR"),
+    );
+    fs::write(&path, peer).unwrap();
+    env.command().args(["sync", "calendar"]).assert().success();
+    assert_eq!(
+        native_occurrence(&env, "F:2026-12-08T09:00:00").name,
+        "Review on the phone"
+    );
+    assert_series_stable(&env);
+}

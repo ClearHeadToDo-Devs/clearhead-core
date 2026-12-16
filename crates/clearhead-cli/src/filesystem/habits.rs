@@ -13,7 +13,7 @@ use clearhead_core::workspace::action_files::{
     ActionFileRole, actions_anchor, classify_action_file,
 };
 use clearhead_core::workspace::calendar::habit_occurrences::take_pending_override;
-use clearhead_core::workspace::calendar::habit_series::stamp_occurrence_base;
+use clearhead_core::workspace::calendar::habit_series::{has_series_bases, stamp_occurrence_base};
 use clearhead_core::workspace::calendar::sync_store::{
     PlansSyncStore, decode_plans_sync_store, encode_plans_sync_store,
 };
@@ -207,11 +207,16 @@ impl CatchUp<'_> {
             };
             self.result.has_backlog |= batch.has_backlog;
             self.result.occurrences += batch.occurrences.len();
+            // Only a pushed series needs bases now: a first push stamps every
+            // occurrence, and bases with no calendar read as a lost calendar.
+            let synced = has_series_bases(&self.store, habit.definition.id);
             for occurrence in batch.occurrences {
                 let mut tree = occurrence.actions().to_vec();
                 take_pending_override(&mut tree[0], metadata.extra.get_mut("habits"))
                     .map_err(WorkspaceError::Actions)?;
-                stamp_occurrence_base(&mut self.store, &tree[0])?;
+                if synced {
+                    stamp_occurrence_base(&mut self.store, &tree[0])?;
+                }
                 metadata
                     .actions
                     .entry(tree[0].id.to_string())

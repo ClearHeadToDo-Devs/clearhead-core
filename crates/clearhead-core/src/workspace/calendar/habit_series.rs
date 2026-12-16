@@ -163,7 +163,7 @@ pub struct HabitClosure {
 
 /// Whether a Habit's series was synced before: a merge base for its rule
 /// exists only after both sides agreed on it.
-pub(super) fn has_series_bases(store: &PlansSyncStore, id: Uuid) -> bool {
+pub fn has_series_bases(store: &PlansSyncStore, id: Uuid) -> bool {
     store
         .actions
         .get(&id)
