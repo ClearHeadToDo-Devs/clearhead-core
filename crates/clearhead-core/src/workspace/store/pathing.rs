@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-/// Reserved stem of every primary charter's action anchor and of the root's
-/// plan collection (`charters/next.actions`, `plans/next/`).
+/// Reserved stem of every primary charter's action anchor (`charters/next.actions`).
+/// Calendar collections are named by charter id, never by this stem.
 pub const ROOT_ANCHOR_STEM: &str = "next";
 /// A primary charter's action anchor; at the charter root it anchors the workspace root.
 pub const PRIMARY_ACTIONS_FILE: &str = "next.actions";

@@ -152,7 +152,10 @@ mod tests {
             name: "Review".into(),
             direction: KindDirection::RecurringToOneOff,
             location: ResourceLocation::workspace(
-                WorkspacePath::new(format!("plans/next/{id}.ics")).unwrap(),
+                WorkspacePath::new(format!(
+                    "plans/01951111-0000-7000-8000-0000000000f0/{id}.ics"
+                ))
+                .unwrap(),
             ),
             block: "@2026-11-09T09:00Z/2026-11-09T10:00Z".into(),
             state: ActionState::NotStarted,
