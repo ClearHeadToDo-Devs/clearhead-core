@@ -968,6 +968,13 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
                 dry_run,
             } => charter::archive_charter(ctx, query, file, *closed, *force, *dry_run),
         },
+        Verb::Rename { target } => match target {
+            argparser::RenameTarget::Charter {
+                query,
+                alias,
+                dry_run,
+            } => charter::rename_charter(ctx, query, alias, *dry_run),
+        },
         Verb::Export { target } => match target {
             argparser::ExportTarget::Plans {
                 reference,

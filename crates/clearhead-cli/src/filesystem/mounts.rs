@@ -268,6 +268,15 @@ fn assemble_native(
     let inventory = mounts.inventory()?;
     let plans = plan_workspace_read(&inventory, scope);
     let reads = mounts.read(&plans, &inventory)?;
+    assemble_workspace(&assembly_input(&mounts, inventory, reads))
+}
+
+/// Core's assembly input for what this host inventoried and read.
+pub(crate) fn assembly_input(
+    mounts: &NativeWorkspaceMounts,
+    inventory: WorkspaceMounts<MountInventory>,
+    reads: WorkspaceMounts<MountReadEvidence>,
+) -> WorkspaceAssemblyInput {
     // The shell mints one ephemeral id per charter document so Core stays free
     // of the clock/RNG (I1, I3). Only an id-less document consumes its entry.
     let charter_ids: HashMap<PathBuf, Uuid> = inventory
@@ -278,13 +287,13 @@ fn assemble_native(
         .filter(|path| path.ends_with(".md") && !path.split('/').any(|c| c.starts_with('.')))
         .map(|path| (PathBuf::from(path), Uuid::now_v7()))
         .collect();
-    assemble_workspace(&WorkspaceAssemblyInput {
-        root_charter: mounts.root_charter,
+    WorkspaceAssemblyInput {
+        root_charter: mounts.root_charter.clone(),
         inventory,
         reads,
         charter_ids,
         now: chrono::Local::now().fixed_offset(),
-    })
+    }
 }
 
 fn inventory_mount(root: &Path) -> Result<MountInventory, WorkspaceError> {

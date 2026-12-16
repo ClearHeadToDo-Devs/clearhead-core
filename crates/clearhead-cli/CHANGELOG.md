@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+### Added
+
+- `clearhead rename charter <charter> <new-alias>` gives a charter a new alias and renames everything carrying its name: its files or directory, its calendar collection and its subcharters', and every reference to it in live, completed and archived files. `update charter --alias` still changes only the alias.
+
 ## 0.8.0 - 2026-12-16
 
 Ships Core 0.8.0 and specification v0.11.0; grammar v0.14.0 stays pinned. Habits now sync with the calendar both ways, and the old recurring-Plan path is gone.

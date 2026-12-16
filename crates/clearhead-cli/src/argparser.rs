@@ -197,6 +197,12 @@ pub enum Verb {
         target: ArchiveTarget,
     },
 
+    /// Rename an item, moving everything that follows its name
+    Rename {
+        #[command(subcommand)]
+        target: RenameTarget,
+    },
+
     /// Export items to external formats
     Export {
         #[command(subcommand)]
@@ -853,6 +859,25 @@ pub enum PatchTarget {
 // =============================================================================
 // Collection operation targets
 // =============================================================================
+
+#[derive(Subcommand)]
+pub enum RenameTarget {
+    /// Give a charter a new alias: move its files and calendar collections and rewrite every reference to it, history included.
+    ///
+    /// `update charter --alias` changes only the alias. A moved collection is a new
+    /// calendar to sync tooling such as vdirsyncer, which must follow it.
+    Charter {
+        /// Charter to rename: '#<uuid or prefix>' (quoted), urn:uuid:<uuid>, alias, or title
+        query: String,
+
+        /// The new alias: letters, digits, '_' and '-'
+        alias: String,
+
+        /// Show what would move and change without writing
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
 
 #[derive(Subcommand)]
 pub enum ArchiveTarget {

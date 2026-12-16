@@ -389,6 +389,24 @@ not change vdirsyncer's separate empty-storage protection. Scenario 06 checks th
 and empty probes, direct ClearHead refusal with byte-identical local data, and explicit forced unscheduling.
 The direct probes do not push to the server.
 
+## Renaming a charter
+
+`clearhead rename charter` moves the charter's collection (`plans/work/` to `plans/job/`, and its
+subcharters' with it), keeping every resource's UID, so `clearhead sync calendar` afterwards is idle. To
+vdirsyncer it is a new local collection beside an emptied one. Measured with vdirsyncer 0.21:
+
+1. The next sync of the old collection stops: `Storage ".../work" was completely emptied`. Other
+   collections still synchronize, but every timer run exits 1.
+2. `vdirsyncer discover clearhead` approves the new remote collection, and the next sync uploads into it.
+   Until step 3, calendar clients show both calendars with the same events.
+3. Once the new remote collection holds the events, `vdirsyncer sync --force-delete clearhead/work` empties
+   the old one. This is the one deletion this section asks for: the old collection's events live on in the
+   new one. Check that first; never automate the flag.
+4. vdirsyncer cannot delete a collection. Remove the empty remote one in the server's interface or a
+   client. vdirsyncer also recreates an empty local `plans/work/`, which `clearhead doctor` reports as an
+   unowned collection; `clearhead doctor --fix` removes it, then drop `work` from the pair's collection
+   list if you keep an explicit one.
+
 ## Reset and reseed
 
 When the dedicated test deployment is disposable:

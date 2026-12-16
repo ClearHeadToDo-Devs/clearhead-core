@@ -641,6 +641,50 @@ fn print_archive_result(r: &clearhead_cli::filesystem::ArchiveCharterResult) {
 }
 
 // ============================================================================
+// rename charter
+// ============================================================================
+
+/// Give a charter a new alias and move everything that follows it: files,
+/// calendar collections, and every reference, history included.
+pub fn rename_charter(
+    ctx: &CommandContext,
+    query: &str,
+    alias: &str,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let mcs = ctx.load_charters()?;
+    let charter_root = clearhead_cli::filesystem::charter_root(&ctx.data_dir);
+    let target = find_target_charter(&mcs, Some(query), None, &charter_root)?;
+    let old = target.alias.clone().unwrap_or_else(|| target.title.clone());
+    let plan = clearhead_cli::filesystem::rename_charter(&ctx.data_dir, target.id, alias, dry_run)?;
+
+    let verb = if dry_run { "Would rename" } else { "Renamed" };
+    println!("{verb} charter '{old}' → '{alias}'");
+    for (from, to) in &plan.moves {
+        if dry_run || !from.as_str().starts_with("plans/") {
+            println!("  {from} → {to}");
+        }
+    }
+    let moved: std::collections::HashSet<&str> =
+        plan.moves.iter().map(|(from, _)| from.as_str()).collect();
+    for path in plan
+        .rewrites
+        .iter()
+        .filter(|path| !moved.contains(path.as_str()))
+    {
+        println!("  rewrote references in {path}");
+    }
+    for (from, to) in &plan.collections {
+        println!("  calendar collection {from} → {to}: your calendar sync must follow it");
+    }
+
+    if !dry_run && !plan.collections.is_empty() {
+        ctx.refresh_collection_displaynames();
+    }
+    Ok(())
+}
+
+// ============================================================================
 // update charter
 // ============================================================================
 

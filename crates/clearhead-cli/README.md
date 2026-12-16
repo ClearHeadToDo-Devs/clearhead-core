@@ -168,6 +168,31 @@ Charter sits beneath one that is not.
 does not activate its children — each still needs its own explicit
 `clearhead update charter <name> --state active`.
 
+## Renaming a charter
+
+`clearhead rename charter <charter> <new-alias>` renames everything that
+carries the charter's name:
+
+- its files: `<alias>.md`, `.actions`, `.completed.actions`,
+  `.habits.actions` and their sidecars, or a directory-form charter's whole
+  directory, subcharters included;
+- its calendar collection, and those of subcharters whose collection derives
+  from its path (`plans/work-feature` becomes `plans/job-feature`);
+- every reference that resolves to it: `*alias`, an alias path segment such as
+  `home/work/ship`, and `parent: work`, in live, completed and archived files.
+
+The id never changes, so `#uuid` references need nothing. Text in
+descriptions is left alone. An alias another charter holds, or one the grammar
+cannot write, is refused, as is a destination already occupied. `--dry-run`
+lists every move and rewrite. The root keeps its reserved file names and its
+`next` collection; only its README alias and the paths that start with it
+change.
+
+A moved collection is a new calendar to sync tooling: vdirsyncer needs the
+steps in [Renaming a charter](./docs/cookbook/radicale-vdirsyncer.md#renaming-a-charter).
+To change only the alias, leaving files and references as they are, use
+`clearhead update charter <charter> --alias <alias>`.
+
 ## Documentation
 
 Full reference documentation is in the man page:
