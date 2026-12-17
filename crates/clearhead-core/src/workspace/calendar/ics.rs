@@ -480,13 +480,15 @@ fn parse_categories(todo: &Todo) -> Option<Vec<String>> {
 
 /// Split an RFC 5545 comma-separated TEXT list and decode standard TEXT
 /// escapes. ClearHead context names use commas as separators and therefore do
-/// not represent a literal comma inside one category.
+/// not represent a literal comma inside one category, so an escaped comma
+/// (`\,`) separates too.
 fn split_text_list(value: &str) -> Vec<String> {
     let mut values = vec![String::new()];
     let mut chars = value.chars();
     while let Some(ch) = chars.next() {
         match ch {
             '\\' => match chars.next() {
+                Some(',') => values.push(String::new()),
                 Some('n' | 'N') => values.last_mut().unwrap().push('\n'),
                 Some(next) => values.last_mut().unwrap().push(next),
                 None => values.last_mut().unwrap().push('\\'),
