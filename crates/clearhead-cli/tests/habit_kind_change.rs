@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use common::{ROOT_ID, TestEnv, snapshot_tree};
+use common::{ROOT_ID, TestEnv, WorkspaceTree, snapshot_tree};
 use predicates::str::contains;
 
 const ACTION: &str = "01951111-0000-7000-8000-0000000000a1";
@@ -101,9 +101,22 @@ fn drop_recurrence(env: &TestEnv, uid: &str) -> PathBuf {
     path
 }
 
-/// Sync (and the dry run) exit 2, printing `expected`, and change nothing.
+/// Everything but the note sync keeps for doctor of what it left undecided.
+fn without_undecided_note(env: &TestEnv) -> (WorkspaceTree, serde_json::Value) {
+    let mut tree = snapshot_tree(&env.data_dir);
+    let store = tree
+        .remove(std::path::Path::new("sync/plans.json"))
+        .flatten()
+        .expect("the fixture was synced");
+    let mut store: serde_json::Value = serde_json::from_slice(&store).unwrap();
+    store.as_object_mut().unwrap().remove("undecided");
+    (tree, store)
+}
+
+/// Sync (and the dry run) exit 2, printing `expected`, and change no text,
+/// event or merge base.
 fn assert_deferred(env: &TestEnv, expected: &[&str]) {
-    let before = snapshot_tree(&env.data_dir);
+    let before = without_undecided_note(env);
     for args in [
         &["sync", "calendar", "--dry-run"][..],
         &["sync", "calendar"],
@@ -113,7 +126,7 @@ fn assert_deferred(env: &TestEnv, expected: &[&str]) {
             assert = assert.stdout(contains(*text));
         }
         assert.stderr(contains("kind change"));
-        assert_eq!(snapshot_tree(&env.data_dir), before, "{args:?}");
+        assert_eq!(without_undecided_note(env), before, "{args:?}");
     }
 }
 

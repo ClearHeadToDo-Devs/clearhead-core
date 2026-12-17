@@ -8,7 +8,7 @@
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -40,6 +40,11 @@ pub struct PlansSyncStore {
     pub plans_root: PathBuf,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub actions: BTreeMap<Uuid, BTreeMap<String, Value>>,
+    /// Actions and Habits the last sync left for a person to decide. Doctor
+    /// compares only these, because a difference is a conflict only where a
+    /// sync found it to be one.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub undecided: BTreeSet<Uuid>,
 }
 
 impl PlansSyncStore {
@@ -48,6 +53,7 @@ impl PlansSyncStore {
             version: STORE_VERSION,
             plans_root: plans_root.to_path_buf(),
             actions: BTreeMap::new(),
+            undecided: BTreeSet::new(),
         }
     }
 

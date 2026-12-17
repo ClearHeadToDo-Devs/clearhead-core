@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
+use clearhead_core::PlanComponentKind;
+use clearhead_core::workspace::calendar::undecided::CalendarUndecided;
 use clearhead_core::workspace::resource::{
     MountId, ResourceLocation, ResourceRevision, WorkspacePath,
 };
@@ -103,6 +105,7 @@ pub fn observe_doctor(workspace_root: &Path) -> Result<DoctorEvidence, Workspace
     collect_temps(&plans_root, MountId::Workspace, &mut durability_residue)?;
 
     Ok(DoctorEvidence {
+        calendar_undecided: observe_calendar_undecided(workspace_root, &plans_root),
         manifest: crate::filesystem::read_workspace_manifest(workspace_root),
         completed_actions,
         archived_actions,
@@ -113,6 +116,36 @@ pub fn observe_doctor(workspace_root: &Path) -> Result<DoctorEvidence, Workspace
         plan_collections,
         durability_residue,
         observed_at: Local::now(),
+    })
+}
+
+/// What the last calendar sync on this machine left undecided, compared afresh.
+/// Nothing left, or no sync here, costs no comparison.
+fn observe_calendar_undecided(
+    workspace_root: &Path,
+    plans_root: &Path,
+) -> Option<CalendarUndecided> {
+    let items = match super::calendar::read_plans_sync_store(workspace_root, plans_root) {
+        Ok(store) if store.undecided.is_empty() => return None,
+        Ok(store) => store.undecided,
+        Err(error) => {
+            return Some(CalendarUndecided {
+                items: BTreeSet::new(),
+                comparison: Err(error.to_string()),
+            });
+        }
+    };
+    // The component only shapes new events, which have nothing to conflict with.
+    let comparison = super::calendar::preview_calendar_sync_with_component(
+        workspace_root,
+        None,
+        PlanComponentKind::default(),
+    );
+    Some(CalendarUndecided {
+        items,
+        comparison: comparison
+            .map(|preview| preview.report)
+            .map_err(|error| error.to_string()),
     })
 }
 

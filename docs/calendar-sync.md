@@ -182,10 +182,20 @@ windows stay local (`ics_schedule_spec.md` § Field authority).
 | `plans/<id>/*.ics`, one collection per charter, named by its id | the calendar side | restored by the phone through vdirsyncer |
 | `charters/*.actions`, `*.habits.actions` | the workspace side | it is the work |
 | `charters/.<charter>.json` sidecar | durable links: a one-off's link, occurrence lineage, and per Habit its `uid`, `frame`, `exdate`, `rdate`, `pending_overrides` | identities and calendar-only facts are lost |
-| `sync/plans.json` | merge bases only | reconstructible: the next sync sees no bases and converges or conflicts |
+| `sync/plans.json` | merge bases, and the ids the last sync left undecided; local to the machine that syncs | reconstructible: the next sync sees no bases and converges or conflicts |
 
 A pending override is a phone edit to a Habit slot not yet materialized; it
 waits in the sidecar and applies when catch-up stamps that slot.
+
+## What doctor reports
+
+Each sync records in `sync/plans.json` the Actions and Habits it left undecided: a
+field conflict or a deferred kind change. `doctor` runs the dry-run planner only
+when that list is not empty, and warns about each listed item that is still
+undecided, with both values and the commands that decide it
+(`calendar/undecided.rs`). The list is what makes the warning safe: merge bases
+are local (platform Decision 76), so on a machine that does not sync every edit
+waiting for the next sync would look like a conflict.
 
 ## Writing `.ics`
 

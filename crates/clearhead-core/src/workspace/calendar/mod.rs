@@ -9,6 +9,7 @@
 //! - [`expand`] — expand a recurring plan into concrete actions.
 //! - [`plans`] — discover `.ics` plan files under a plans root.
 //! - [`reconcile`] — the three-way (action / merge-base / `.ics`) sync decision.
+//! - [`undecided`] — what a sync left for a person to decide, for doctor.
 
 pub mod habit_adoption;
 mod habit_fields;
@@ -22,6 +23,7 @@ pub mod kind_change;
 pub mod plans;
 pub mod reconcile;
 pub mod sync_store;
+pub mod undecided;
 
 pub use ics::{
     ICSPlan, PlanActionProjection, PlanTaskFields, action_to_vtodo, actions_to_icalendar,

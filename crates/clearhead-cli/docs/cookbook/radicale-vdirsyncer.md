@@ -369,6 +369,12 @@ Two independent conflict layers exist:
 1. **vdirsyncer conflicts** concern two versions of an iCalendar resource.
 2. **ClearHead conflicts** concern independently edited Action and Plan fields relative to their last agreed merge base.
 
+`clearhead doctor`, run on the machine that syncs, lists each ClearHead conflict and deferred kind change with both values and the commands that decide it. To pass them on from a scheduler, filter the JSON report, since other warnings also exit 1:
+
+```sh
+clearhead doctor --json | jq -r '.findings[] | select(.code | startswith("calendar-")) | .message'
+```
+
 Resolve the layer reporting the conflict. Do not delete synchronization state or choose a blanket winner merely to make the next timer run green.
 
 Useful diagnostics:

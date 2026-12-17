@@ -1246,6 +1246,7 @@ pub fn prepare_sync(
             .filter_map(|unlink| unlink.calendar_location.map(|path| Effect::Remove { path })),
     );
 
+    store.undecided = report.undecided();
     effects.push(Effect::Write {
         path: store_location,
         bytes: serialize_plans_sync_store(&store)?.into_bytes(),

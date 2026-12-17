@@ -8,6 +8,7 @@ use super::findings::{Finding, FindingSeverity};
 use super::load::{WorkspaceRead, syntax_error_summary};
 use super::pathing::{PRIMARY_ACTIONS_FILE, PRIMARY_DOCUMENT_FILE};
 use crate::domain::{Action, ActionState, CharterState, PredecessorRef};
+use crate::workspace::calendar::undecided::{CalendarUndecided, undecided_findings};
 use crate::workspace::charter::{MarkdownCharter, charter_frontmatter_id, parse_charter};
 use crate::workspace::completed_actions_path;
 use crate::workspace::manifest::WorkspaceManifest;
@@ -72,6 +73,8 @@ pub struct DoctorEvidence {
     pub archived_sidecars: Vec<DoctorSidecarEvidence>,
     pub plan_collections: Vec<DoctorCollectionEvidence>,
     pub durability_residue: Vec<DurabilityResidue>,
+    /// What this machine's last calendar sync left undecided, when anything.
+    pub calendar_undecided: Option<CalendarUndecided>,
     pub observed_at: DateTime<Local>,
 }
 
@@ -203,6 +206,9 @@ pub fn diagnose(read: &WorkspaceRead, evidence: &DoctorEvidence) -> Diagnosis {
     );
     check_sidecar_created_sanity(&evidence.sidecars, evidence.observed_at, &mut findings);
     check_durability_residue(&evidence.durability_residue, &mut findings);
+    if let Some(undecided) = &evidence.calendar_undecided {
+        findings.extend(undecided_findings(undecided, charters));
+    }
 
     repairs.extend(findings.iter().filter_map(|finding| {
         if finding.code != "unowned-plans-collection" {
