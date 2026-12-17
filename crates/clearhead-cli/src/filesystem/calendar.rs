@@ -426,51 +426,8 @@ fn prepare_calendar_sync(
         .iter()
         .map(|resource| (resource.action_id, resource.location.clone()))
         .collect::<HashMap<_, _>>();
-    let newly_linked_ids = plan_links
-        .iter()
-        .map(|link| link.action_id)
-        .collect::<HashSet<_>>();
-    let mut plan_unlinks = Vec::new();
-    let mut lifecycle = Vec::new();
-    for action in linked_model.all_actions() {
-        let Some(plan_id) = action.plan_id else {
-            continue;
-        };
-        // A held resource is still on the calendar: not a deletion.
-        if action.external_occurrence_key.is_some() || held_plan_ids.contains(&plan_id) {
-            continue;
-        }
-        let calendar_location = linked_locations.get(&action.id).cloned();
-        let calendar_deleted = !observed_one_off_plan_ids.contains(&plan_id);
-        let action_unscheduled = !newly_linked_ids.contains(&action.id) && action.planned.is_none();
-        if calendar_deleted || action_unscheduled {
-            let kind = if action_unscheduled {
-                SyncLifecycleKind::ActionUnscheduled
-            } else {
-                SyncLifecycleKind::CalendarDeleted
-            };
-            lifecycle.push(SyncLifecycleEntry {
-                action_id: action.id,
-                kind,
-            });
-            plan_unlinks.push(SyncPlanUnlink {
-                action_id: action.id,
-                calendar_location: if action_unscheduled {
-                    calendar_location
-                } else {
-                    None
-                },
-            });
-        }
-    }
-    let unlink_ids = plan_unlinks
-        .iter()
-        .map(|unlink| unlink.action_id)
-        .collect::<HashSet<_>>();
-
     let mut report = plan_one_off_sync(&linked_model, &store, &one_off_plans)?;
     report.imports.extend(lifecycle_imports);
-    report.lifecycle = lifecycle;
     report.habit_exports = habit_export_ids;
     report.habit_adoptions = adopted;
     report.habit_series = habit_exports.series.plan(&store)?;
@@ -483,9 +440,6 @@ fn prepare_calendar_sync(
     report.habit_closures = habit_exports.series.closures();
     report.warnings.extend(habit_exports.warnings);
     let mut mirror_resources = linked_mirrors;
-    report
-        .entries
-        .retain(|entry| !unlink_ids.contains(&entry.action_id));
     // A charter whose document declares no id owns no collection, so its
     // scheduled Actions have nowhere to go (workspace.md, Plans).
     for charter in workspace.charters.iter().filter(|c| c.plans_dir.is_none()) {
@@ -534,6 +488,49 @@ fn prepare_calendar_sync(
         }
     }
     let mut report = report.resolve_conflicts(conflict)?;
+    let mut plan_unlinks = Vec::new();
+    let mut lifecycle = Vec::new();
+    for action in linked_model.all_actions() {
+        let Some(plan_id) = action.plan_id else {
+            continue;
+        };
+        // A held resource is still on the calendar: not a deletion.
+        if action.external_occurrence_key.is_some() || held_plan_ids.contains(&plan_id) {
+            continue;
+        }
+        let calendar_location = linked_locations.get(&action.id).cloned();
+        let calendar_deleted = !observed_one_off_plan_ids.contains(&plan_id);
+        let action_unscheduled = report.unschedules(action);
+        if calendar_deleted || action_unscheduled {
+            let kind = if action_unscheduled {
+                SyncLifecycleKind::ActionUnscheduled
+            } else {
+                SyncLifecycleKind::CalendarDeleted
+            };
+            lifecycle.push(SyncLifecycleEntry {
+                action_id: action.id,
+                kind,
+            });
+            plan_unlinks.push(SyncPlanUnlink {
+                action_id: action.id,
+                calendar_location: if action_unscheduled {
+                    calendar_location
+                } else {
+                    None
+                },
+            });
+        }
+    }
+    let unlink_ids = plan_unlinks
+        .iter()
+        .map(|unlink| unlink.action_id)
+        .collect::<HashSet<_>>();
+
+    plan_links.retain(|link| !unlink_ids.contains(&link.action_id));
+    report.lifecycle = lifecycle;
+    report
+        .entries
+        .retain(|entry| !unlink_ids.contains(&entry.action_id));
     let codec_migrations = if report.tally().conflict == 0 {
         let migrations = prepare_codec_migrations(&observation.resources, configured_component)?;
         if !migrations.is_empty() {

@@ -133,6 +133,19 @@ impl SyncEntry {
         ]
     }
 
+    /// Whether the calendar holds a block this merge has not settled in the
+    /// Action's favour: it wins, or the two still conflict.
+    fn calendar_keeps_block(&self) -> bool {
+        [&self.scheduled_at, &self.scheduled_end]
+            .into_iter()
+            .any(|bound| {
+                matches!(
+                    bound,
+                    Reconcile::TakeCalendar(_) | Reconcile::Conflict { .. }
+                )
+            })
+    }
+
     fn is_noop(&self) -> bool {
         self.outcomes()
             .iter()
@@ -267,6 +280,18 @@ impl SyncReport {
             && self.kind_restored.is_empty()
             && self.habit_closures.is_empty()
             && self.warnings.is_empty()
+    }
+
+    /// Whether `action`, linked to an observed one-off Plan, has no schedule
+    /// and so has no Plan either (process.md, Plans). Ask after conflicts are
+    /// resolved: while the calendar still holds a block the Action never
+    /// agreed to drop, the Plan stays.
+    pub fn unschedules(&self, action: &Action) -> bool {
+        action.planned.is_none()
+            && !self
+                .entries
+                .iter()
+                .any(|entry| entry.action_id == action.id && entry.calendar_keeps_block())
     }
 
     /// Apply `choice` to the conflicts it covers. A scoped choice must select
@@ -500,20 +525,20 @@ pub fn plan_one_off_sync(
                     None,
                 ),
             };
+        let (scheduled_at, scheduled_end) = reconcile_block(
+            (
+                planned_start(action.planned.as_ref()),
+                planned_end(action.planned.as_ref()),
+            ),
+            (scheduled_bases.get(&action.id), end_bases.get(&action.id)),
+            (resource.plan.dtstart, resource.schedule_end),
+        );
         let entry = SyncEntry {
             action_id: action.id,
             uid,
             name: action.name.clone(),
-            scheduled_at: reconcile(
-                &planned_start(action.planned.as_ref()),
-                scheduled_bases.get(&action.id),
-                Some(&resource.plan.dtstart),
-            ),
-            scheduled_end: reconcile(
-                &planned_end(action.planned.as_ref()),
-                end_bases.get(&action.id),
-                Some(&resource.schedule_end),
-            ),
+            scheduled_at,
+            scheduled_end,
             state,
             title,
             description,
@@ -526,6 +551,50 @@ pub fn plan_one_off_sync(
         }
     }
     Ok(report)
+}
+
+/// Merge a planned block. Its start and end reconcile independently while both
+/// sides have one. An Action without `@` has dropped the block as a whole, so
+/// there the pair merges as one value: a change to either bound on the calendar
+/// is a conflict over all of it.
+fn reconcile_block(
+    action: (Time, Time),
+    base: (Option<&Time>, Option<&Time>),
+    calendar: (Time, Time),
+) -> (Reconcile<Time>, Reconcile<Time>) {
+    if action.0.is_some() {
+        return (
+            reconcile(&action.0, base.0, Some(&calendar.0)),
+            reconcile(&action.1, base.1, Some(&calendar.1)),
+        );
+    }
+    let base = base.0.copied().zip(base.1.copied());
+    match reconcile(&action, base.as_ref(), Some(&calendar)) {
+        Reconcile::NoOp => (Reconcile::NoOp, Reconcile::NoOp),
+        Reconcile::TakeAction((start, end)) => {
+            (Reconcile::TakeAction(start), Reconcile::TakeAction(end))
+        }
+        Reconcile::TakeCalendar((start, end)) => {
+            (Reconcile::TakeCalendar(start), Reconcile::TakeCalendar(end))
+        }
+        Reconcile::Converged((start, end)) => {
+            (Reconcile::Converged(start), Reconcile::Converged(end))
+        }
+        Reconcile::Conflict { action, calendar } => (
+            conflict_unless_equal(action.0, calendar.0),
+            conflict_unless_equal(action.1, calendar.1),
+        ),
+    }
+}
+
+/// One bound of a conflicting block. A bound both sides already share has
+/// nothing to ask, and records no base: the block as a whole is not agreed.
+fn conflict_unless_equal(action: Time, calendar: Time) -> Reconcile<Time> {
+    if action == calendar {
+        Reconcile::NoOp
+    } else {
+        Reconcile::Conflict { action, calendar }
+    }
 }
 
 /// A one-off event's name and description used to be the Action's alone, so an

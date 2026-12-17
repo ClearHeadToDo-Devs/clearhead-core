@@ -63,8 +63,9 @@ drives a run; Core decides each step:
    open, and its bases are cleared, so reopening it publishes it again.
 3. **Link one-offs.** Each one-off `.ics` either matches the Action linked to
    it or is a new event: it gets a new Action UUID and is imported into its
-   charter (`SyncImport`). A linked Action whose event vanished, or whose `@`
-   was removed, unlinks.
+   charter (`SyncImport`). A linked Action whose event vanished unlinks here;
+   one whose `@` was removed unlinks after step 4, because the merge decides
+   whether the calendar agreed to that.
 4. **Plan.** `plan_one_off_sync` and `HabitSeriesInput::plan` give each field a
    `Reconcile` outcome (below), collected in one `SyncReport`. `--conflict`
    choices resolve conflicts here.
@@ -160,6 +161,12 @@ sides last agreed on, kept in `sync/plans.json` per native UUID and field:
 
 `stamp_agreed` advances a base only on an agreed outcome, so a conflict keeps
 asking. One field's conflict does not block another field's safe change.
+The `@` block's start and end merge separately while both sides have one. An
+Action without `@` has dropped the whole block, so there the pair merges as one
+value (`reconcile_block`): the event is removed only when the calendar still
+holds the block both sides last agreed on. With no base, or a block the calendar
+moved or resized since, the two conflict and the event stays until someone
+chooses a side.
 An occurrence with no override is compared against its base, not against the
 series: series edits never reach existing occurrences (`process.md` § Habits).
 A local edit to such an occurrence creates its override.
