@@ -109,19 +109,25 @@ pub fn parse_ics(content: &str, logical_path: &Path) -> Result<Vec<ICSPlan>, Wor
         })
         .collect();
 
-    let mut plans: Vec<_> = events
+    let mut plans = Vec::new();
+    for event in events
         .iter()
         .copied()
         .filter(|event| event.property_value("RECURRENCE-ID").is_none())
-        .filter_map(|event| component_to_plan(event, logical_path, PlanComponentKind::VEvent))
-        .collect();
+    {
+        plans.extend(component_to_plan(
+            event,
+            logical_path,
+            PlanComponentKind::VEvent,
+        )?);
+    }
 
     for todo in todos
         .iter()
         .copied()
         .filter(|todo| todo.property_value("RECURRENCE-ID").is_none())
     {
-        let Some(mut ics_plan) = component_to_plan(todo, logical_path, PlanComponentKind::VTodo)
+        let Some(mut ics_plan) = component_to_plan(todo, logical_path, PlanComponentKind::VTodo)?
         else {
             continue;
         };
@@ -197,17 +203,26 @@ pub(super) fn validate_plan_component_identities(
 }
 
 /// Build an [`ICSPlan`] from a Plan component's shared fields.
-/// Returns `None` if required Plan identity, label, or DTSTART is missing.
+/// Returns `None` if required Plan identity, label, or DTSTART is missing, and
+/// an error if DTSTART or DTEND is present but cannot be read.
 fn component_to_plan<T: Component>(
     component: &T,
     path: &Path,
     component_kind: PlanComponentKind,
-) -> Option<ICSPlan> {
-    let uid = component.get_uid()?;
-    let summary = component.get_summary()?;
+) -> Result<Option<ICSPlan>, WorkspaceError> {
+    let (Some(uid), Some(summary)) = (component.get_uid(), component.get_summary()) else {
+        return Ok(None);
+    };
+    for key in ["DTSTART", "DTEND"] {
+        read_bound(component, key).map_err(|reason| {
+            WorkspaceError::Parse(format!("{}: Plan {uid}: {reason}", path.display()))
+        })?;
+    }
 
     let plan_id = plan_id_from_ics_uid(uid);
-    let dtstart = parse_dtstart(component)?;
+    let Some(dtstart) = parse_dtstart(component) else {
+        return Ok(None);
+    };
     let recurrence = component
         .property_value("RRULE")
         .and_then(Recurrence::from_rrule_str);
@@ -218,7 +233,7 @@ fn component_to_plan<T: Component>(
         .unwrap_or((None, None));
 
     let schedule_end = scheduled_end(component);
-    Some(ICSPlan {
+    Ok(Some(ICSPlan {
         path: path.to_path_buf(),
         planned: written_block(component, schedule_end),
         schedule_end,
@@ -234,7 +249,7 @@ fn component_to_plan<T: Component>(
             template_name,
             ..Default::default()
         },
-    })
+    }))
 }
 
 /// Parse directives and description body from a Plan component DESCRIPTION.
@@ -295,7 +310,7 @@ fn written_block<T: Component>(component: &T, end: Option<DateTime<Local>>) -> O
             Precision::Second
         },
     };
-    let start = match component.get_start()? {
+    let start = match start_value(component)? {
         DatePerhapsTime::Date(date) => Bound {
             local: date.and_time(chrono::NaiveTime::MIN),
             offset: None,
@@ -319,16 +334,60 @@ fn written_block<T: Component>(component: &T, end: Option<DateTime<Local>>) -> O
 }
 
 fn parse_dtstart<T: Component>(component: &T) -> Option<DateTime<Local>> {
-    date_perhaps_time_to_local(component.get_start()?)
+    date_perhaps_time_to_local(start_value(component)?)
+}
+
+/// RFC 5545 3.3.5 forbids a TZID on a UTC time (`Z`). A TZID that itself
+/// names UTC agrees with the `Z`, so such a time reads as UTC; any other TZID
+/// contradicts it and the value cannot be read.
+pub(super) fn tzid_names_utc(tzid: &str) -> bool {
+    tzid.eq_ignore_ascii_case("UTC") || tzid.eq_ignore_ascii_case("Etc/UTC")
+}
+
+/// A DTSTART or DTEND as written, or why it cannot be read. A bound that is
+/// present but unreadable is an error, never "no bound": read as absent, it
+/// would unschedule or reshape the Action it mirrors.
+fn read_bound<T: Component>(component: &T, key: &str) -> Result<Option<DatePerhapsTime>, String> {
+    let Some(property) = component.properties().get(key) else {
+        return Ok(None);
+    };
+    let value = property.value();
+    let tzid = property.params().get("TZID").map(|param| param.value());
+    if let (Some(wall), Some(tzid)) = (value.strip_suffix('Z'), tzid) {
+        if !tzid_names_utc(tzid) {
+            return Err(format!(
+                "{key} '{value}' is a UTC time with TZID={tzid}, which contradicts it (RFC 5545 3.3.5)"
+            ));
+        }
+        let utc = NaiveDateTime::parse_from_str(wall, "%Y%m%dT%H%M%S")
+            .map_err(|_| format!("{key} '{value}' is not a date-time"))?;
+        return Ok(Some(CalendarDateTime::Utc(utc.and_utc()).into()));
+    }
+    let parsed = DatePerhapsTime::from_property(property)
+        .ok_or_else(|| format!("{key} '{value}' is not a date or date-time"))?;
+    if date_perhaps_time_to_local(parsed.clone()).is_none() {
+        return Err(format!(
+            "{key} '{value}' names a time zone ClearHead cannot resolve"
+        ));
+    }
+    Ok(Some(parsed))
+}
+
+fn start_value<T: Component>(component: &T) -> Option<DatePerhapsTime> {
+    read_bound(component, "DTSTART").ok().flatten()
+}
+
+fn end_value<T: Component>(component: &T) -> Option<DatePerhapsTime> {
+    read_bound(component, "DTEND").ok().flatten()
 }
 
 /// The planned block's end (Decision 51): `DTEND`, or `DTSTART` plus
 /// `DURATION`. A VTODO's `DUE` is a deadline, not a block end, and is not read.
 pub(crate) fn scheduled_end<T: Component>(component: &T) -> Option<DateTime<Local>> {
-    if let Some(end) = component.get_end() {
+    if let Some(end) = end_value(component) {
         return date_perhaps_time_to_local(end);
     }
-    let start = component.get_start().and_then(date_perhaps_time_to_local)?;
+    let start = start_value(component).and_then(date_perhaps_time_to_local)?;
     let duration = iso8601::duration(component.property_value("DURATION")?).ok()?;
     Some(start + chrono::Duration::from_std(duration.into()).ok()?)
 }
@@ -737,7 +796,7 @@ fn event_as_todo(source: &Event) -> Todo {
     let mut target = Todo::new();
     copy_component(source, &mut target, &["DTEND"]);
     if source.properties().contains_key("DTEND") {
-        let start = source.get_start().and_then(date_perhaps_time_to_local);
+        let start = start_value(source).and_then(date_perhaps_time_to_local);
         set_todo_end(&mut target, start, scheduled_end(source));
     }
     target

@@ -4,6 +4,7 @@ use chrono::{FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use chrono_tz::Tz;
 use icalendar::{Calendar, CalendarComponent, Component, Property};
 
+use super::ics::tzid_names_utc;
 use crate::domain::habit_slots::series_offset;
 use crate::domain::time::{Bound, Precision};
 
@@ -39,11 +40,12 @@ pub(super) fn read_bound(calendar: &Calendar, property: &Property) -> Result<Bou
     }
     let utc = value.ends_with('Z');
     let wall = value.strip_suffix('Z').unwrap_or(value);
-    if wall.len() != 15 || (utc && tzid.is_some()) {
+    if wall.len() != 15 || (utc && tzid.is_some_and(|tzid| !tzid_names_utc(tzid))) {
         return Err(invalid());
     }
     let local = NaiveDateTime::parse_from_str(wall, "%Y%m%dT%H%M%S").map_err(|_| invalid())?;
     let offset = match tzid {
+        Some(_) if utc => FixedOffset::east_opt(0),
         Some(tzid) => Some(read_tzid(calendar, tzid, local)?),
         None if utc => FixedOffset::east_opt(0),
         None => None,
@@ -144,6 +146,20 @@ mod tests {
                 utc.parse::<chrono::DateTime<Utc>>().unwrap()
             );
         }
+    }
+
+    #[test]
+    fn a_utc_time_reads_as_utc_only_when_its_tzid_names_utc() {
+        let calendar = Calendar::new();
+        let mut agreeing = Property::new("DTSTART", "20261223T080000Z");
+        agreeing.add_parameter("TZID", "UTC");
+        let slot = read_bound(&calendar, &agreeing).unwrap();
+        assert_eq!(slot.offset, FixedOffset::east_opt(0));
+        assert_eq!(slot.at_in(&Utc).to_rfc3339(), "2026-12-23T08:00:00+00:00");
+
+        let mut contradicting = Property::new("DTSTART", "20261223T080000Z");
+        contradicting.add_parameter("TZID", "America/New_York");
+        assert!(read_bound(&calendar, &contradicting).is_err());
     }
 
     #[test]

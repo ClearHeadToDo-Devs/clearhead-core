@@ -7,6 +7,33 @@ alternatives rejected, and the trade-off accepted.
 
 ---
 
+## Decision 10: A Calendar Time ClearHead Cannot Read Is Refused, Not Dropped
+
+Decided by Darrion on 2026-12-17, after a phone calendar app moved an event
+and wrote `DTSTART;TZID=UTC:20261223T080000Z`. RFC 5545 3.3.5 forbids a
+TZID on a UTC time, `icalendar` read the start as absent, and sync cleared
+the Action's date. "if the default is utc... we just need to watch out for it".
+
+- **A UTC time whose TZID names UTC reads as UTC.** `TZID=UTC` (or
+  `Etc/UTC`) and the `Z` agree, so nothing is guessed. sabre/vobject, the
+  parser behind Nextcloud and Baïkal, does the same.
+- **Any other TZID on a UTC time is refused.** The two parts contradict each
+  other; ClearHead does not pick one.
+- **A DTSTART or DTEND that is present but unreadable is a parse error**, as
+  is one naming a zone ClearHead cannot resolve. Sync stops with the file, the
+  UID and the reason, and changes nothing; doctor reports the file. It never
+  reads as "no start", which unschedules the Action, or "no end".
+
+**Alternatives rejected:** reading every `Z` time as UTC whatever its TZID
+(guesses when the parts disagree); special handling for the app that wrote it
+(the rule follows the spec's own two parts, not a client).
+
+**Trade-off:** one unreadable resource stops the whole sync until it is fixed
+on the calendar side. Holding just that resource and syncing the rest is a
+later step.
+
+---
+
 ## Decision 9: Calendar Writes Keep Meaning, Not Bytes
 
 Decided by Darrion on 2026-11-28. When sync edits a calendar resource it may
