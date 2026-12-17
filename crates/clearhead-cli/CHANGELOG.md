@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## 0.11.0 - 2026-12-17
+
+Ships Core 0.11.0 and specification v0.13.0; grammar v0.14.0 stays pinned. `doctor` tells you when calendar sync needs you to decide.
+
+### Added
+
+- `doctor` warns about each conflict or unanswered kind change the last `sync calendar` on this machine left undecided, with both values and the commands that decide it (`calendar-conflict`, `calendar-kind-change`). The warning goes once the two sides agree. `--fix` never chooses a side. A machine that does not sync the calendar reports nothing.
+- `calendar-not-compared` warns when `doctor` cannot compare what was left undecided.
+
+### Changed
+
+- `sync calendar` records what it leaves undecided in `sync/plans.json`. Earlier versions read the file and ignore the list. `doctor` sees an existing conflict after the next sync with this version.
+
 ## 0.10.2 - 2026-12-17
 
 Ships Core 0.10.2; specification v0.12.0 and grammar v0.14.0 stay pinned.
