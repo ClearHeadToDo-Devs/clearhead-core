@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## 0.10.2 - 2026-12-17
+
+Ships Core 0.10.2; specification v0.12.0 and grammar v0.14.0 stay pinned.
+
+### Fixed
+
+- `sync calendar` no longer deletes an event over a schedule conflict. An Action without `@` whose event holds a block the two sides never agreed on, or one the calendar moved or resized since `@` was cleared, stays a conflict (exit 2) on every sync until you choose a side. Clearing `@` still removes an event the calendar has not changed.
+
 ## 0.10.1 - 2026-12-17
 
 Ships Core 0.10.1; specification v0.12.0 and grammar v0.14.0 stay pinned.

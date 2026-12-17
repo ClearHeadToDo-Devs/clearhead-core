@@ -4,6 +4,18 @@ All notable changes to clearhead-core will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.2] - 2026-12-17
+
+Included in the ClearHead 0.10.2 binary release. Declares specification v0.12.0 and uses registry tree-sitter-actions `=0.14.0`.
+
+### Added
+
+- `SyncReport::unschedules` says whether an Action without `@` gives up its Plan, from the merge outcome.
+
+### Fixed
+
+- `plan_one_off_sync` merges the block of an Action without `@` as one value, so a bound the calendar changed, or a missing base, is a conflict over the whole block.
+
 ## [0.10.1] - 2026-12-17
 
 Included in the ClearHead 0.10.1 binary release. Declares specification v0.12.0 and uses registry tree-sitter-actions `=0.14.0`.
