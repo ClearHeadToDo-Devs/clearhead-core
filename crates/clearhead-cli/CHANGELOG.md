@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## 0.10.1 - 2026-12-17
+
+Ships Core 0.10.1; specification v0.12.0 and grammar v0.14.0 stay pinned.
+
+### Fixed
+
+- `sync calendar` no longer clears an Action's date when a calendar app writes a start it cannot read. A UTC time also labelled `TZID=UTC` (RFC 5545 forbids the label, but the two agree) now moves the Action; a UTC time with any other TZID, or an unreadable DTSTART or DTEND, stops sync with the file, UID and reason, and changes nothing.
+- Dependencies updated to their latest compatible versions.
+
 ## 0.10.0 - 2026-12-16
 
 Ships Core 0.10.0 and specification v0.12.0; grammar v0.14.0 stays pinned. A charter's calendar collection is named by its id, so renaming a charter never moves its calendar, closing 0.9.0's known gap.

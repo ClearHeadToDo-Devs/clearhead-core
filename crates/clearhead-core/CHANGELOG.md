@@ -4,6 +4,15 @@ All notable changes to clearhead-core will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-12-17
+
+Included in the ClearHead 0.10.1 binary release. Declares specification v0.12.0 and uses registry tree-sitter-actions `=0.14.0`.
+
+### Fixed
+
+- `parse_ics` returns an error for a Plan whose DTSTART or DTEND is present but unreadable, including a UTC time with a TZID that is not UTC and a zone it cannot resolve, instead of skipping the component; a UTC time whose TZID names UTC reads as UTC (Decision 10).
+- An escaped comma in CATEGORIES still separates contexts with icalendar 0.17.17.
+
 ## [0.10.0] - 2026-12-16
 
 Included in the ClearHead 0.10.0 binary release. Declares specification v0.12.0 and uses registry tree-sitter-actions `=0.14.0`.
