@@ -188,10 +188,12 @@ For a real service, adapt these templates rather than copying the throwaway cred
 
 1. Set the filesystem `path` to the resolved live workspace's `plans/`, and `status_path` to a persistent,
    private directory belonging to the service account. Keep it out of the plans vdir and back it up with the pair.
-2. Set an explicit collection list of your charters' ids (`ls plans/`), and `metadata = ["displayname"]` on
-   the pair so `vdirsyncer metasync clearhead` gives each remote calendar its charter's name. Without it the
-   server names each calendar by its id. Begin with one collection; do not discover and import unrelated
-   calendars by default.
+2. Set `collections = ["from a"]`, so the pair syncs exactly the collections ClearHead created under
+   `plans/` and never pulls a calendar made only on the server down as a charter (platform Decision 75);
+   events added to a ClearHead calendar from a phone still sync. An explicit list of charter ids (`ls plans/`)
+   also works, for example to begin with one collection. Set `metadata = ["displayname"]` on the pair so
+   `vdirsyncer metasync clearhead` gives each remote calendar its charter's name; without it the server names
+   each calendar by its id.
 3. Replace the CalDAV URL with your actual account's HTTPS URL and use real credentials. Replace the test
    `password` line with a secret-manager lookup, for example `password.fetch = ["command", "pass", "radicale/USERNAME"]`.
    Initialize that entry with `pass insert radicale/USERNAME` before discovery. Do not keep both password settings.
@@ -211,7 +213,12 @@ Discover collections and inspect the proposed mapping:
 vdirsyncer discover clearhead
 ```
 
-The local charter directories and remote CalDAV collections should correspond. Resolve naming surprises before the first synchronization. Discovery records the current collection set; when ClearHead later creates a Plan resource in a new charter directory, run discovery again and explicitly approve the matching remote collection. Collection creation is intentionally not automated by the timer.
+The local charter directories and remote CalDAV collections should correspond. Resolve naming surprises before the first synchronization. Discovery records the current collection set; when ClearHead later creates a Plan resource in a new charter directory, run discovery again and explicitly approve the matching remote collection. Collection creation is an operator step, never part of the timer (Decision 75).
+
+A calendar that discovery creates carries the server's default name (Radicale reports its path, `user/<id>`), so
+the first `vdirsyncer metasync` stops on a `displayname` conflict. Set that calendar's name once on the server
+to the charter's alias (any CalDAV client, or a `PROPPATCH` of `DAV:displayname`); then metasync agrees and keeps
+it current.
 
 ## Seed a fresh remote
 
