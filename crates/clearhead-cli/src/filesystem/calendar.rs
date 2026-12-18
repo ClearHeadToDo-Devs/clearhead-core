@@ -72,6 +72,8 @@ pub struct CalendarSyncOptions {
     pub force_delete: bool,
     /// Answers to kind-change proposals.
     pub answers: clearhead_core::workspace::calendar::kind_change::KindAnswers,
+    /// Choices for single conflicts, applied in order after `conflict`.
+    pub conflicts: Vec<SyncConflictChoice>,
 }
 
 struct PreparedCalendarSync {
@@ -488,6 +490,9 @@ fn prepare_calendar_sync(
         }
     }
     let mut report = report.resolve_conflicts(conflict)?;
+    for choice in &options.conflicts {
+        report = report.resolve_conflicts(Some(choice))?;
+    }
     let mut plan_unlinks = Vec::new();
     let mut lifecycle = Vec::new();
     for action in linked_model.all_actions() {

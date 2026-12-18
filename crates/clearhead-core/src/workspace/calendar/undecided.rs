@@ -47,6 +47,9 @@ pub struct Disagreement {
     pub field: &'static str,
     pub here: Value,
     pub calendar: Value,
+    /// Both values as one line of text, for a person.
+    #[serde(skip)]
+    pub shown: String,
 }
 
 /// One answer, named as the CLI names it, and the argv that gives it.
@@ -68,10 +71,22 @@ impl Choice {
     }
 }
 
-/// A conflicting field: its line in the message, and its data.
-type Shown = (String, Disagreement);
-
 impl SyncReport {
+    /// Each Action or Habit this sync leaves in conflict, as a decision.
+    pub fn conflict_decisions(&self) -> Vec<CalendarDecision> {
+        let one_offs = self
+            .entries
+            .iter()
+            .filter(|entry| conflicts(entry))
+            .map(|entry| conflict(entry.action_id, &entry.name, one_off_fields(entry)));
+        let series = self
+            .habit_series
+            .iter()
+            .filter(|entry| series_conflicts(entry))
+            .map(|entry| conflict(entry.target_id(), &entry.name, series_fields(entry)));
+        one_offs.chain(series).collect()
+    }
+
     /// The Actions and Habits this sync leaves for a person to decide.
     pub fn undecided(&self) -> BTreeSet<Uuid> {
         let one_offs = self.entries.iter().filter(|e| conflicts(e));
@@ -106,43 +121,44 @@ pub fn undecided_findings(
             )];
         }
     };
-    let conflict = |id: Uuid, name: &str, fields: Vec<Shown>| {
-        let (lines, fields): (Vec<String>, Vec<Disagreement>) = fields.into_iter().unzip();
-        let mut finding = Finding::warning(
-            "calendar-conflict",
-            source_file(charters, id),
-            format!(
-                "'{name}' and its calendar event disagree; sync leaves both as they are until you choose\n{}\nkeep the values here: clearhead sync calendar --conflict action --action '#{id}'\ntake the calendar's: clearhead sync calendar --conflict calendar --action '#{id}'",
-                lines.join("\n")
-            ),
-        );
-        finding.decision = Some(CalendarDecision {
-            id,
-            name: name.to_string(),
-            fields,
-            choices: vec![
-                Choice::new("action", &["--conflict", "action", "--action"], id),
-                Choice::new("calendar", &["--conflict", "calendar", "--action"], id),
-            ],
-        });
-        finding
-    };
-    let one_offs = report
-        .entries
-        .iter()
-        .filter(|entry| conflicts(entry) && undecided.items.contains(&entry.action_id))
-        .map(|entry| conflict(entry.action_id, &entry.name, one_off_fields(entry)));
-    let series = report
-        .habit_series
-        .iter()
-        .filter(|entry| series_conflicts(entry) && undecided.items.contains(&entry.target_id()))
-        .map(|entry| conflict(entry.target_id(), &entry.name, series_fields(entry)));
+    let conflicts = report
+        .conflict_decisions()
+        .into_iter()
+        .filter(|decision| undecided.items.contains(&decision.id))
+        .map(|decision| conflict_finding(decision, charters));
     let kind_changes = report
         .kind_changes
         .iter()
         .filter(|change| undecided.items.contains(&change.id))
         .map(|change| kind_change(change, charters));
-    one_offs.chain(series).chain(kind_changes).collect()
+    conflicts.chain(kind_changes).collect()
+}
+
+fn conflict(id: Uuid, name: &str, fields: Vec<Disagreement>) -> CalendarDecision {
+    CalendarDecision {
+        id,
+        name: name.to_string(),
+        fields,
+        choices: vec![
+            Choice::new("action", &["--conflict", "action", "--action"], id),
+            Choice::new("calendar", &["--conflict", "calendar", "--action"], id),
+        ],
+    }
+}
+
+fn conflict_finding(decision: CalendarDecision, charters: &[MarkdownCharter]) -> Finding {
+    let CalendarDecision { id, name, .. } = &decision;
+    let lines: Vec<&str> = decision.fields.iter().map(|f| f.shown.as_str()).collect();
+    let mut finding = Finding::warning(
+        "calendar-conflict",
+        source_file(charters, *id),
+        format!(
+            "'{name}' and its calendar event disagree; sync leaves both as they are until you choose\n{}\nkeep the values here: clearhead sync calendar --conflict action --action '#{id}'\ntake the calendar's: clearhead sync calendar --conflict calendar --action '#{id}'",
+            lines.join("\n")
+        ),
+    );
+    finding.decision = Some(decision);
+    finding
 }
 
 fn kind_change(change: &KindChange, charters: &[MarkdownCharter]) -> Finding {
@@ -171,6 +187,7 @@ fn kind_change(change: &KindChange, charters: &[MarkdownCharter]) -> Finding {
             field: "kind",
             here: json!(here),
             calendar: json!(calendar),
+            shown: format!("kind: {here} here, {calendar} on the calendar"),
         }],
         choices: vec![
             Choice::new("accept", &["--accept"], *id),
@@ -207,7 +224,7 @@ fn source_file(charters: &[MarkdownCharter], id: Uuid) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("<unknown>"))
 }
 
-fn one_off_fields(entry: &SyncEntry) -> Vec<Shown> {
+fn one_off_fields(entry: &SyncEntry) -> Vec<Disagreement> {
     [
         field("start", &entry.scheduled_at, time),
         field("end", &entry.scheduled_end, time),
@@ -224,7 +241,7 @@ fn one_off_fields(entry: &SyncEntry) -> Vec<Shown> {
     .collect()
 }
 
-fn series_fields(entry: &HabitSeriesEntry) -> Vec<Shown> {
+fn series_fields(entry: &HabitSeriesEntry) -> Vec<Disagreement> {
     [
         field("name", &entry.title, text),
         field("recurrence", &entry.recurrence, |rule| format!("R:{rule}")),
@@ -242,21 +259,20 @@ fn field<T: Serialize>(
     name: &'static str,
     outcome: &Reconcile<T>,
     show: impl Fn(&T) -> String,
-) -> Option<Shown> {
+) -> Option<Disagreement> {
     let Reconcile::Conflict { action, calendar } = outcome else {
         return None;
     };
-    let line = format!(
-        "{name}: {} here, {} on the calendar",
-        show(action),
-        show(calendar)
-    );
-    let data = Disagreement {
+    Some(Disagreement {
         field: name,
         here: json!(action),
         calendar: json!(calendar),
-    };
-    Some((line, data))
+        shown: format!(
+            "{name}: {} here, {} on the calendar",
+            show(action),
+            show(calendar)
+        ),
+    })
 }
 
 fn or_none<T>(value: &Option<T>, show: impl Fn(&T) -> String) -> String {

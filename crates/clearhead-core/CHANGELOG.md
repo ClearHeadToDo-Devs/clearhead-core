@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Added
 
 - `Finding::decision` and `workspace::calendar::undecided::CalendarDecision` (with `Disagreement` and `Choice`): what a person can choose on a calendar finding, as data. `Finding` gains a public field, so code that builds one by hand must set it.
+- `SyncReport::conflict_decisions`: each conflict a sync leaves, as a `CalendarDecision`. `Disagreement::shown` carries both values as one line of text (not serialized); code that builds a `Disagreement` by hand must set it.
 
 ## [0.11.0] - 2026-12-17
 

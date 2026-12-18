@@ -109,7 +109,8 @@ pub fn sync_calendar(
     let mut options = options;
 
     // In a terminal, ask for each proposal no flag answered (Decision 56,
-    // amended 2026-12-14); otherwise they are deferred and listed.
+    // amended 2026-12-14), then for each conflict no flag settled
+    // (=conflict-choices); otherwise both are deferred and listed.
     if !dry_run && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         let preview = clearhead_cli::filesystem::preview_calendar_sync_with_options(
             &ctx.data_dir,
@@ -122,6 +123,12 @@ pub fn sync_calendar(
             &mut std::io::stdout(),
             &preview.report.kind_changes,
             &mut options.answers,
+        )?;
+        super::conflict_prompt::ask(
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+            &preview.report.conflict_decisions(),
+            &mut options.conflicts,
         )?;
     }
 

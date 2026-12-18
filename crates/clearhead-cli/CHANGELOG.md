@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Added
 
 - `doctor --json` gives each `calendar-conflict` and `calendar-kind-change` finding a `decision`: the item, each field that differs with its value here and on the calendar, and each choice with the command that makes it, so a client can offer the choice without reading the message.
+- In a terminal, `sync calendar` shows each conflict no flag settled, with both values, and asks: keep here, take the calendar's, or defer. One run can settle each conflict its own way. A blank line or the end of input defers; off a terminal it never asks.
 
 ## 0.11.0 - 2026-12-17
 

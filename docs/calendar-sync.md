@@ -68,7 +68,7 @@ drives a run; Core decides each step:
    whether the calendar agreed to that.
 4. **Plan.** `plan_one_off_sync` and `HabitSeriesInput::plan` give each field a
    `Reconcile` outcome (below), collected in one `SyncReport`. `--conflict`
-   choices resolve conflicts here.
+   choices, then the terminal prompt's, resolve conflicts here.
 5. **Prepare.** `prepare_sync` (reconcile.rs) turns the report into one
    `EffectBatch`: text edits, `.ics` writes, sidecar and store updates. Habit
    work goes through `HabitSeriesInput::prepare`.
@@ -174,6 +174,16 @@ A local edit to such an occurrence creates its override.
 Calendar-editable fields: name, description, the `@` block, recurrence and
 exceptions. State, priority, contexts, hierarchy, dependencies and `:`
 windows stay local (`ics_schedule_spec.md` § Field authority).
+
+A person settles a conflict with `--conflict action|calendar`, for every
+conflict or for one with `--action <ref>`. In a terminal and without
+`--dry-run`, after the kind-change questions, `sync calendar` shows each
+conflict still open, from `SyncReport::conflict_decisions` (the data doctor
+reports), and asks keep here, take the calendar's, or defer
+(`cli/conflict_prompt.rs`). Each answer becomes a choice scoped to that item in
+`CalendarSyncOptions::conflicts`, applied after `--conflict`. A blank line or
+the end of input defers. Off a terminal nothing asks, so a timer or script
+never stops to wait for an answer.
 
 ## Where state lives
 

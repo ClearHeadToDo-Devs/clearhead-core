@@ -1,5 +1,6 @@
 pub mod action;
 pub mod charter;
+mod conflict_prompt;
 pub mod debug;
 pub mod doctor;
 pub mod export;
@@ -1013,6 +1014,7 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
                         revert: revert.clone(),
                         accept_all: *accept_all,
                     },
+                    conflicts: Vec::new(),
                 },
             ),
         },
