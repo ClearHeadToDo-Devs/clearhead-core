@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## Unreleased
+
+### Added
+
+- `doctor --json` gives each `calendar-conflict` and `calendar-kind-change` finding a `decision`: the item, each field that differs with its value here and on the calendar, and each choice with the command that makes it, so a client can offer the choice without reading the message.
+
 ## 0.11.0 - 2026-12-17
 
 Ships Core 0.11.0 and specification v0.13.0; grammar v0.14.0 stays pinned. `doctor` tells you when calendar sync needs you to decide.

@@ -7,6 +7,7 @@
 //! eventually, `doctor` (cross-file coherence checks). See Decision 34.
 
 use crate::workspace::actions::SourceRange;
+use crate::workspace::calendar::undecided::CalendarDecision;
 use crate::workspace::resource::MountId;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -40,6 +41,9 @@ pub struct Finding {
     /// Original zero-based parser range for source-backed findings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<SourceRange>,
+    /// What a person can choose here, as data a client can act on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<CalendarDecision>,
 }
 
 impl Finding {
@@ -60,6 +64,7 @@ impl Finding {
             path: path.into(),
             message: message.into(),
             range: None,
+            decision: None,
         }
     }
 
@@ -91,6 +96,7 @@ impl Finding {
             path: path.into(),
             message: message.into(),
             range: None,
+            decision: None,
         }
     }
 

@@ -20,6 +20,39 @@ fn sync(env: &TestEnv, args: &[&str]) -> assert_cmd::assert::Assert {
     env.command().args(["sync", "calendar"]).args(args).assert()
 }
 
+fn doctor_json(env: &TestEnv) -> serde_json::Value {
+    let output = env.command().args(["doctor", "--json"]).output().unwrap();
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// The decision on the one finding with `code`.
+fn decision(report: &serde_json::Value, code: &str) -> serde_json::Value {
+    let findings = report["findings"].as_array().unwrap();
+    let matching: Vec<_> = findings.iter().filter(|f| f["code"] == code).collect();
+    assert_eq!(matching.len(), 1, "{report:#}");
+    matching[0]["decision"].clone()
+}
+
+/// The choice named `name`, run as its command says.
+fn run_choice(env: &TestEnv, decision: &serde_json::Value, name: &str) {
+    let choices = decision["choices"].as_array().unwrap();
+    let choice = choices.iter().find(|c| c["choice"] == name).unwrap();
+    let command: Vec<&str> = choice["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part.as_str().unwrap())
+        .collect();
+    assert_eq!(command[0], "clearhead");
+    env.command().args(&command[1..]).assert().success();
+}
+
+fn at(value: &serde_json::Value) -> DateTime<Local> {
+    DateTime::parse_from_rfc3339(value.as_str().unwrap())
+        .unwrap()
+        .into()
+}
+
 fn doctor(env: &TestEnv) -> String {
     let output = env.command().arg("doctor").output().unwrap();
     assert!(output.stderr.is_empty(), "{output:?}");
@@ -289,4 +322,127 @@ fn an_unreadable_sync_record_is_reported_without_a_count() {
         ],
     );
     assert!(!report.contains("0 item"), "{report}");
+}
+
+/// A client decides from data, never by reading the message (Decision 60).
+#[test]
+fn a_conflict_comes_as_data_a_client_can_act_on() {
+    for side in ["action", "calendar"] {
+        let (env, _) = conflicted("vevent");
+
+        let decision = decision(&doctor_json(&env), "calendar-conflict");
+
+        assert_eq!(decision["id"], ACTION);
+        assert_eq!(decision["name"], "Buy soap");
+        let fields = decision["fields"].as_array().unwrap();
+        let start = fields.iter().find(|f| f["field"] == "start").unwrap();
+        assert_eq!(
+            at(&start["here"]),
+            at(&serde_json::json!("2037-01-07T09:00:00Z"))
+        );
+        assert_eq!(
+            at(&start["calendar"]),
+            at(&serde_json::json!("2037-01-06T09:00:00Z"))
+        );
+        let choices: Vec<_> = decision["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["choice"].clone())
+            .collect();
+        assert_eq!(choices, ["action", "calendar"]);
+
+        run_choice(&env, &decision, side);
+
+        assert!(!reports_undecided(&doctor(&env)), "{side}");
+    }
+}
+
+#[test]
+fn values_keep_their_types_and_none_is_null() {
+    let (env, event) = agreed_action("vevent");
+    write_action(&env, "");
+    calendar_moves(&event);
+    sync(&env, &[]).code(2);
+
+    let decision = decision(&doctor_json(&env), "calendar-conflict");
+
+    let fields = decision["fields"].as_array().unwrap();
+    let start = fields.iter().find(|f| f["field"] == "start").unwrap();
+    assert!(start["here"].is_null(), "{decision:#}");
+    assert_eq!(
+        at(&start["calendar"]),
+        at(&serde_json::json!("2037-01-06T09:00:00Z"))
+    );
+}
+
+#[test]
+fn a_habit_series_conflict_comes_as_data() {
+    let env = TestEnv::new();
+    env.declare_root();
+    let habit = |body: &str| {
+        format!("[ ] Review ${body}$ @2026-11-09T09:00 R:FREQ=DAILY;COUNT=3 #{HABIT}\n")
+    };
+    env.write_actions("next.habits.actions", &habit("Base"));
+    sync(&env, &[]).success();
+    env.write_actions("next.habits.actions", &habit("Local"));
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{HABIT}.ics"));
+    let series = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        series.replace("DESCRIPTION:Base", "DESCRIPTION:Phone"),
+    )
+    .unwrap();
+    sync(&env, &[]).code(2);
+
+    let decision = decision(&doctor_json(&env), "calendar-conflict");
+
+    assert_eq!(decision["id"], HABIT);
+    assert_eq!(
+        decision["fields"],
+        serde_json::json!([{"field": "description", "here": "Local", "calendar": "Phone"}])
+    );
+    run_choice(&env, &decision, "calendar");
+    assert!(!reports_undecided(&doctor(&env)));
+    assert!(
+        fs::read_to_string(env.data_dir.join("charters/next.habits.actions"))
+            .unwrap()
+            .contains("Phone")
+    );
+}
+
+#[test]
+fn a_kind_change_comes_as_data_with_its_answers() {
+    let (env, event) = agreed_action("vevent");
+    let one_off = fs::read_to_string(&event).unwrap();
+    fs::write(
+        &event,
+        one_off.replacen(
+            "\r\nSUMMARY:",
+            "\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:",
+            1,
+        ),
+    )
+    .unwrap();
+    sync(&env, &[]).code(2);
+
+    let decision = decision(&doctor_json(&env), "calendar-kind-change");
+
+    assert_eq!(decision["id"], ACTION);
+    assert_eq!(
+        decision["fields"],
+        serde_json::json!([{"field": "kind", "here": "one-off", "calendar": "recurring"}])
+    );
+    run_choice(&env, &decision, "revert");
+    assert!(!reports_undecided(&doctor(&env)));
+}
+
+#[test]
+fn a_finding_with_nothing_to_choose_has_no_decision() {
+    let (env, _) = conflicted("vevent");
+    fs::remove_dir_all(env.data_dir.join("plans")).unwrap();
+
+    let decision = decision(&doctor_json(&env), "calendar-not-compared");
+
+    assert!(decision.is_null(), "{decision:#}");
 }

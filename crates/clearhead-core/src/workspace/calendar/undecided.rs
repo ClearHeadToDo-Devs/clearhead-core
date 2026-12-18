@@ -10,10 +10,12 @@ use std::fmt::Display;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Local};
+use serde::Serialize;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::habit_series::{HabitSeriesEntry, SeriesBlock, SeriesExceptions};
-use super::kind_change::KindChange;
+use super::kind_change::{KindChange, KindDirection};
 use super::reconcile::{OutcomeKind, Reconcile, SyncEntry, SyncReport};
 use crate::workspace::MarkdownCharter;
 use crate::workspace::store::Finding;
@@ -27,6 +29,47 @@ pub struct CalendarUndecided {
     /// The read-only sync plan, or why the host could not make one.
     pub comparison: Result<SyncReport, String>,
 }
+
+/// One item a person must decide, as data: what differs and the commands
+/// that settle it. A client chooses from this, never from the message.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CalendarDecision {
+    /// The Action or Habit.
+    pub id: Uuid,
+    pub name: String,
+    pub fields: Vec<Disagreement>,
+    pub choices: Vec<Choice>,
+}
+
+/// One field's value here and on the calendar; `null` is no value.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Disagreement {
+    pub field: &'static str,
+    pub here: Value,
+    pub calendar: Value,
+}
+
+/// One answer, named as the CLI names it, and the argv that gives it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Choice {
+    pub choice: &'static str,
+    pub command: Vec<String>,
+}
+
+impl Choice {
+    fn new(choice: &'static str, flags: &[&str], id: Uuid) -> Self {
+        let command = ["clearhead", "sync", "calendar"]
+            .iter()
+            .chain(flags)
+            .map(|part| part.to_string())
+            .chain([format!("#{id}")])
+            .collect();
+        Self { choice, command }
+    }
+}
+
+/// A conflicting field: its line in the message, and its data.
+type Shown = (String, Disagreement);
 
 impl SyncReport {
     /// The Actions and Habits this sync leaves for a person to decide.
@@ -63,15 +106,26 @@ pub fn undecided_findings(
             )];
         }
     };
-    let conflict = |id: Uuid, name: &str, fields: Vec<String>| {
-        Finding::warning(
+    let conflict = |id: Uuid, name: &str, fields: Vec<Shown>| {
+        let (lines, fields): (Vec<String>, Vec<Disagreement>) = fields.into_iter().unzip();
+        let mut finding = Finding::warning(
             "calendar-conflict",
             source_file(charters, id),
             format!(
                 "'{name}' and its calendar event disagree; sync leaves both as they are until you choose\n{}\nkeep the values here: clearhead sync calendar --conflict action --action '#{id}'\ntake the calendar's: clearhead sync calendar --conflict calendar --action '#{id}'",
-                fields.join("\n")
+                lines.join("\n")
             ),
-        )
+        );
+        finding.decision = Some(CalendarDecision {
+            id,
+            name: name.to_string(),
+            fields,
+            choices: vec![
+                Choice::new("action", &["--conflict", "action", "--action"], id),
+                Choice::new("calendar", &["--conflict", "calendar", "--action"], id),
+            ],
+        });
+        finding
     };
     let one_offs = report
         .entries
@@ -99,13 +153,31 @@ fn kind_change(change: &KindChange, charters: &[MarkdownCharter]) -> Finding {
         block,
         ..
     } = change;
-    Finding::warning(
+    let mut finding = Finding::warning(
         "calendar-kind-change",
         source_file(charters, *id),
         format!(
             "the calendar made '{name}' {direction}, now {block}; nothing changes until you answer\nsee its effects: clearhead sync calendar --dry-run\naccept it: clearhead sync calendar --accept '#{id}'\nrestore the event: clearhead sync calendar --revert '#{id}'"
         ),
-    )
+    );
+    let (here, calendar) = match direction {
+        KindDirection::OneOffToRecurring => ("one-off", "recurring"),
+        KindDirection::RecurringToOneOff => ("recurring", "one-off"),
+    };
+    finding.decision = Some(CalendarDecision {
+        id: *id,
+        name: name.clone(),
+        fields: vec![Disagreement {
+            field: "kind",
+            here: json!(here),
+            calendar: json!(calendar),
+        }],
+        choices: vec![
+            Choice::new("accept", &["--accept"], *id),
+            Choice::new("revert", &["--revert"], *id),
+        ],
+    });
+    finding
 }
 
 fn conflicts(entry: &SyncEntry) -> bool {
@@ -135,7 +207,7 @@ fn source_file(charters: &[MarkdownCharter], id: Uuid) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("<unknown>"))
 }
 
-fn one_off_fields(entry: &SyncEntry) -> Vec<String> {
+fn one_off_fields(entry: &SyncEntry) -> Vec<Shown> {
     [
         field("start", &entry.scheduled_at, time),
         field("end", &entry.scheduled_end, time),
@@ -152,7 +224,7 @@ fn one_off_fields(entry: &SyncEntry) -> Vec<String> {
     .collect()
 }
 
-fn series_fields(entry: &HabitSeriesEntry) -> Vec<String> {
+fn series_fields(entry: &HabitSeriesEntry) -> Vec<Shown> {
     [
         field("name", &entry.title, text),
         field("recurrence", &entry.recurrence, |rule| format!("R:{rule}")),
@@ -166,15 +238,25 @@ fn series_fields(entry: &HabitSeriesEntry) -> Vec<String> {
 }
 
 /// A conflicting field with both values; nothing for any other outcome.
-fn field<T>(name: &str, outcome: &Reconcile<T>, show: impl Fn(&T) -> String) -> Option<String> {
+fn field<T: Serialize>(
+    name: &'static str,
+    outcome: &Reconcile<T>,
+    show: impl Fn(&T) -> String,
+) -> Option<Shown> {
     let Reconcile::Conflict { action, calendar } = outcome else {
         return None;
     };
-    Some(format!(
+    let line = format!(
         "{name}: {} here, {} on the calendar",
         show(action),
         show(calendar)
-    ))
+    );
+    let data = Disagreement {
+        field: name,
+        here: json!(action),
+        calendar: json!(calendar),
+    };
+    Some((line, data))
 }
 
 fn or_none<T>(value: &Option<T>, show: impl Fn(&T) -> String) -> String {

@@ -375,6 +375,8 @@ Two independent conflict layers exist:
 clearhead doctor --json | jq -r '.findings[] | select(.code | startswith("calendar-")) | .message'
 ```
 
+Each of these findings also carries a `decision`: the fields that differ, with both values, and each choice with the argv that makes it (Core's `docs/calendar-sync.md`). A script or client can offer those choices; it should not pick one for you.
+
 Resolve the layer reporting the conflict. Do not delete synchronization state or choose a blanket winner merely to make the next timer run green.
 
 Useful diagnostics:

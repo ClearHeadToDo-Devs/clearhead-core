@@ -197,6 +197,28 @@ undecided, with both values and the commands that decide it
 are local (platform Decision 76), so on a machine that does not sync every edit
 waiting for the next sync would look like a conflict.
 
+`calendar-conflict` and `calendar-kind-change` findings also carry a `decision`
+in `doctor --json`, so a client decides from data, never from the message
+(platform Decision 60):
+
+```json
+"decision": {
+  "id": "<uuid of the Action or Habit>",
+  "name": "Buy soap",
+  "fields": [{ "field": "priority", "here": 3, "calendar": 1 }],
+  "choices": [
+    { "choice": "action", "command": ["clearhead", "sync", "calendar", "--conflict", "action", "--action", "#<uuid>"] },
+    { "choice": "calendar", "command": ["clearhead", "sync", "calendar", "--conflict", "calendar", "--action", "#<uuid>"] }
+  ]
+}
+```
+
+A value keeps its type (times in RFC 3339, `null` for none, a Habit's block as
+`{planned, frame}`), and a kind change is the field `kind` with the choices
+`accept` and `revert`. Each `command` is an argv, run without a shell. Only
+conflicting fields are listed, without their merge base. The rest of doctor's
+JSON has no schema yet.
+
 ## Writing `.ics`
 
 Core Decision 9: a write keeps meaning, not bytes. A write parses the resource
