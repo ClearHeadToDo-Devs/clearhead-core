@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- A Habit time pulled from the calendar on the minute is written to the minute (`@2026-12-12T12:00`), as one-off times already were, not with `:00` seconds. Text already written with seconds changes on the next pull of that time.
 - A phone move that names no occurrence of its Habit's series (a date past its last one, or one an EXDATE removes) is no longer saved to wait forever: `sync calendar` leaves it on the calendar and warns about it on every run. A waiting move saved by an earlier version that names no occurrence, such as one keyed in another time frame, is dropped with a warning.
 - A phone that moves one occurrence of a Habit written without a zone, and names that occurrence with a zone, now moves that occurrence: the time is read in this machine's zone (platform Decision 77). The move used to wait forever, unmatched.
 - A calendar app that adds an end equal to an event's start no longer changes the Action or Habit: `sync calendar` reads it as no end, as RFC 5545 does. It used to rewrite `@2026-11-29T12:00` as `@2026-11-29T12:00:00/2026-11-29T12:00:00`.

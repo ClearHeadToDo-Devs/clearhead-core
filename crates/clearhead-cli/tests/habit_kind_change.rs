@@ -346,7 +346,7 @@ fn accepting_a_future_one_off_made_recurring_creates_its_first_occurrence_at_onc
     let occurrence = action(&env, &first.to_string());
     assert_eq!(
         occurrence.planned.unwrap().to_string(),
-        "2030-01-08T09:00:00Z/2030-01-08T10:00:00Z"
+        "2030-01-08T09:00Z/2030-01-08T10:00Z"
     );
     assert_eq!(action(&env, WAITING).depends_on(), vec![first]);
     assert_doctor_finds_no_error(&env);

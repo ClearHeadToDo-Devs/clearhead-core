@@ -116,19 +116,19 @@ fn calendar_block_edits_keep_date_floating_utc_offset_and_iana_frames() {
             "2026-11-09T09:00/2026-11-09T10:00",
             "DTSTART:20261109T090000",
             "DTEND:20261109T100000",
-            "2026-11-12T09:00:00/2026-11-12T10:00:00",
+            "2026-11-12T09:00/2026-11-12T10:00",
         ),
         (
             "2026-11-09T09:00Z/2026-11-09T10:00Z",
             "DTSTART:20261109T090000Z",
             "DTEND:20261109T100000Z",
-            "2026-11-12T09:00:00Z/2026-11-12T10:00:00Z",
+            "2026-11-12T09:00Z/2026-11-12T10:00Z",
         ),
         (
             "2026-11-09T09:00+05:30/2026-11-09T10:00+05:30",
             "DTSTART;TZID=ClearHead-UTC+0530:20261109T090000",
             "DTEND;TZID=ClearHead-UTC+0530:20261109T100000",
-            "2026-11-12T09:00:00+05:30/2026-11-12T10:00:00+05:30",
+            "2026-11-12T09:00+05:30/2026-11-12T10:00+05:30",
         ),
     ] {
         let (env, path, original) = series_fixture(native, "$Keep body$");
@@ -163,7 +163,7 @@ fn calendar_block_edits_keep_date_floating_utc_offset_and_iana_frames() {
         fs::read_to_string(&text_path).unwrap(),
         original.replace(
             "2026-11-09T09:00",
-            "2026-11-12T09:00:00-08:00/2026-11-12T10:00:00-08:00"
+            "2026-11-12T09:00-08:00/2026-11-12T10:00-08:00"
         )
     );
     let facts: serde_json::Value = serde_json::from_str(
@@ -282,7 +282,7 @@ fn a_description_conflict_does_not_block_safe_block_and_exception_edits() {
         fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
         original
             .replace("$Base$", "$Local$")
-            .replace("2026-11-09T09:00", "2026-11-10T11:00:00")
+            .replace("2026-11-09T09:00", "2026-11-10T11:00")
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), peer);
     env.command()
@@ -323,7 +323,7 @@ fn description_addition_and_block_end_removal_converge_without_reformatting_othe
     env.command().args(["sync", "calendar"]).assert().success();
     let native = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
     assert!(native.contains("$template: phone\nBody$"), "{native}");
-    assert!(native.contains("@2026-11-09T09:00:00 R:"), "{native}");
+    assert!(native.contains("@2026-11-09T09:00 R:"), "{native}");
     assert!(native.ends_with(original.split_once(" :").unwrap().1));
     assert_eq!(fs::read_to_string(&path).unwrap(), peer);
     assert_series_stable(&env);
@@ -762,7 +762,7 @@ fn a_moved_occurrence_keeps_its_original_slot_and_native_uuid_in_every_text_fram
             "RECURRENCE-ID:20261110T090000",
             "DTSTART:20261120T110000",
             "DTEND:20261120T120000",
-            "2026-11-20T11:00:00/2026-11-20T12:00:00",
+            "2026-11-20T11:00/2026-11-20T12:00",
         ),
         (
             "2026-11-09T09:00+00:00/2026-11-09T10:00+00:00",
@@ -770,7 +770,7 @@ fn a_moved_occurrence_keeps_its_original_slot_and_native_uuid_in_every_text_fram
             "RECURRENCE-ID:20261110T090000Z",
             "DTSTART:20261120T110000Z",
             "DTEND:20261120T120000Z",
-            "2026-11-20T11:00:00Z/2026-11-20T12:00:00Z",
+            "2026-11-20T11:00Z/2026-11-20T12:00Z",
         ),
     ] {
         let (env, path, definition) = series_fixture(block, "$Original body$");
@@ -886,7 +886,7 @@ fn a_zoned_future_override_is_retained_byte_for_byte_and_repeat_sync_is_idle() {
     assert_eq!(changed.name, "Future rename");
     assert_eq!(
         changed.planned.unwrap().to_string(),
-        "2026-11-20T11:00:00+05:30/2026-11-20T12:00:00+05:30"
+        "2026-11-20T11:00+05:30/2026-11-20T12:00+05:30"
     );
 }
 
@@ -1243,7 +1243,7 @@ fn an_iana_series_generates_occurrences_and_an_occurrence_rename_keeps_its_zone_
     let key = "U:2026-11-01T17:00:00Z";
     assert_eq!(
         native_occurrence(&env, key).planned.unwrap().to_string(),
-        "2026-11-01T09:00:00-08:00/2026-11-01T10:00:00-08:00"
+        "2026-11-01T09:00-08:00/2026-11-01T10:00-08:00"
     );
     update_occurrence(&env, key, &["--name", "Local rename"]);
     env.command().args(["sync", "calendar"]).assert().success();
@@ -1276,7 +1276,7 @@ fn a_date_the_phone_adds_to_a_series_becomes_an_occurrence() {
             .planned
             .unwrap()
             .to_string(),
-        "2026-11-05T09:00:00-08:00/2026-11-05T10:00:00-08:00"
+        "2026-11-05T09:00-08:00/2026-11-05T10:00-08:00"
     );
     assert_series_stable(&env);
 }
@@ -1317,7 +1317,7 @@ fn a_recurring_event_made_on_the_phone_becomes_a_habit_that_generates_its_slots(
     // The calendar is left as the phone wrote it.
     assert_eq!(fs::read_to_string(&path).unwrap(), PHONE_SERIES);
     let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
-    assert!(habits.starts_with("[ ] Stretch $Ten minutes, slowly$ @2026-10-30T09:00:00-07:00/2026-10-30T10:00:00-07:00 R:FREQ=DAILY;COUNT=5 #"), "{habits}");
+    assert!(habits.starts_with("[ ] Stretch $Ten minutes, slowly$ @2026-10-30T09:00-07:00/2026-10-30T10:00-07:00 R:FREQ=DAILY;COUNT=5 #"), "{habits}");
     let sidecar = fs::read_to_string(env.data_dir.join("charters/.next.json")).unwrap();
     assert!(
         sidecar.contains("\"uid\": \"phone-series@example\""),
@@ -1335,14 +1335,14 @@ fn a_recurring_event_made_on_the_phone_becomes_a_habit_that_generates_its_slots(
     assert_eq!(moved.name, "Stretch long");
     assert_eq!(
         moved.planned.unwrap().to_string(),
-        "2026-11-02T11:00:00-08:00/2026-11-02T12:00:00-08:00"
+        "2026-11-02T11:00-08:00/2026-11-02T12:00-08:00"
     );
     assert_eq!(
         occurrence_at(&env, "U:2026-11-03T17:00:00Z")
             .planned
             .unwrap()
             .to_string(),
-        "2026-11-03T09:00:00-08:00/2026-11-03T10:00:00-08:00"
+        "2026-11-03T09:00-08:00/2026-11-03T10:00-08:00"
     );
     assert_series_stable(&env);
 }

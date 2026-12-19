@@ -149,8 +149,7 @@ fn a_phone_move_in_the_host_zone_lands_as_an_unzoned_time() {
 
     let occurrences = fs::read_to_string(env.data_dir.join("charters/next.actions")).unwrap();
     assert!(
-        occurrences.contains("@2026-11-10T09:00/2026-11-10T09:30 ")
-            || occurrences.contains("@2026-11-10T09:00:00/2026-11-10T09:30:00 "),
+        occurrences.contains("@2026-11-10T09:00/2026-11-10T09:30 "),
         "{occurrences}"
     );
     assert_stable(&env, Some(LA));
@@ -175,9 +174,7 @@ fn a_series_made_on_the_phone_in_the_host_zone_becomes_an_unzoned_habit() {
 
     let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
     assert!(
-        habits.contains("Standup @2026-11-09T09:00/2026-11-09T09:15 R:FREQ=DAILY;COUNT=3 ")
-            || habits
-                .contains("Standup @2026-11-09T09:00:00/2026-11-09T09:15:00 R:FREQ=DAILY;COUNT=3 "),
+        habits.contains("Standup @2026-11-09T09:00/2026-11-09T09:15 R:FREQ=DAILY;COUNT=3 "),
         "{habits}"
     );
     run(&env, Some(LA), &["apply", "habits"]);

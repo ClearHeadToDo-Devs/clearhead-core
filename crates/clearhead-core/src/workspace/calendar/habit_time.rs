@@ -1,6 +1,6 @@
 //! Wall-time decoding shared by Habit series and occurrence reconciliation.
 
-use chrono::{Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use chrono_tz::Tz;
 use icalendar::{Calendar, CalendarComponent, Component, Property};
 
@@ -50,10 +50,17 @@ pub(super) fn read_bound(calendar: &Calendar, property: &Property) -> Result<Bou
         None if utc => FixedOffset::east_opt(0),
         None => None,
     };
+    // A time on the minute is written to the minute, as the one-off reader
+    // writes it (`ics.rs`): `12:00`, not `12:00:00`.
+    let precision = if local.second() == 0 {
+        Precision::Minute
+    } else {
+        Precision::Second
+    };
     Ok(Bound {
         local,
         offset,
-        precision: Precision::Second,
+        precision,
     })
 }
 
