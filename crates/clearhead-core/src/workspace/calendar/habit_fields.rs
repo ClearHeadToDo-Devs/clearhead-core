@@ -116,6 +116,16 @@ impl SeriesBlock {
                 return Err("DTEND must use the same time frame as DTSTART".into());
             }
         }
+        // RFC 5545 3.6.1: a DATE-TIME DTSTART without DTEND ends at its start,
+        // so an end equal to the start is no end.
+        let planned = Planned {
+            end: planned.end.filter(|end| {
+                planned.start.precision == Precision::Day
+                    || end.local != planned.start.local
+                    || end.offset != planned.start.offset
+            }),
+            ..planned
+        };
         Ok(Self { planned, frame })
     }
 

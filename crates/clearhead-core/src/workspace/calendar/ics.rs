@@ -377,8 +377,14 @@ fn start_value<T: Component>(component: &T) -> Option<DatePerhapsTime> {
     read_bound(component, "DTSTART").ok().flatten()
 }
 
+/// The DTEND as written, unless it equals a DATE-TIME DTSTART: RFC 5545
+/// 3.6.1 ends an event without DTEND at its start, so the two say the same.
 fn end_value<T: Component>(component: &T) -> Option<DatePerhapsTime> {
-    read_bound(component, "DTEND").ok().flatten()
+    let end = read_bound(component, "DTEND").ok().flatten()?;
+    let start = start_value(component);
+    let zero_length = matches!(start, Some(DatePerhapsTime::DateTime(_)))
+        && start.and_then(date_perhaps_time_to_local) == date_perhaps_time_to_local(end.clone());
+    (!zero_length).then_some(end)
 }
 
 /// The planned block's end (Decision 51): `DTEND`, or `DTSTART` plus
@@ -1306,6 +1312,16 @@ mod tests {
         .unwrap();
         assert!(back.contains("DTSTART;TZID=America/New_York:20260420T100000"));
         assert!(back.contains("DURATION:PT1H"));
+    }
+
+    #[test]
+    fn an_end_equal_to_the_start_is_no_end() {
+        // RFC 5545 3.6.1: an event with a DATE-TIME DTSTART and no DTEND ends
+        // at its start, so a DTEND equal to DTSTART says the same thing.
+        let source = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:01951111-0000-7000-8000-0000000000a1\r\nSUMMARY:Call\r\nDTSTART:20370105T090000\r\nDTEND:20370105T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let plan = &parse_ics(source, Path::new("call.ics")).unwrap()[0];
+        assert_eq!(plan.schedule_end, None);
+        assert_eq!(plan.planned.as_ref().and_then(|planned| planned.end), None);
     }
 
     #[test]

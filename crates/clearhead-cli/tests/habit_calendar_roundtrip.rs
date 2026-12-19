@@ -1635,3 +1635,28 @@ fn habits_applied_before_the_first_sync_still_sync() {
     );
     assert_series_stable(&env);
 }
+
+#[test]
+fn a_calendar_end_equal_to_the_start_leaves_the_habit_unchanged() {
+    // RFC 5545 3.6.1: a DATE-TIME DTSTART without DTEND ends at its start, so a
+    // calendar adding DTEND equal to DTSTART has not changed the block.
+    let (env, path, original) = series_fixture("2026-11-09T12:00", "$note$");
+    let peer = fs::read_to_string(&path).unwrap();
+    let start = peer
+        .lines()
+        .find(|line| line.starts_with("DTSTART"))
+        .unwrap()
+        .to_owned();
+    let end = start.replacen("DTSTART", "DTEND", 1);
+    fs::write(
+        &path,
+        peer.replacen(&format!("{start}\r\n"), &format!("{start}\r\n{end}\r\n"), 1),
+    )
+    .unwrap();
+
+    env.command().args(["sync", "calendar"]).assert().success();
+
+    let text_path = env.data_dir.join("charters/next.habits.actions");
+    assert_eq!(fs::read_to_string(&text_path).unwrap(), original);
+    assert_series_stable(&env);
+}

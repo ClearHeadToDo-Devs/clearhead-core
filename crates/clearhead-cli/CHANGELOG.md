@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## Unreleased
+
+### Fixed
+
+- A calendar app that adds an end equal to an event's start no longer changes the Action or Habit: `sync calendar` reads it as no end, as RFC 5545 does. It used to rewrite `@2026-11-29T12:00` as `@2026-11-29T12:00:00/2026-11-29T12:00:00`.
+
 ## 0.12.0 - 2026-12-18
 
 Ships Core 0.12.0; specification v0.13.0 and grammar v0.14.0 stay pinned. Calendar conflicts can be decided from a terminal prompt or from `doctor --json`.
