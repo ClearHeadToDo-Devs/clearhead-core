@@ -161,6 +161,79 @@ pub(super) fn define_iana_zone(
     Ok(())
 }
 
+/// Relabel every time the calendar holds in `from` as the same wall time in
+/// `to`, define `to`, and drop zones no time names any more: when the host's
+/// zone changes, a time sync wrote keeps its wall time (platform Decision 77).
+pub(super) fn rezone(calendar: &mut Calendar, from: &str, to: &str) -> Result<(), String> {
+    let in_from = |p: &Property| p.params().get("TZID").is_some_and(|t| t.value() == from);
+    let mut first: Option<NaiveDateTime> = None;
+    let mut relabel = |p: &Property| {
+        if let Ok(wall) = NaiveDateTime::parse_from_str(p.value(), "%Y%m%dT%H%M%S") {
+            first = Some(first.map_or(wall, |first| first.min(wall)));
+        }
+        let mut p = p.clone();
+        p.add_parameter("TZID", to);
+        p
+    };
+    for component in &mut calendar.components {
+        let CalendarComponent::Event(event) = component else {
+            continue;
+        };
+        let single: Vec<Property> = event
+            .properties()
+            .values()
+            .filter(|p| in_from(p))
+            .map(&mut relabel)
+            .collect();
+        for property in single {
+            event.append_property(property);
+        }
+        let multi: Vec<(String, Vec<Property>)> = event
+            .multi_properties()
+            .iter()
+            .filter(|(_, properties)| properties.iter().any(in_from))
+            .map(|(key, properties)| {
+                let properties = properties
+                    .iter()
+                    .map(|p| if in_from(p) { relabel(p) } else { p.clone() })
+                    .collect();
+                (key.clone(), properties)
+            })
+            .collect();
+        for (key, properties) in multi {
+            event.remove_multi_property(&key);
+            for property in properties {
+                event.append_multi_property(property);
+            }
+        }
+    }
+    if let Some(first) = first {
+        define_iana_zone(calendar, to, first)?;
+    }
+    prune_zones(calendar);
+    Ok(())
+}
+
+/// Drop the VTIMEZONEs no time in the calendar names.
+pub(super) fn prune_zones(calendar: &mut Calendar) {
+    let named: std::collections::BTreeSet<String> = calendar
+        .components
+        .iter()
+        .filter_map(|component| match component {
+            CalendarComponent::Event(event) => Some((event.properties(), event.multi_properties())),
+            CalendarComponent::Todo(todo) => Some((todo.properties(), todo.multi_properties())),
+            _ => None,
+        })
+        .flat_map(|(single, multi)| single.values().chain(multi.values().flatten()))
+        .filter_map(|p| p.params().get("TZID").map(|t| t.value().to_owned()))
+        .collect();
+    calendar.components.retain(|component| {
+        !matches!(component, CalendarComponent::Other(zone)
+            if zone.component_kind() == "VTIMEZONE"
+                && zone.property_value("TZID").is_some_and(|tzid| !named.contains(tzid)))
+    });
+}
+
 /// Whether a series frame names an IANA zone, which needs a VTIMEZONE. The
 /// frames `DATE`, `floating` and `UTC` (written `Z`) need none.
 pub(super) fn iana_frame(frame: &str) -> bool {

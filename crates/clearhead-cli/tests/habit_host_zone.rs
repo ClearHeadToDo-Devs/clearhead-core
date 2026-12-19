@@ -209,3 +209,110 @@ fn a_series_made_on_the_phone_in_the_host_zone_becomes_an_unzoned_habit() {
     assert_eq!(occurrence_ids(&env).len(), 3);
     assert_stable(&env, Some(LA));
 }
+
+/// A host's zone change: a move across zones, and a rename of the same zone.
+const CHANGES: [(&str, &str); 2] = [(LA, "America/New_York"), ("US/Pacific", LA)];
+
+fn assert_only_zone(resource: &str, from: &str, to: &str) {
+    assert!(
+        resource.contains(&format!("BEGIN:VTIMEZONE\r\nTZID:{to}\r\n")),
+        "{resource}"
+    );
+    assert!(!resource.contains(&format!("TZID={from}:")), "{resource}");
+    assert!(
+        !resource.contains(&format!("TZID:{from}\r\n")),
+        "{resource}"
+    );
+}
+
+#[test]
+fn a_series_keeps_its_wall_time_when_the_host_zone_changes() {
+    for (from, to) in CHANGES {
+        let env = TestEnv::new();
+        let (path, text) = habit(&env);
+        run(&env, Some(from), &["sync", "calendar"]);
+
+        let output = run(&env, Some(to), &["sync", "calendar"]);
+
+        assert!(output.contains(", 0 conflict."), "{from} to {to}: {output}");
+        let resource = fs::read_to_string(&path).unwrap();
+        assert!(
+            resource.contains(&format!("DTSTART;TZID={to}:20261109T120000\r\n")),
+            "{resource}"
+        );
+        assert_only_zone(&resource, from, to);
+        assert_eq!(
+            fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+            text
+        );
+        assert_stable(&env, Some(to));
+    }
+}
+
+#[test]
+fn a_moved_occurrence_keeps_its_wall_time_when_the_host_zone_changes() {
+    for (from, to) in CHANGES {
+        let env = TestEnv::new();
+        let (path, _) = habit(&env);
+        run(&env, Some(from), &["sync", "calendar"]);
+        run(&env, Some(from), &["apply", "habits"]);
+        let occurrences = env.data_dir.join("charters/next.actions");
+        let text = fs::read_to_string(&occurrences).unwrap();
+        fs::write(
+            &occurrences,
+            text.replace("@2026-11-10T12:00 ", "@2026-11-10T09:00/2026-11-10T09:30 "),
+        )
+        .unwrap();
+        run(&env, Some(from), &["sync", "calendar"]);
+
+        let output = run(&env, Some(to), &["sync", "calendar"]);
+
+        assert!(output.contains(", 0 conflict."), "{from} to {to}: {output}");
+        let moved = fs::read_to_string(&occurrences).unwrap();
+        assert!(
+            moved.contains("@2026-11-10T09:00/2026-11-10T09:30 "),
+            "{from} to {to}: {moved}"
+        );
+        let resource = fs::read_to_string(&path).unwrap();
+        assert!(
+            resource.contains(&format!("DTSTART;TZID={to}:20261110T090000\r\n")),
+            "{resource}"
+        );
+        assert_only_zone(&resource, from, to);
+        assert_stable(&env, Some(to));
+    }
+}
+
+#[test]
+fn a_waiting_move_keeps_its_occurrence_when_the_host_zone_changes() {
+    for (from, to) in CHANGES {
+        let env = TestEnv::new();
+        let (path, _) = habit(&env);
+        run(&env, Some(from), &["sync", "calendar"]);
+        let source = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            source.replace(
+                "END:VCALENDAR",
+                &format!(
+                    "BEGIN:VEVENT\r\nUID:{SERIES}\r\nDTSTAMP:20261101T000000Z\r\nRECURRENCE-ID;TZID={from}:20261111T120000\r\nDTSTART;TZID={from}:20261111T090000\r\nDTEND;TZID={from}:20261111T093000\r\nSUMMARY:Review\r\nEND:VEVENT\r\nEND:VCALENDAR"
+                ),
+            ),
+        )
+        .unwrap();
+        run(&env, Some(from), &["sync", "calendar"]);
+
+        let output = run(&env, Some(to), &["sync", "calendar"]);
+
+        assert!(!output.contains("dropped"), "{from} to {to}: {output}");
+        assert!(!output.contains("held"), "{from} to {to}: {output}");
+        run(&env, Some(to), &["apply", "habits"]);
+        let occurrences = fs::read_to_string(env.data_dir.join("charters/next.actions")).unwrap();
+        assert!(
+            occurrences.contains("@2026-11-11T09:00/2026-11-11T09:30 "),
+            "{from} to {to}: {occurrences}"
+        );
+        assert_only_zone(&fs::read_to_string(&path).unwrap(), from, to);
+        assert_stable(&env, Some(to));
+    }
+}

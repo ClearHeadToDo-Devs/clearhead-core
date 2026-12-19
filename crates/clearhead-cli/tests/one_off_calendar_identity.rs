@@ -338,3 +338,25 @@ fn a_phone_one_off_is_taken_in_in_its_written_frame_on_any_machine() {
         }
     }
 }
+
+#[test]
+fn a_one_off_keeps_its_wall_time_when_the_host_zone_changes() {
+    {
+        let (from, to) = ("America/Los_Angeles", "America/New_York");
+        let block = "2027-01-05T12:00/2027-01-05T13:00";
+        let (env, path) = pushed("vevent", from, block);
+
+        sync(&env, to);
+
+        assert!(
+            actions(&env).contains(&format!("@{block} ")),
+            "{from} to {to}: {}",
+            actions(&env)
+        );
+        let event = std::fs::read_to_string(&path).unwrap();
+        assert_unzoned(&event, Some(to), "DTSTART", "20270105T120000");
+        assert_unzoned(&event, Some(to), "DTEND", "20270105T130000");
+        assert!(!event.contains(&format!("TZID:{from}\r\n")), "{event}");
+        assert_idle(&env, to);
+    }
+}

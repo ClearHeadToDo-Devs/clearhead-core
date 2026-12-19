@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::habit_series::{HabitSeriesEntry, HabitSeriesInput};
-use super::habit_time::define_iana_zone;
+use super::habit_time::{define_iana_zone, prune_zones};
 use super::ics::{
     ICSPlan, PlanActionProjection, action_to_vtodo_in, parse_ics, plan_id_from_ics_uid,
     scheduled_end, set_event_end, set_start, set_todo_end,
@@ -1461,6 +1461,8 @@ pub fn render_action_mirror(
                 .map_err(WorkspaceError::Parse)?;
         }
     }
+    // A zone the host wrote before its zone changed names no time any more.
+    prune_zones(&mut calendar);
     Ok(super::ics_write::write(calendar))
 }
 

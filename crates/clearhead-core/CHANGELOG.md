@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- A series sync last wrote in the host's previous zone (the merge base's `habit_block` frame) keeps its wall time when the host's zone changes (platform Decision 77, specification Unreleased): it is read in the host's zone, its master, overrides, `EXDATE`/`RDATE` and waiting overrides are relabelled into it, and the master is pushed. It used to read as a calendar edit in another zone, a conflict on every run, and waiting overrides keyed `F:` were dropped as naming no occurrence. A one-off mirror drops VTIMEZONEs no time names any more. New `habit_time::rezone` and `prune_zones`.
 - A local edit of an occurrence of a Habit without a zone writes its override in the series master's IANA zone (platform Decision 77), as a new override already did; the floating block used to replace it. The merge base keeps the block without a zone, so the next sync is idle.
 
 ## [0.13.0] - 2026-12-19

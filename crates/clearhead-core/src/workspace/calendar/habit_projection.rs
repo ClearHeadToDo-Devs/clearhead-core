@@ -94,6 +94,7 @@ pub fn plan_habit_exports(
         return Ok(exports);
     }
 
+    exports.series.written = super::habit_series::written_zones(store)?;
     let mut observed = HashSet::new();
     for resource in resources {
         let calendar: Calendar = resource.source.parse().map_err(WorkspaceError::Parse)?;
@@ -136,7 +137,14 @@ pub fn plan_habit_exports(
             && event.property_value("RRULE").is_some()
             && let Err(error) = exports
                 .series
-                .observe(habit, charter, resource, &calendar, event, metadata)
+                .observe(
+                    habit,
+                    charter,
+                    resource,
+                    &calendar,
+                    event,
+                    metadata,
+                )
         {
             exports.warnings.push(format!(
                 "Habit UID {uid} held at {}: {error}",

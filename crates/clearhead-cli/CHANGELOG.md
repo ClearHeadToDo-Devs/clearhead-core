@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- Changing this machine's time zone, by renaming it (`US/Pacific` to `America/Los_Angeles`) or moving to another, keeps every Habit's wall time: `sync calendar` rewrites the series and its moved occurrences in the new zone, and waiting phone moves still find their occurrence (platform Decision 77). The series used to conflict on every run, and a waiting move was dropped. One-offs moved across zones keep their time too, and the old zone's definition leaves the calendar file.
 - Moving one occurrence of a Habit without a zone here now writes the move to the calendar in the series' zone, as the series is. It used to go out as a floating time, so devices in other zones showed it at a different moment (platform Decision 77).
 
 ## 0.13.0 - 2026-12-19

@@ -1,6 +1,6 @@
 //! Adapt native Habit masters to the existing per-field calendar merge.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -24,7 +24,7 @@ use crate::workspace::resource::{Effect, ResourceLocation};
 use super::habit_adoption::{HabitAdoption, PlanResourceState, append_lines};
 pub use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::habit_fields::{description, equivalent_descriptions, facts};
-use super::habit_time::{define_iana_zone, fixed_timezone, fixed_tzid};
+use super::habit_time::{define_iana_zone, fixed_timezone, fixed_tzid, iana_frame, rezone};
 use super::ics_write::write;
 use super::kind_change::HabitEnding;
 use super::reconcile::{OutcomeKind, Reconcile, kind, reconcile, reconcile_by, stamp_agreed};
@@ -154,6 +154,9 @@ struct ObservedSeries {
     calendar: PlanResourceState,
     local: SeriesFields,
     peer: SeriesFields<Option<SeriesBlock>>,
+    /// The host's previous zone and its zone now, when sync last wrote this
+    /// series in the previous one.
+    zone_change: Option<(String, String)>,
 }
 
 /// A Habit whose series was deleted on the calendar: the user meant it, so
@@ -188,6 +191,11 @@ pub struct HabitSeriesInput {
     pub(super) warnings: Vec<String>,
     /// The sync host's IANA zone, when it has a name (platform Decision 77).
     pub(super) host_zone: Option<String>,
+    /// While observing one series: the host's previous zone, which sync last
+    /// wrote it in, and the host's zone now.
+    zone_change: Option<(String, String)>,
+    /// The IANA zone sync last wrote each series without a zone in.
+    pub(super) written: HashMap<Uuid, String>,
     /// Immutable text reads obtained by the host for the resolved pulls.
     pub texts: BTreeMap<PathBuf, (ResourceLocation, String)>,
 }
@@ -226,8 +234,42 @@ impl HabitSeriesInput {
         event: &Event,
         metadata: Option<&serde_json::Value>,
     ) -> Result<(), String> {
+        let written = self.written.get(&habit.definition.id).map(String::as_str);
+        // A series sync wrote in the host's previous zone keeps its wall time:
+        // it is read, and written again, in the host's zone (Decision 77).
+        let zone_change = match (written, self.host_zone.as_deref()) {
+            (Some(from), Some(to))
+                if from != to
+                    && event
+                        .properties()
+                        .get("DTSTART")
+                        .and_then(|start| start.params().get("TZID"))
+                        .is_some_and(|tzid| tzid.value() == from) =>
+            {
+                Some((from.to_owned(), to.to_owned()))
+            }
+            _ => None,
+        };
+        let rezoned = zone_change
+            .as_ref()
+            .map(|(from, to)| {
+                let mut calendar = calendar.clone();
+                rezone(&mut calendar, from, to).map(|()| calendar)
+            })
+            .transpose()?;
+        let calendar = rezoned.as_ref().unwrap_or(calendar);
+        let event = match &rezoned {
+            Some(calendar) => calendar
+                .events()
+                .find(|e| {
+                    e.get_uid() == event.get_uid() && e.property_value("RECURRENCE-ID").is_none()
+                })
+                .ok_or("the series has no master event")?,
+            None => event,
+        };
         let mut staged = Self {
             host_zone: self.host_zone.clone(),
+            zone_change,
             ..Self::default()
         };
         staged.observe_master(
@@ -298,6 +340,7 @@ impl HabitSeriesInput {
                 block,
                 exceptions: SeriesExceptions::peer(event)?,
             },
+            zone_change: self.zone_change.clone(),
         });
         Ok(())
     }
@@ -311,7 +354,18 @@ impl HabitSeriesInput {
         metadata: Option<&serde_json::Value>,
     ) -> Result<(), String> {
         let id = habit.definition.id;
-        let previous_pending = pending_overrides(metadata, id)?;
+        let stored = pending_overrides(metadata, id)?;
+        let previous_pending = match &self.zone_change {
+            Some((from, to)) => stored
+                .iter()
+                .map(|(key, source)| {
+                    let mut calendar: Calendar = source.parse()?;
+                    rezone(&mut calendar, from, to)?;
+                    Ok((key.clone(), write(calendar)))
+                })
+                .collect::<Result<BTreeMap<_, _>, String>>()?,
+            None => stored.clone(),
+        };
         // A move can only land on an occurrence of the series: one whose
         // RECURRENCE-ID names none is held and reported (ics_schedule_spec.md).
         // An unreadable schedule is reported where it is read; it holds
@@ -451,9 +505,10 @@ impl HabitSeriesInput {
                     block: Some(peer.block),
                     exceptions: peer.exceptions,
                 },
+                zone_change: self.zone_change.clone(),
             });
         }
-        if pending != previous_pending {
+        if pending != stored {
             self.pending.insert(id, pending);
         }
         Ok(())
@@ -517,7 +572,13 @@ impl HabitSeriesInput {
                     block: peer_block.map_or(Reconcile::NoOp, |block| {
                         // Decision 77: the calendar's floating time is this
                         // host-zone time, so it is written again with the zone.
-                        if series.local.block.is_host_zoned_form_of(block) {
+                        // A series written in the host's previous zone, read at
+                        // its wall time, is written again in the host's zone.
+                        if series.local.block.is_host_zoned_form_of(block)
+                            || series.zone_change.is_some()
+                                && series.slot.is_none()
+                                && series.local.block.equivalent(block)
+                        {
                             return Reconcile::TakeAction(series.local.block.clone());
                         }
                         reconcile_by(
@@ -944,6 +1005,9 @@ fn edit_event(
     entry: &HabitSeriesEntry,
 ) -> Result<String, WorkspaceError> {
     let mut calendar: Calendar = source.parse().map_err(WorkspaceError::Parse)?;
+    if let Some((from, to)) = &series.zone_change {
+        rezone(&mut calendar, from, to).map_err(WorkspaceError::Parse)?;
+    }
     let mut recurrence = series.recurrence_id.clone();
     if recurrence.is_none()
         && let Some(slot) = &series.slot
@@ -1104,6 +1168,23 @@ fn override_block(
         })
         .filter(|zoned| zoned.properties().is_ok());
     Ok(zoned.unwrap_or_else(|| block.clone()))
+}
+
+/// The IANA zone sync last wrote each series without a zone in, from the
+/// merge base (Decision 77).
+pub(super) fn written_zones(
+    store: &PlansSyncStore,
+) -> Result<HashMap<Uuid, String>, WorkspaceError> {
+    let blocks: HashMap<Uuid, SeriesBlock> = store.field_bases(BLOCK)?;
+    Ok(blocks
+        .into_iter()
+        .filter(|(_, block)| {
+            block.planned.start.offset.is_none()
+                && block.planned.start.precision != Precision::Day
+                && iana_frame(&block.frame)
+        })
+        .map(|(id, block)| (id, block.frame))
+        .collect())
 }
 
 /// The recurrence set of the calendar's series master, which a RECURRENCE-ID
