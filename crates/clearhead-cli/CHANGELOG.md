@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
-## Unreleased
+## 0.13.0 - 2026-12-19
+
+Ships Core 0.13.0 and specification v0.14.0; grammar v0.14.0 stays pinned. The sync host owns the time zone: a time without a zone goes to the calendar in this machine's zone, and phone edits made in other zones land where they should.
 
 ### Added
 
