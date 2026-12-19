@@ -191,6 +191,7 @@ mod reconciliation {
                         observed_resources: vec![],
                         store_location: location("sync/plans.json"),
                         store_expected: ExpectedResource::Missing,
+                        host_zone: None,
                     };
                     let (batch, _) = prepare_sync(input, &report).unwrap();
                     let text = batch

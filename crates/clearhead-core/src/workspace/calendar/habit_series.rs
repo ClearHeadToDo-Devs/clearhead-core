@@ -23,7 +23,7 @@ use crate::workspace::resource::{Effect, ResourceLocation};
 use super::habit_adoption::{HabitAdoption, PlanResourceState, append_lines};
 pub use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::habit_fields::{description, equivalent_descriptions, facts};
-use super::habit_time::{fixed_timezone, fixed_tzid, iana_timezone};
+use super::habit_time::{define_iana_zone, fixed_timezone, fixed_tzid};
 use super::ics_write::write;
 use super::kind_change::HabitEnding;
 use super::reconcile::{OutcomeKind, Reconcile, kind, reconcile, reconcile_by, stamp_agreed};
@@ -1055,13 +1055,9 @@ fn add_fixed_zone(calendar: &mut Calendar, block: &SeriesBlock) -> Result<(), Wo
             if zone.component_kind() == "VTIMEZONE"
                 && zone.property_value("TZID") == Some(block.frame.as_str()))
     });
-    if !defined && super::habit_time::iana_frame(&block.frame) {
-        let zone: CalendarComponent = iana_timezone(&block.frame, block.planned.start.local)
-            .map_err(WorkspaceError::Parse)?
-            .parse()
-            .map_err(WorkspaceError::Parse)?;
-        calendar.components.push(zone);
-        return Ok(());
+    if super::habit_time::iana_frame(&block.frame) {
+        return define_iana_zone(calendar, &block.frame, block.planned.start.local)
+            .map_err(WorkspaceError::Parse);
     }
     let Some(offset) = block.planned.start.offset else {
         return Ok(());

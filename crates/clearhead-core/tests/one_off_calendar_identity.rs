@@ -68,6 +68,7 @@ fn an_agreeing_linked_one_off_leaves_its_actions_file_alone() {
             observed_resources: vec![],
             store_location: location("sync/plans.json"),
             store_expected: ExpectedResource::Missing,
+            host_zone: None,
         };
         let (batch, _) = prepare_sync(input, &SyncReport::default()).unwrap();
         for effect in batch.effects() {

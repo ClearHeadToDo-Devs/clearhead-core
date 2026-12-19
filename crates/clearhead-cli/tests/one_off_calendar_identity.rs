@@ -88,13 +88,19 @@ fn user_workspace_one_off_stays_one_action_after_three_calendar_syncs() {
     }
 }
 
-// A one-off's block keeps its written time frame (ics_schedule_spec.md: time
-// frames are preserved): a floating time stays floating, a date stays a date,
-// and an offset names its instant. The machine's zone never enters the event.
+// A one-off's block keeps its written time frame (ics_schedule_spec.md),
+// except that a time without a zone is in the sync host's zone (Decision 77):
+// it is written with the host's TZID and VTIMEZONE, or floating on a host
+// whose zone has no IANA name. A date stays a date, and an offset names its
+// instant.
 
-/// The zones a host may run in: UTC and US Pacific (as a POSIX rule, so no
-/// tzdata is needed).
-const ZONES: [&str; 2] = ["UTC", "PST8PDT,M3.2.0,M11.1.0"];
+/// The zones a host may run in, with the IANA name ClearHead finds for each:
+/// UTC, US Pacific, and US Pacific as a POSIX rule, which has no name.
+const ZONES: [(&str, Option<&str>); 3] = [
+    ("UTC", Some("Etc/UTC")),
+    ("America/Los_Angeles", Some("America/Los_Angeles")),
+    ("PST8PDT,M3.2.0,M11.1.0", None),
+];
 const DENTIST: &str = "01951111-0000-7000-8000-0000000000d1";
 
 fn sync(env: &TestEnv, zone: &str) {
@@ -135,14 +141,53 @@ fn actions(env: &TestEnv) -> String {
     std::fs::read_to_string(env.data_dir.join("charters/next.actions")).unwrap()
 }
 
+/// A time without a zone as the host writes it: in its named zone, which the
+/// resource defines, or floating.
+fn assert_unzoned(resource: &str, name: Option<&str>, property: &str, wall: &str) {
+    match name {
+        Some(name) => {
+            assert!(
+                resource.contains(&format!("{property};TZID={name}:{wall}\r\n")),
+                "{name}: {resource}"
+            );
+            assert!(
+                resource.contains(&format!("BEGIN:VTIMEZONE\r\nTZID:{name}\r\n")),
+                "{name}: {resource}"
+            );
+        }
+        None => {
+            assert!(
+                resource.contains(&format!("{property}:{wall}\r\n")),
+                "{resource}"
+            );
+            assert!(!resource.contains("TZID"), "{resource}");
+        }
+    }
+}
+
 #[test]
-fn a_one_off_is_pushed_in_its_written_frame_on_any_machine() {
-    let cases: [(&str, &[&str]); 5] = [
-        ("2027-01-05T12:00", &["DTSTART:20270105T120000\r\n"]),
-        (
-            "2027-01-05T12:00/2027-01-05T13:00",
-            &["DTSTART:20270105T120000\r\n", "DTEND:20270105T130000\r\n"],
-        ),
+fn an_unzoned_one_off_is_pushed_in_the_host_zone() {
+    for (zone, name) in ZONES {
+        for block in ["2027-01-05T12:00", "2027-01-05T12:00/2027-01-05T13:00"] {
+            let (env, path) = pushed("vevent", zone, block);
+            let event = std::fs::read_to_string(&path).unwrap();
+            assert_unzoned(&event, name, "DTSTART", "20270105T120000");
+            if block.contains('/') {
+                assert_unzoned(&event, name, "DTEND", "20270105T130000");
+            }
+            assert_idle(&env, zone);
+            assert!(
+                actions(&env).contains(&format!("@{block} ")),
+                "{}",
+                actions(&env)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_dated_or_offset_one_off_is_pushed_in_its_written_frame_on_any_machine() {
+    let cases: [(&str, &[&str]); 3] = [
         ("2027-01-05", &["DTSTART;VALUE=DATE:20270105\r\n"]),
         (
             "2027-01-05/2027-01-06",
@@ -153,7 +198,7 @@ fn a_one_off_is_pushed_in_its_written_frame_on_any_machine() {
         ),
         ("2027-01-05T12:00-05:00", &["DTSTART:20270105T170000Z\r\n"]),
     ];
-    for zone in ZONES {
+    for (zone, _) in ZONES {
         for (block, lines) in cases {
             let (env, path) = pushed("vevent", zone, block);
             let event = std::fs::read_to_string(&path).unwrap();
@@ -175,28 +220,25 @@ fn a_one_off_is_pushed_in_its_written_frame_on_any_machine() {
 }
 
 #[test]
-fn a_floating_one_off_is_pushed_floating_as_a_task_on_any_machine() {
-    for zone in ZONES {
+fn an_unzoned_one_off_is_pushed_in_the_host_zone_as_a_task() {
+    for (zone, name) in ZONES {
         let (env, path) = pushed("vtodo", zone, "2027-01-05T12:00/2027-01-05T13:00");
         let task = std::fs::read_to_string(&path).unwrap();
         assert!(task.contains("BEGIN:VTODO"), "{task}");
-        assert!(
-            task.contains("DTSTART:20270105T120000\r\n"),
-            "TZ={zone}: {task}"
-        );
+        assert_unzoned(&task, name, "DTSTART", "20270105T120000");
         assert_idle(&env, zone);
     }
 }
 
 #[test]
-fn a_floating_peer_is_pulled_floating_on_any_machine() {
-    for zone in ZONES {
+fn a_peer_move_of_an_unzoned_one_off_is_pulled_unzoned_on_any_machine() {
+    for (zone, _) in ZONES {
         let (env, path) = pushed("vevent", zone, "2027-01-05T12:00/2027-01-05T13:00");
         let event = std::fs::read_to_string(&path).unwrap();
-        // The phone moves the floating block three hours later.
+        // The phone moves the block three hours later, in its written zone.
         let moved = event
-            .replace("DTSTART:20270105T120000", "DTSTART:20270105T150000")
-            .replace("DTEND:20270105T130000", "DTEND:20270105T160000");
+            .replace("20270105T120000\r\n", "20270105T150000\r\n")
+            .replace("20270105T130000\r\n", "20270105T160000\r\n");
         assert_ne!(moved, event, "TZ={zone}: {event}");
         std::fs::write(&path, moved).unwrap();
         sync(&env, zone);
@@ -210,8 +252,35 @@ fn a_floating_peer_is_pulled_floating_on_any_machine() {
 }
 
 #[test]
+fn a_peer_move_written_in_another_zone_is_pulled_as_host_wall_time() {
+    let zone = "America/Los_Angeles";
+    let (env, path) = pushed("vevent", zone, "2027-01-05T12:00/2027-01-05T13:00");
+    let event = std::fs::read_to_string(&path).unwrap();
+    // A travelling phone writes the move in New York time: 18:00 there is
+    // 15:00 on the host.
+    let moved = event
+        .replace(
+            "DTSTART;TZID=America/Los_Angeles:20270105T120000",
+            "DTSTART;TZID=America/New_York:20270105T180000",
+        )
+        .replace(
+            "DTEND;TZID=America/Los_Angeles:20270105T130000",
+            "DTEND;TZID=America/New_York:20270105T190000",
+        );
+    assert_ne!(moved, event, "{event}");
+    std::fs::write(&path, moved).unwrap();
+    sync(&env, zone);
+    assert!(
+        actions(&env).contains("@2027-01-05T15:00/2027-01-05T16:00 "),
+        "{}",
+        actions(&env)
+    );
+    assert_idle(&env, zone);
+}
+
+#[test]
 fn a_floating_event_from_the_calendar_arrives_floating_on_any_machine() {
-    for zone in ZONES {
+    for (zone, _) in ZONES {
         let env = TestEnv::new();
         env.declare_root();
         env.write_actions("next.actions", "");
@@ -245,7 +314,7 @@ fn a_phone_one_off_is_taken_in_in_its_written_frame_on_any_machine() {
             "@2027-01-05/2027-01-06 ",
         ),
     ];
-    for zone in ZONES {
+    for (zone, _) in ZONES {
         for (block, written) in cases {
             let env = TestEnv::new();
             env.declare_root();

@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Added
 
 - Calendar sync writes a Habit whose block has no zone in the sync host's IANA zone (platform Decision 77): `DTSTART;TZID=<host>` with a VTIMEZONE built from chrono-tz through the new `calcard` dependency (MIT/Apache-2.0, 4 new crates). A floating series already on the calendar is rewritten once in the host's zone; its `F:` slot keys and occurrence ids do not change. `plan_habit_exports` and `adopt_series` take the host zone (`None` keeps writing floating), and `SeriesBlock::local`, `from_planned` and `peer` take it too.
+- One-off Plans are written the same way: `CalendarSyncPreparationInput::host_zone` (a new public field, so code that builds the struct by hand must set it) and a `host` argument on `render_action_mirror`. A floating one-off already on the calendar is rewritten only when its time changes. `action_to_vtodo` and `actions_to_icalendar`, which export without a host, still write floating.
 
 ### Fixed
 

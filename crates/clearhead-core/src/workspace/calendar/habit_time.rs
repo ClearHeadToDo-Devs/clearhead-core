@@ -134,6 +134,26 @@ pub(super) fn iana_timezone(tzid: &str, from: NaiveDateTime) -> Result<String, S
     Ok(text[start..end + END.len()].to_owned())
 }
 
+/// Add the VTIMEZONE for `tzid` when it is an IANA zone the calendar does not
+/// define yet.
+pub(super) fn define_iana_zone(
+    calendar: &mut Calendar,
+    tzid: &str,
+    from: NaiveDateTime,
+) -> Result<(), String> {
+    let defined = calendar.components.iter().any(|component| {
+        matches!(component, CalendarComponent::Other(zone)
+            if zone.component_kind() == "VTIMEZONE" && zone.property_value("TZID") == Some(tzid))
+    });
+    if defined || !iana_frame(tzid) {
+        return Ok(());
+    }
+    calendar
+        .components
+        .push(iana_timezone(tzid, from)?.parse()?);
+    Ok(())
+}
+
 /// Whether a series frame names an IANA zone, which needs a VTIMEZONE. The
 /// frames `DATE`, `floating` and `UTC` (written `Z`) need none.
 pub(super) fn iana_frame(frame: &str) -> bool {

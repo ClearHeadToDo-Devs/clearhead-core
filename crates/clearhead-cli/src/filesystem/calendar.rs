@@ -671,6 +671,7 @@ fn prepare_calendar_sync(
             observed_resources,
             store_location,
             store_expected,
+            host_zone: options.host_zone.clone(),
         },
         &report,
     )?;

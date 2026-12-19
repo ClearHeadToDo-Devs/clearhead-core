@@ -345,6 +345,7 @@ pub(super) fn revert_to_one_off(
             SyncField::Description,
         ],
         PlanComponentKind::VEvent,
+        None,
     )
     .map_err(|e| e.to_string())
 }

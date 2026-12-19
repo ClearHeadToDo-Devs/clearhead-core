@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::habit_series::{HabitSeriesEntry, HabitSeriesInput};
+use super::habit_time::define_iana_zone;
 use super::ics::{
-    ICSPlan, PlanActionProjection, action_to_vtodo, parse_ics, plan_id_from_ics_uid, scheduled_end,
-    set_event_end, set_start, set_todo_end,
+    ICSPlan, PlanActionProjection, action_to_vtodo_in, parse_ics, plan_id_from_ics_uid,
+    scheduled_end, set_event_end, set_start, set_todo_end,
 };
 use super::sync_store::{
     CONTEXTS_FIELD, DESCRIPTION_FIELD, PRIORITY_FIELD, PlansSyncStore, SCHEDULED_AT_FIELD,
@@ -898,6 +899,9 @@ pub struct CalendarSyncPreparationInput {
     pub observed_resources: Vec<ResourcePrecondition>,
     pub store_location: ResourceLocation,
     pub store_expected: ExpectedResource,
+    /// The sync host's IANA zone: an unzoned one-off is written in it
+    /// (Decision 77). `None` writes it floating.
+    pub host_zone: Option<String>,
 }
 
 /// Apply a resolved sync report to immutable host evidence and prepare one effect batch.
@@ -924,6 +928,7 @@ pub fn prepare_sync(
         observed_resources,
         store_location,
         store_expected,
+        host_zone,
     } = input;
     let mut changes = apply_report(&mut workspace, &mut store, report)?;
     let mut dirty_sidecars = HashSet::new();
@@ -1159,6 +1164,7 @@ pub fn prepare_sync(
             &mirror.action,
             &mirror.fields,
             resource.component_kind,
+            host_zone.as_deref(),
         )?;
         rendered_mirrors.insert(resource.location.clone(), rendered);
     }
@@ -1218,6 +1224,7 @@ pub fn prepare_sync(
                     SyncField::Contexts,
                 ],
                 PlanComponentKind::VTodo,
+                host_zone.as_deref(),
             )?;
         }
         rendered_mirrors.insert(migration.location, rendered);
@@ -1431,12 +1438,45 @@ pub fn render_action_mirror(
     action: &Action,
     fields: &[SyncField],
     component_kind: PlanComponentKind,
+    host: Option<&str>,
 ) -> Result<String, WorkspaceError> {
+    let mut calendar =
+        render_mirror_components(content, uid, action, fields, component_kind, host)?;
+    if let (Some(host), Some(planned)) = (host, action.planned.as_ref()) {
+        let uses_host = calendar.components.iter().any(|component| {
+            let bounds = match component {
+                CalendarComponent::Event(event) => event.properties(),
+                CalendarComponent::Todo(todo) => todo.properties(),
+                _ => return false,
+            };
+            ["DTSTART", "DTEND"].iter().any(|key| {
+                bounds
+                    .get(*key)
+                    .and_then(|bound| bound.params().get("TZID"))
+                    .is_some_and(|tzid| tzid.value() == host)
+            })
+        });
+        if uses_host {
+            define_iana_zone(&mut calendar, host, planned.start.local)
+                .map_err(WorkspaceError::Parse)?;
+        }
+    }
+    Ok(super::ics_write::write(calendar))
+}
+
+fn render_mirror_components(
+    content: Option<&str>,
+    uid: &str,
+    action: &Action,
+    fields: &[SyncField],
+    component_kind: PlanComponentKind,
+    host: Option<&str>,
+) -> Result<Calendar, WorkspaceError> {
     let Some(content) = content else {
         let mut calendar = Calendar::new().name("ClearHead Actions").done();
         match component_kind {
             PlanComponentKind::VTodo => {
-                let mut todo = action_to_vtodo(action);
+                let mut todo = action_to_vtodo_in(action, host);
                 todo.uid(uid);
                 calendar.push(todo);
             }
@@ -1446,12 +1486,12 @@ pub fn render_action_mirror(
                 if let Some(description) = &action.description {
                     event.description(description);
                 }
-                set_start(&mut event, action.planned.as_ref());
-                set_event_end(&mut event, action.planned.as_ref());
+                set_start(&mut event, action.planned.as_ref(), host);
+                set_event_end(&mut event, action.planned.as_ref(), host);
                 calendar.push(event);
             }
         }
-        return Ok(super::ics_write::write(calendar));
+        return Ok(calendar);
     };
 
     let mut calendar: Calendar = content
@@ -1464,7 +1504,7 @@ pub fn render_action_mirror(
                 if todo.get_uid() == Some(uid)
                     && todo.property_value("RECURRENCE-ID").is_none() =>
             {
-                patch_todo(todo, action, fields);
+                patch_todo(todo, action, fields, host);
                 found = true;
                 break;
             }
@@ -1472,7 +1512,7 @@ pub fn render_action_mirror(
                 if event.get_uid() == Some(uid)
                     && event.property_value("RECURRENCE-ID").is_none() =>
             {
-                patch_event(event, action, fields);
+                patch_event(event, action, fields, host);
                 found = true;
                 break;
             }
@@ -1484,16 +1524,16 @@ pub fn render_action_mirror(
             "linked one-off Plan does not contain {component_kind} UID {uid}"
         )));
     }
-    Ok(super::ics_write::write(calendar))
+    Ok(calendar)
 }
 
-fn patch_event(event: &mut Event, action: &Action, fields: &[SyncField]) {
+fn patch_event(event: &mut Event, action: &Action, fields: &[SyncField], host: Option<&str>) {
     let fields: HashSet<_> = fields.iter().copied().collect();
     if fields.contains(&SyncField::ScheduledAt) {
-        set_start(event, action.planned.as_ref());
+        set_start(event, action.planned.as_ref(), host);
     }
     if fields.contains(&SyncField::ScheduledEnd) {
-        set_event_end(event, action.planned.as_ref());
+        set_event_end(event, action.planned.as_ref(), host);
     }
     if fields.contains(&SyncField::Title) {
         event.summary(&action.name);
@@ -1506,13 +1546,13 @@ fn patch_event(event: &mut Event, action: &Action, fields: &[SyncField]) {
     }
 }
 
-fn patch_todo(todo: &mut Todo, action: &Action, fields: &[SyncField]) {
+fn patch_todo(todo: &mut Todo, action: &Action, fields: &[SyncField], host: Option<&str>) {
     let fields: HashSet<_> = fields.iter().copied().collect();
     // A VTODO's end is a DURATION from its start, so moving the start alone
     // rewrites it to keep the calendar's end where it was.
     let calendar_end = scheduled_end(todo);
     if fields.contains(&SyncField::ScheduledAt) {
-        set_start(todo, action.planned.as_ref());
+        set_start(todo, action.planned.as_ref(), host);
     }
     let end = if fields.contains(&SyncField::ScheduledEnd) {
         planned_end(action.planned.as_ref())
@@ -1759,6 +1799,7 @@ mod tests {
             observed_resources: vec![],
             store_location,
             store_expected: ExpectedResource::Missing,
+            host_zone: None,
         };
 
         let (batch, _outcome) = prepare_sync(input, &SyncReport::default()).unwrap();
@@ -1873,6 +1914,7 @@ mod tests {
             store_expected: ExpectedResource::Revision(crate::workspace::ResourceRevision::new(
                 "store-revision",
             )),
+            host_zone: None,
         };
 
         let (batch, _outcome) = prepare_sync(input, &SyncReport::default()).unwrap();
@@ -2189,6 +2231,7 @@ mod tests {
             &action,
             &[SyncField::Title, SyncField::Description],
             PlanComponentKind::VEvent,
+            None,
         )
         .unwrap();
         assert!(output.contains("SUMMARY:New\r\n"));
@@ -2270,7 +2313,7 @@ mod tests {
         let CalendarComponent::Todo(todo) = &mut calendar.components[0] else {
             panic!()
         };
-        patch_todo(todo, &action, &[SyncField::Title]);
+        patch_todo(todo, &action, &[SyncField::Title], None);
         let output = calendar.to_string();
         assert!(output.contains("SUMMARY:New"));
         assert!(output.contains("X-APPLE-SORT-ORDER:7"));
@@ -2294,6 +2337,7 @@ mod tests {
             &action,
             &[SyncField::Title],
             PlanComponentKind::VEvent,
+            None,
         )
         .unwrap();
         let alarm =

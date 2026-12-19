@@ -399,28 +399,33 @@ pub(crate) fn scheduled_end<T: Component>(component: &T) -> Option<DateTime<Loca
 }
 
 /// Write the planned block's start as `DTSTART`, in its written frame.
-pub(crate) fn set_start<T: Component + EventLike>(component: &mut T, planned: Option<&Planned>) {
+pub(crate) fn set_start<T: Component + EventLike>(
+    component: &mut T,
+    planned: Option<&Planned>,
+    host: Option<&str>,
+) {
     component.remove_starts();
-    if let Some(property) = planned.and_then(|p| block_property(p, false)) {
+    if let Some(property) = planned.and_then(|p| block_property(p, false, host)) {
         component.append_property(property);
     }
 }
 
 /// Write the planned block's end on a VEVENT as `DTEND`, in its written frame.
-pub(crate) fn set_event_end(event: &mut Event, planned: Option<&Planned>) {
+pub(crate) fn set_event_end(event: &mut Event, planned: Option<&Planned>, host: Option<&str>) {
     event.remove_ends();
     event.remove_property("DURATION");
-    if let Some(property) = planned.and_then(|p| block_property(p, true)) {
+    if let Some(property) = planned.and_then(|p| block_property(p, true, host)) {
         event.append_property(property);
     }
 }
 
 /// One bound of a planned block as written (ics_schedule_spec.md: time frames
-/// are preserved): a date is a `VALUE=DATE`, a time without an offset stays
-/// floating, and one with an offset is the UTC instant it names. A block
+/// are preserved): a date is a `VALUE=DATE`, a time without an offset is in
+/// the sync host's zone (`host`, Decision 77; floating when the host has no
+/// zone name), and one with an offset is the UTC instant it names. A block
 /// whose bounds differ in frame, which one RFC 5545 component cannot hold, is
 /// written as UTC instants.
-fn block_property(planned: &Planned, is_end: bool) -> Option<Property> {
+fn block_property(planned: &Planned, is_end: bool, host: Option<&str>) -> Option<Property> {
     let (name, bound) = if is_end {
         ("DTEND", planned.end?)
     } else {
@@ -430,7 +435,12 @@ fn block_property(planned: &Planned, is_end: bool) -> Option<Property> {
     if planned
         .end
         .is_none_or(|end| frame(end) == frame(planned.start))
-        && let Ok(property) = super::habit_projection::bound_property(name, bound, None, is_end)
+        && let Ok(property) = super::habit_projection::bound_property(
+            name,
+            bound,
+            host.filter(|_| bound.offset.is_none()),
+            is_end,
+        )
     {
         return Some(property);
     }
@@ -835,6 +845,11 @@ fn action_state_to_todo_status(state: ActionState) -> TodoStatus {
 /// (Decision 51), so no `DUE` is written.
 /// Recurrence remains exclusively a [`Plan`] concern and is never emitted here.
 pub fn action_to_vtodo(action: &Action) -> Todo {
+    action_to_vtodo_in(action, None)
+}
+
+/// [`action_to_vtodo`] with an unzoned time written in the sync host's zone.
+pub(crate) fn action_to_vtodo_in(action: &Action, host: Option<&str>) -> Todo {
     let mut todo = Todo::new();
     todo.uid(&action.id.to_string());
     todo.summary(&action.name);
@@ -843,7 +858,7 @@ pub fn action_to_vtodo(action: &Action) -> Todo {
     if action.state == ActionState::BlockedOrAwaiting {
         todo.add_property("X-CLEARHEAD-STATUS", "blocked");
     }
-    set_start(&mut todo, action.planned.as_ref());
+    set_start(&mut todo, action.planned.as_ref(), host);
     set_todo_end(
         &mut todo,
         planned_start(action.planned.as_ref()),
