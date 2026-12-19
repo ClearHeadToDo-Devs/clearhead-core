@@ -602,7 +602,7 @@ impl HabitSeriesInput {
             let (path, facts) = habit_sidecar(workspace, resources, entry.habit_id)?;
             let mut updates = Vec::new();
             if let Reconcile::TakeCalendar(block) = &entry.block {
-                updates.push(("frame", block.frame.clone().into()));
+                updates.push(("frame", block.habit_frame().into()));
             }
             if let Reconcile::TakeCalendar(exceptions) = &entry.exceptions {
                 updates.push(("exdate", serde_json::json!(exceptions.exdate)));

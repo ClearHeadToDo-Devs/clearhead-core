@@ -155,3 +155,32 @@ fn a_phone_move_in_the_host_zone_lands_as_an_unzoned_time() {
     );
     assert_stable(&env, Some(LA));
 }
+
+#[test]
+fn a_series_made_on_the_phone_in_the_host_zone_becomes_an_unzoned_habit() {
+    let env = TestEnv::new();
+    env.declare_root();
+    env.write_actions("next.actions", "");
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/phone.ics"));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Phone//EN\r\nBEGIN:VEVENT\r\nUID:standup@phone\r\nDTSTAMP:20261101T000000Z\r\nSUMMARY:Standup\r\nDTSTART;TZID={LA}:20261109T090000\r\nDTEND;TZID={LA}:20261109T091500\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        ),
+    )
+    .unwrap();
+
+    run(&env, Some(LA), &["sync", "calendar"]);
+
+    let habits = fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap();
+    assert!(
+        habits.contains("Standup @2026-11-09T09:00/2026-11-09T09:15 R:FREQ=DAILY;COUNT=3 ")
+            || habits
+                .contains("Standup @2026-11-09T09:00:00/2026-11-09T09:15:00 R:FREQ=DAILY;COUNT=3 "),
+        "{habits}"
+    );
+    run(&env, Some(LA), &["apply", "habits"]);
+    assert_eq!(occurrence_ids(&env).len(), 3);
+    assert_stable(&env, Some(LA));
+}

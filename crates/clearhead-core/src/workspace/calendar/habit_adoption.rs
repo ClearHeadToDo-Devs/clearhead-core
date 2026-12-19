@@ -623,7 +623,7 @@ fn adopt(
         line,
         facts: json!({
             "uid": uid,
-            "frame": block.frame,
+            "frame": block.habit_frame(),
             "exdate": exceptions.exdate,
             "rdate": exceptions.rdate,
         }),

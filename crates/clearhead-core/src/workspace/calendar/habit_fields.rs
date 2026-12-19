@@ -158,6 +158,19 @@ impl SeriesBlock {
         Ok(Self { planned, frame })
     }
 
+    /// The frame the Habit's own time is in, recorded in its facts: a block
+    /// in the host's zone is a time without a zone (Decision 77).
+    pub(super) fn habit_frame(&self) -> &str {
+        if self.planned.start.offset.is_none()
+            && self.planned.start.precision != Precision::Day
+            && super::habit_time::iana_frame(&self.frame)
+        {
+            "floating"
+        } else {
+            &self.frame
+        }
+    }
+
     /// Whether `floating` is this block written floating, when this block is
     /// a time without a zone in the host's IANA zone (Decision 77).
     pub(super) fn is_host_zoned_form_of(&self, floating: &Self) -> bool {
