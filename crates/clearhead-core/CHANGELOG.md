@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
-- `unreadable_reason` says why a plans resource does not read cleanly (ics_schedule_spec.md, VEVENT-only integration), and `SyncReport::held` lists such resources by path and reason.
+- `unreadable_reason` says why a plans resource does not read cleanly (ics_schedule_spec.md, VEVENT-only integration), and `SyncReport::held` lists such resources by path and reason. Workspace assembly reports each as a `held-calendar-file` violation.
 
 ### Changed
 

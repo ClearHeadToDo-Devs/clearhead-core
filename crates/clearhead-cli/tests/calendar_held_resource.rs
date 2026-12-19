@@ -125,3 +125,28 @@ fn a_habit_whose_series_does_not_read_cleanly_stays_open_and_is_not_written_agai
         );
     }
 }
+
+#[test]
+fn doctor_reports_a_held_calendar_file_as_an_error() {
+    let env = TestEnv::new();
+    env.declare_root();
+    env.write_actions(
+        "next.actions",
+        &format!(
+            "[ ] Keep my block @2026-04-20T10:00:00+00:00/2026-04-20T11:00:00+00:00 #{KEEP}\n[ ] Other @2026-04-21T10:00:00+00:00/2026-04-21T11:00:00+00:00 #{OTHER}\n"
+        ),
+    );
+    sync(&env).success();
+    let resource = env.root_plans().join(format!("{KEEP}.ics"));
+    fs::write(
+        &resource,
+        without(&fs::read_to_string(&resource).unwrap(), "UID"),
+    )
+    .unwrap();
+
+    env.command().arg("doctor").assert().code(2).stdout(
+        contains(format!("{KEEP}.ics"))
+            .and(contains("has no UID"))
+            .and(contains("sync holds")),
+    );
+}

@@ -794,7 +794,21 @@ fn attach_plans(
             }
         };
         match parse_ics(source, &relative) {
-            Ok(plans) => charter.plans.extend(plans),
+            Ok(plans) => {
+                // Parses, but an event lacks what sync needs: sync holds it
+                // (ics_schedule_spec.md, VEVENT-only integration).
+                if let Some(reason) = crate::workspace::calendar::unreadable_reason(source) {
+                    findings.push(Finding::violation_at(
+                        mount,
+                        "held-calendar-file",
+                        &relative,
+                        format!(
+                            "{reason}; sync holds this file and reads no event as deleted until it reads cleanly or is removed"
+                        ),
+                    ));
+                }
+                charter.plans.extend(plans);
+            }
             Err(error) => findings.push(Finding::violation_at(
                 mount,
                 "unparseable-file",
