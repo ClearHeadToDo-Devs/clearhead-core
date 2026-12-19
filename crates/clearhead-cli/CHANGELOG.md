@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
-## Unreleased
+## 0.14.0 - 2026-12-19
+
+Ships Core 0.14.0 and specification v0.15.0; grammar v0.14.0 stays pinned. Changing this machine's time zone keeps every time's wall time, and one-offs go back to the calendar in the form sync writes for them.
 
 ### Changed
 

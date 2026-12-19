@@ -1,7 +1,7 @@
 [package]
 name = "clearhead_core"
 description = "Core domain model and logic for the ClearHead framework"
-version = "0.13.0"
+version = "0.14.0"
 authors = ["Darrion Burgess <darrionburgess@gmail.com>"]
 edition = "2024"
 license = "MIT"
@@ -11,7 +11,7 @@ readme = "README.md"
 # The specification release this crate implements: CI tests against its
 # published examples, and the platform checks its pinned specification is it.
 [package.metadata.clearhead]
-specification = "v0.14.0"
+specification = "v0.15.0"
 
 [features]
 default = ["formatting"]
