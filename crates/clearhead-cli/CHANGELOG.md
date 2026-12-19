@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- A phone that moves one occurrence of a Habit written without a zone, and names that occurrence with a zone, now moves that occurrence: the time is read in this machine's zone (platform Decision 77). The move used to wait forever, unmatched.
 - A calendar app that adds an end equal to an event's start no longer changes the Action or Habit: `sync calendar` reads it as no end, as RFC 5545 does. It used to rewrite `@2026-11-29T12:00` as `@2026-11-29T12:00:00/2026-11-29T12:00:00`.
 
 ## 0.12.0 - 2026-12-18

@@ -2,23 +2,73 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{NaiveDateTime, TimeZone};
-use icalendar::{Calendar, Component, Event, Property};
+use chrono::{Local, NaiveDateTime, TimeZone};
+use icalendar::{Calendar, CalendarComponent, Component, Event, Property};
 use uuid::Uuid;
 
 use crate::domain::Action;
 use crate::domain::habit_slots::{SlotFrame, SlotKey, canonical_slot};
-use crate::domain::time::Precision;
+use crate::domain::time::{Bound, Precision};
 
 use super::habit_fields::SeriesBlock;
 use super::habit_time::read_bound;
 
-pub(super) fn slot_key(calendar: &Calendar, event: &Event) -> Result<SlotKey, String> {
+/// Whether a series start is written without a zone, which Decision 77 reads
+/// as the sync host's zone: a time that is neither a date, UTC nor zoned.
+pub(super) fn in_host_zone(start: &Property) -> bool {
+    start.params().get("TZID").is_none()
+        && !start.value().ends_with('Z')
+        && start
+            .params()
+            .get("VALUE")
+            .is_none_or(|kind| kind.value() != "DATE")
+}
+
+/// Whether the series `uid` in `calendar` is in the host's zone, read from
+/// its master's DTSTART.
+pub(super) fn series_in_host_zone(calendar: &Calendar, uid: Option<&str>) -> bool {
+    calendar
+        .components
+        .iter()
+        .filter_map(CalendarComponent::as_event)
+        .find(|event| event.get_uid() == uid && event.property_value("RECURRENCE-ID").is_none())
+        .and_then(|master| master.properties().get("DTSTART"))
+        .is_some_and(in_host_zone)
+}
+
+/// A zoned calendar time as the host's wall time at that moment, without a
+/// zone (Decision 77). Dates and times without a zone are unchanged.
+fn into_host_zone(bound: Bound) -> Bound {
+    match bound.offset {
+        Some(offset) if bound.precision != Precision::Day => bound
+            .local
+            .checked_sub_offset(offset)
+            .map(|utc| Bound {
+                local: Local.from_utc_datetime(&utc).naive_local(),
+                offset: None,
+                ..bound
+            })
+            .unwrap_or(bound),
+        _ => bound,
+    }
+}
+
+/// The canonical key of the slot an override's RECURRENCE-ID names. For a
+/// series in the host's zone (`host_zoned`), a zoned RECURRENCE-ID names the
+/// slot at that moment in the host's zone (Decision 77).
+pub(super) fn slot_key(
+    calendar: &Calendar,
+    event: &Event,
+    host_zoned: bool,
+) -> Result<SlotKey, String> {
     let property = event
         .properties()
         .get("RECURRENCE-ID")
         .ok_or("missing RECURRENCE-ID")?;
-    let bound = read_bound(calendar, property)?;
+    let mut bound = read_bound(calendar, property)?;
+    if host_zoned {
+        bound = into_host_zone(bound);
+    }
     let (frame, value) = match (bound.precision, bound.offset) {
         (Precision::Day, _) => (SlotFrame::Date, bound.local.format("%Y-%m-%d").to_string()),
         (_, None) => (
@@ -71,16 +121,19 @@ pub(super) fn recurrence_id(
     // instant; hold it rather than write an override for the wrong slot.
     let mut probe = Event::new();
     probe.append_property(property.clone());
-    if slot_key(calendar, &probe)?.as_str() != key {
+    if slot_key(calendar, &probe, in_host_zone(start))?.as_str() != key {
         return Err(format!("cannot name slot {key} in the series' time zone"));
     }
     Ok(property)
 }
 
+/// Apply an override's fields to its occurrence. For a series in the host's
+/// zone (`host_zoned`), a zoned block comes in as host-zone time (Decision 77).
 pub(super) fn overlay(
     calendar: &Calendar,
     event: &Event,
     action: &mut Action,
+    host_zoned: bool,
 ) -> Result<(), String> {
     if let Some(title) = event.get_summary() {
         if title.trim().is_empty() || title.trim() != title || title.contains(['\r', '\n']) {
@@ -92,7 +145,12 @@ pub(super) fn overlay(
         action.description = Some(body.to_owned());
     }
     if event.property_value("DTSTART").is_some() {
-        action.planned = Some(SeriesBlock::peer(calendar, event)?.planned);
+        let mut planned = SeriesBlock::peer(calendar, event)?.planned;
+        if host_zoned {
+            planned.start = into_host_zone(planned.start);
+            planned.end = planned.end.map(into_host_zone);
+        }
+        action.planned = Some(planned);
     } else if event.property_value("DTEND").is_some() || event.property_value("DURATION").is_some()
     {
         return Err("an occurrence block edit needs DTSTART".into());
@@ -114,6 +172,8 @@ pub fn take_pending_override(
     let Some(facts) = habits.and_then(|h| h.get_mut(lineage.habit_id.to_string())) else {
         return Ok(());
     };
+    // An F: slot is a time without a zone: the series is in the host's zone.
+    let host_zoned = lineage.occurrence_key.starts_with("F:");
     let mut pending = facts_pending(Some(facts))?;
     let Some(source) = pending.remove(&lineage.occurrence_key) else {
         return Ok(());
@@ -132,10 +192,10 @@ pub fn take_pending_override(
         .iter()
         .find_map(|component| component.as_event())
         .ok_or("pending occurrence override has no VEVENT")?;
-    if slot_key(&calendar, event)?.as_str() != lineage.occurrence_key {
+    if slot_key(&calendar, event, host_zoned)?.as_str() != lineage.occurrence_key {
         return Err("pending occurrence override has a different original slot".into());
     }
-    overlay(&calendar, event, action)
+    overlay(&calendar, event, action, host_zoned)
 }
 
 pub fn pending_overrides(

@@ -1660,3 +1660,82 @@ fn a_calendar_end_equal_to_the_start_leaves_the_habit_unchanged() {
     assert_eq!(fs::read_to_string(&text_path).unwrap(), original);
     assert_series_stable(&env);
 }
+
+#[test]
+fn a_zoned_move_of_a_floating_occurrence_lands_in_the_host_zone() {
+    // Decision 77: a time without a zone is in the sync host's zone, so a
+    // RECURRENCE-ID with a zone names the slot at that moment there, and the
+    // moved block comes in as host-zone time without a zone.
+    let (env, path, definition) = series_fixture("2026-11-09T12:00", "$note$");
+    assert_eq!(materialize(&env, "2026-11-12T12:00:00Z"), 3);
+    add_override(
+        &path,
+        "RECURRENCE-ID;TZID=America/New_York:20261110T150000\r\nDTSTART;TZID=America/New_York:20261110T120000\r\nDTEND;TZID=America/New_York:20261110T123000\r\nSUMMARY:Review",
+    );
+
+    env.command()
+        .env("TZ", "America/Los_Angeles")
+        .args(["sync", "calendar"])
+        .assert()
+        .success();
+
+    let planned = native_occurrence(&env, "F:2026-11-10T12:00:00")
+        .planned
+        .expect("the occurrence stays scheduled");
+    let wall = |text: &str| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M").unwrap();
+    assert_eq!(
+        (planned.start.local, planned.start.offset),
+        (wall("2026-11-10T09:00"), None)
+    );
+    let end = planned.end.expect("the move keeps its end");
+    assert_eq!((end.local, end.offset), (wall("2026-11-10T09:30"), None));
+    assert_eq!(
+        fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+        definition
+    );
+    let before = snapshot_tree(&env.data_dir);
+    env.command()
+        .env("TZ", "America/Los_Angeles")
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains("Already in sync."));
+    assert_eq!(snapshot_tree(&env.data_dir), before);
+}
+
+#[test]
+fn a_zoned_move_waiting_for_its_floating_occurrence_lands_when_it_is_stamped() {
+    // The move arrives before the occurrence exists, as a phone can move any
+    // future slot; it waits under the host-zone slot and lands on stamping.
+    let (env, path, _) = series_fixture("2026-11-09T12:00", "$note$");
+    add_override(
+        &path,
+        "RECURRENCE-ID;TZID=America/New_York:20261110T150000\r\nDTSTART;TZID=America/New_York:20261110T120000\r\nDTEND;TZID=America/New_York:20261110T123000\r\nSUMMARY:Review",
+    );
+    let la = |args: &[&str]| {
+        env.command()
+            .env("TZ", "America/Los_Angeles")
+            .args(args)
+            .assert()
+            .success();
+    };
+    la(&["sync", "calendar"]);
+    la(&["apply", "habits"]);
+
+    let planned = native_occurrence(&env, "F:2026-11-10T12:00:00")
+        .planned
+        .expect("the occurrence stays scheduled");
+    let wall = |text: &str| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M").unwrap();
+    assert_eq!(
+        (planned.start.local, planned.start.offset),
+        (wall("2026-11-10T09:00"), None)
+    );
+    assert_eq!(
+        native_occurrence(&env, "F:2026-11-11T12:00:00")
+            .planned
+            .unwrap()
+            .start
+            .local,
+        wall("2026-11-11T12:00")
+    );
+}

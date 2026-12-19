@@ -11,7 +11,9 @@ use crate::domain::habit_slots::occurrence_id;
 use crate::domain::{Action, Habit};
 use crate::workspace::MarkdownCharter;
 
-use super::habit_occurrences::{overlay, pending_overrides, recurrence_id, slot_key};
+use super::habit_occurrences::{
+    overlay, pending_overrides, recurrence_id, series_in_host_zone, slot_key,
+};
 use crate::reference::ReferenceEntity;
 use crate::workspace::WorkspaceError;
 use crate::workspace::actions::{
@@ -301,6 +303,7 @@ impl HabitSeriesInput {
         let mut pending = previous_pending.clone();
         let mut overrides = BTreeMap::new();
         let mut held = BTreeSet::new();
+        let host_zoned = series_in_host_zone(calendar, Some(&id.to_string()));
         for (index, event) in calendar
             .components
             .iter()
@@ -310,7 +313,7 @@ impl HabitSeriesInput {
             if event.property_value("RECURRENCE-ID").is_none() {
                 continue;
             }
-            let slot = match slot_key(calendar, event) {
+            let slot = match slot_key(calendar, event, host_zoned) {
                 Ok(slot) => slot,
                 Err(error) => {
                     self.warnings.push(format!(
@@ -322,7 +325,7 @@ impl HabitSeriesInput {
             };
             let target = occurrence_id(id, &slot);
             let mut validated = habit.definition.clone();
-            if let Err(error) = overlay(calendar, event, &mut validated) {
+            if let Err(error) = overlay(calendar, event, &mut validated, host_zoned) {
                 held.insert(target);
                 self.warnings.push(format!(
                     "Habit #{id} occurrence {} override held at {}: {error}",
@@ -374,7 +377,7 @@ impl HabitSeriesInput {
             let event = overrides.get(&action.id).copied();
             let mut peer_action = action.clone();
             if let Some(event) = event {
-                overlay(calendar, event, &mut peer_action)?;
+                overlay(calendar, event, &mut peer_action, host_zoned)?;
             }
             let peer = SeriesFields::occurrence(&peer_action)?;
             self.observed.push(ObservedSeries {

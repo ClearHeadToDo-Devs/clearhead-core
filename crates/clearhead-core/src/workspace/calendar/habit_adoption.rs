@@ -28,7 +28,7 @@ use crate::workspace::resource::{ExpectedResource, ResourceLocation};
 use crate::workspace::{Workspace, WorkspaceError};
 
 use super::habit_fields::{SeriesBlock, SeriesExceptions};
-use super::habit_occurrences::{overlay, slot_key};
+use super::habit_occurrences::{overlay, series_in_host_zone, slot_key};
 use super::ics::plan_id_from_ics_uid;
 use super::kind_change::{self, HabitEnding, KindAnswer, KindAnswers, KindChange, KindConversion};
 use super::reconcile::SyncCalendarWrite;
@@ -441,11 +441,19 @@ fn stamp_first(
         .filter_map(CalendarComponent::as_event)
         .find(|e| {
             e.property_value("RECURRENCE-ID").is_some()
-                && slot_key(calendar, e).is_ok_and(|key| key == slot.key)
+                && slot_key(calendar, e, series_in_host_zone(calendar, e.get_uid()))
+                    .is_ok_and(|key| key == slot.key)
         })
     {
         let mut edited = tree[0].clone();
-        if overlay(calendar, edit, &mut edited).is_ok() {
+        if overlay(
+            calendar,
+            edit,
+            &mut edited,
+            series_in_host_zone(calendar, edit.get_uid()),
+        )
+        .is_ok()
+        {
             tree[0] = edited;
         }
     }
