@@ -112,6 +112,7 @@ pub fn adopt_series(
     store: &PlansSyncStore,
     answers: &KindAnswers,
     now: DateTime<Local>,
+    host_zone: Option<&str>,
     mut new_id: impl FnMut() -> Uuid,
     templates: TemplateLookup<'_>,
 ) -> Result<SeriesAdoption, WorkspaceError> {
@@ -191,7 +192,16 @@ pub fn adopt_series(
         let Some(charter) = owner(workspace, &resource.location.path.to_string()) else {
             continue;
         };
-        match adopt(&calendar, uid, new_id(), workspace, charter, resource, &[]) {
+        match adopt(
+            &calendar,
+            uid,
+            new_id(),
+            workspace,
+            charter,
+            resource,
+            &[],
+            host_zone,
+        ) {
             Ok(adoption) => {
                 record_facts(sidecars, workspace, charter, &adoption);
                 found.habits.push(adoption);
@@ -218,7 +228,7 @@ pub fn adopt_series(
         match answer {
             KindAnswer::Accept => {
                 let (charter, adoption, conversion) =
-                    convert(workspace, resource, id, templates).map_err(failed)?;
+                    convert(workspace, resource, id, templates, host_zone).map_err(failed)?;
                 record_facts(sidecars, workspace, charter, &adoption);
                 found.habits.push(adoption);
                 found.conversions.push(conversion);
@@ -312,6 +322,7 @@ fn convert(
     resource: &PlanResourceState,
     id: Uuid,
     templates: TemplateLookup<'_>,
+    host_zone: Option<&str>,
 ) -> Result<(usize, HabitAdoption, KindConversion), String> {
     let calendar: Calendar = resource.source.parse()?;
     let (uid, _) = recurring_master(&calendar).ok_or("no series")?;
@@ -340,7 +351,9 @@ fn convert(
         .actions_file
         .clone()
         .ok_or("no actions file")?;
-    let adoption = adopt(&calendar, uid, id, workspace, charter, resource, &tree)?;
+    let adoption = adopt(
+        &calendar, uid, id, workspace, charter, resource, &tree, host_zone,
+    )?;
     let habit = workspace.charters[charter]
         .habits
         .last()
@@ -355,7 +368,9 @@ fn convert(
     workspace.charters[charter]
         .actions
         .retain(|a| !removed.contains(&a.action.id));
-    let occurrence = stamp_first(workspace, charter, &adoption, &slot, &calendar, templates)?;
+    let occurrence = stamp_first(
+        workspace, charter, &adoption, &slot, &calendar, templates, host_zone,
+    )?;
     if let Some(tree) = &occurrence {
         let actions = &mut workspace.charters[charter].actions;
         let position = position.min(actions.len());
@@ -406,6 +421,7 @@ fn stamp_first(
     slot: &NativeSlot,
     calendar: &Calendar,
     templates: TemplateLookup<'_>,
+    host_zone: Option<&str>,
 ) -> Result<Option<Vec<Action>>, String> {
     if find_action(workspace, occurrence_id(adoption.id, &slot.key)).is_some() {
         return Ok(None);
@@ -441,8 +457,12 @@ fn stamp_first(
         .filter_map(CalendarComponent::as_event)
         .find(|e| {
             e.property_value("RECURRENCE-ID").is_some()
-                && slot_key(calendar, e, series_in_host_zone(calendar, e.get_uid()))
-                    .is_ok_and(|key| key == slot.key)
+                && slot_key(
+                    calendar,
+                    e,
+                    series_in_host_zone(calendar, e.get_uid(), host_zone),
+                )
+                .is_ok_and(|key| key == slot.key)
         })
     {
         let mut edited = tree[0].clone();
@@ -450,7 +470,7 @@ fn stamp_first(
             calendar,
             edit,
             &mut edited,
-            series_in_host_zone(calendar, edit.get_uid()),
+            series_in_host_zone(calendar, edit.get_uid(), host_zone),
         )
         .is_ok()
         {
@@ -516,6 +536,7 @@ fn owner(workspace: &Workspace, path: &str) -> Option<usize> {
 
 /// `local` is the tree a conversion moves (empty for a new event): the root
 /// keeps its local-only fields and its descendants become the template.
+#[allow(clippy::too_many_arguments)]
 fn adopt(
     calendar: &Calendar,
     uid: &str,
@@ -524,6 +545,7 @@ fn adopt(
     charter: usize,
     resource: &PlanResourceState,
     local: &[Action],
+    host_zone: Option<&str>,
 ) -> Result<HabitAdoption, String> {
     super::ics::validate_plan_component_identities(
         calendar,
@@ -540,7 +562,7 @@ fn adopt(
     if name.trim().is_empty() || name.trim() != name || name.contains(['\r', '\n']) {
         return Err("SUMMARY is not a single Habit name".into());
     }
-    let block = SeriesBlock::peer(calendar, event)?;
+    let block = SeriesBlock::peer(calendar, event, host_zone)?;
     let exceptions = SeriesExceptions::peer(event)?;
     let mut root = Action {
         id,

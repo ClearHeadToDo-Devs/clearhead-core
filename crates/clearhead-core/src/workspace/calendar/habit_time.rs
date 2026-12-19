@@ -1,6 +1,6 @@
 //! Wall-time decoding shared by Habit series and occurrence reconciliation.
 
-use chrono::{FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use chrono_tz::Tz;
 use icalendar::{Calendar, CalendarComponent, Component, Property};
 
@@ -104,6 +104,40 @@ fn read_fixed_timezone(calendar: &Calendar, tzid: &str) -> Option<FixedOffset> {
         && standard.property_value("TZOFFSETFROM") == Some(label)
         && standard.property_value("TZOFFSETTO") == Some(label))
     .then_some(offset)
+}
+
+/// An RFC 5545 VTIMEZONE for an IANA zone, built from the time zone data Core
+/// resolves zones with (chrono-tz, through calcard), from the start of
+/// `from`'s year for a century.
+pub(super) fn iana_timezone(tzid: &str, from: NaiveDateTime) -> Result<String, String> {
+    let mut calendar =
+        calcard::icalendar::ICalendar::parse("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n")
+            .map_err(|_| "cannot start a calendar for a time zone".to_string())?;
+    let year = NaiveDate::from_ymd_opt(from.year(), 1, 1)
+        .ok_or("time outside supported range")?
+        .and_time(NaiveTime::MIN)
+        .and_utc()
+        .timestamp();
+    const CENTURY: i64 = 100 * 366 * 86_400;
+    calendar
+        .add_timezone(tzid, year, year + CENTURY)
+        .ok_or_else(|| format!("no time zone data for {tzid}"))?;
+    let text = calendar
+        .to_string()
+        .replace("\r\n", "\n")
+        .replace('\n', "\r\n");
+    const END: &str = "END:VTIMEZONE\r\n";
+    let (start, end) = text
+        .find("BEGIN:VTIMEZONE")
+        .zip(text.find(END))
+        .ok_or_else(|| format!("no VTIMEZONE written for {tzid}"))?;
+    Ok(text[start..end + END.len()].to_owned())
+}
+
+/// Whether a series frame names an IANA zone, which needs a VTIMEZONE. The
+/// frames `DATE`, `floating` and `UTC` (written `Z`) need none.
+pub(super) fn iana_frame(frame: &str) -> bool {
+    !matches!(frame, "DATE" | "floating" | "UTC") && frame.parse::<chrono_tz::Tz>().is_ok()
 }
 
 pub(super) fn fixed_tzid(offset: FixedOffset) -> String {

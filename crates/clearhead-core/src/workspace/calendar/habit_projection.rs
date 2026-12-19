@@ -36,8 +36,10 @@ pub fn plan_habit_exports(
     sidecars: &BTreeMap<PathBuf, serde_json::Value>,
     store: &PlansSyncStore,
     now: DateTime<Local>,
+    host_zone: Option<&str>,
 ) -> Result<HabitExports, WorkspaceError> {
     let mut exports = HabitExports::default();
+    exports.series.host_zone = host_zone.map(str::to_owned);
     let mut habits = BTreeMap::new();
     // An event a one-off Action links is that Action's, even when a Habit
     // made one-off and ended there once claimed its UID.
@@ -164,7 +166,7 @@ pub fn plan_habit_exports(
         let content = if uid != id.to_string() {
             Err("recreating a previously linked calendar resource is not supported yet".into())
         } else {
-            render_habit_master(habit, metadata, now.to_utc())
+            render_habit_master(habit, metadata, now.to_utc(), host_zone)
         };
         let content = match content {
             Ok(content) => content,
@@ -215,6 +217,7 @@ pub(super) fn render_habit_master(
     habit: &Habit,
     metadata: Option<&serde_json::Value>,
     now: DateTime<Utc>,
+    host_zone: Option<&str>,
 ) -> Result<String, String> {
     habit.validate()?;
     let root = &habit.definition;
@@ -239,7 +242,7 @@ pub(super) fn render_habit_master(
     {
         return Err("cannot recreate a Habit resource with pending occurrence overrides".into());
     }
-    let series_block = SeriesBlock::local(habit, facts);
+    let series_block = SeriesBlock::local(habit, facts, host_zone);
     for property in series_block.properties()? {
         event.append_property(property);
     }
@@ -254,10 +257,17 @@ pub(super) fn render_habit_master(
     let mut calendar = Calendar::new();
     calendar.push(event);
     let mut content = super::ics_write::write(calendar);
-    if let Some(offset) = fixed {
+    let zone = match fixed {
+        Some(offset) => Some(fixed_timezone(offset)),
+        None if super::habit_time::iana_frame(&series_block.frame) => Some(
+            super::habit_time::iana_timezone(&series_block.frame, block.start.local)?,
+        ),
+        None => None,
+    };
+    if let Some(zone) = zone {
         const FOOTER: &str = "END:VCALENDAR\r\n";
         let body = content.strip_suffix(FOOTER).expect("calendar footer");
-        content = format!("{body}{}{FOOTER}", fixed_timezone(offset));
+        content = format!("{body}{zone}{FOOTER}");
     }
     Ok(content)
 }

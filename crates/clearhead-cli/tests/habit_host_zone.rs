@@ -1,0 +1,157 @@
+//! A time written without a zone is in the sync host's zone (platform
+//! Decision 77): sync writes an unzoned Habit to the calendar with the host's
+//! TZID and its VTIMEZONE, and the Habit's text and occurrence ids stay as
+//! they are.
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+
+use common::{ROOT_ID, TestEnv, snapshot_tree};
+use predicates::str::contains;
+
+const SERIES: &str = "01951111-0000-7000-8000-000000000093";
+const LA: &str = "America/Los_Angeles";
+
+fn habit(env: &TestEnv) -> (PathBuf, String) {
+    env.declare_root();
+    let text = format!("[ ] Review @2026-11-09T12:00 R:FREQ=DAILY;COUNT=3 #{SERIES}\n");
+    env.write_actions("next.habits.actions", &text);
+    (
+        env.data_dir.join(format!("plans/{ROOT_ID}/{SERIES}.ics")),
+        text,
+    )
+}
+
+fn run(env: &TestEnv, zone: Option<&str>, args: &[&str]) -> String {
+    let mut command = env.command();
+    if let Some(zone) = zone {
+        command.env("TZ", zone);
+    }
+    let output = command
+        .args(args)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    String::from_utf8(output).unwrap()
+}
+
+fn assert_stable(env: &TestEnv, zone: Option<&str>) {
+    let before = snapshot_tree(&env.data_dir);
+    let mut command = env.command();
+    if let Some(zone) = zone {
+        command.env("TZ", zone);
+    }
+    command
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains("Already in sync."));
+    assert_eq!(snapshot_tree(&env.data_dir), before);
+}
+
+fn assert_in_host_zone(resource: &str) {
+    assert!(
+        resource.contains("DTSTART;TZID=America/Los_Angeles:20261109T120000\r\n"),
+        "{resource}"
+    );
+    assert!(
+        resource.contains("BEGIN:VTIMEZONE\r\nTZID:America/Los_Angeles\r\n"),
+        "{resource}"
+    );
+    assert!(resource.contains("BYDAY=2SU;BYMONTH=3\r\n"), "{resource}");
+    assert!(resource.contains("BYDAY=1SU;BYMONTH=11\r\n"), "{resource}");
+}
+
+fn occurrence_ids(env: &TestEnv) -> Vec<String> {
+    let text = fs::read_to_string(env.data_dir.join("charters/next.actions")).unwrap_or_default();
+    let mut ids: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.rsplit_once('#').map(|(_, id)| id.trim().to_owned()))
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn an_unzoned_habit_goes_to_the_calendar_in_the_host_zone() {
+    let env = TestEnv::new();
+    let (path, text) = habit(&env);
+
+    run(&env, Some(LA), &["sync", "calendar"]);
+
+    assert_in_host_zone(&fs::read_to_string(&path).unwrap());
+    assert_eq!(
+        fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+        text
+    );
+    assert_stable(&env, Some(LA));
+}
+
+#[test]
+fn a_host_whose_zone_has_no_name_still_writes_a_floating_time() {
+    let env = TestEnv::new();
+    let (path, _) = habit(&env);
+
+    run(&env, Some("UTC0"), &["sync", "calendar"]);
+
+    let resource = fs::read_to_string(&path).unwrap();
+    assert!(
+        resource.contains("DTSTART:20261109T120000\r\n"),
+        "{resource}"
+    );
+    assert!(!resource.contains("VTIMEZONE"), "{resource}");
+}
+
+#[test]
+fn a_floating_series_takes_the_host_zone_and_keeps_its_occurrence_ids() {
+    let env = TestEnv::new();
+    let (path, text) = habit(&env);
+    run(&env, Some("UTC0"), &["sync", "calendar"]);
+    run(&env, Some(LA), &["apply", "habits"]);
+    let ids = occurrence_ids(&env);
+    assert_eq!(ids.len(), 3);
+
+    run(&env, Some(LA), &["sync", "calendar"]);
+
+    assert_in_host_zone(&fs::read_to_string(&path).unwrap());
+    assert_eq!(
+        fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+        text
+    );
+    run(&env, Some(LA), &["apply", "habits"]);
+    assert_eq!(occurrence_ids(&env), ids);
+    assert_stable(&env, Some(LA));
+}
+
+#[test]
+fn a_phone_move_in_the_host_zone_lands_as_an_unzoned_time() {
+    let env = TestEnv::new();
+    let (path, _) = habit(&env);
+    run(&env, Some(LA), &["sync", "calendar"]);
+    run(&env, Some(LA), &["apply", "habits"]);
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        source.replace(
+            "END:VCALENDAR",
+            &format!(
+                "BEGIN:VEVENT\r\nUID:{SERIES}\r\nDTSTAMP:20261101T000000Z\r\nRECURRENCE-ID;TZID={LA}:20261110T120000\r\nDTSTART;TZID={LA}:20261110T090000\r\nDTEND;TZID={LA}:20261110T093000\r\nSUMMARY:Review\r\nEND:VEVENT\r\nEND:VCALENDAR"
+            ),
+        ),
+    )
+    .unwrap();
+
+    run(&env, Some(LA), &["sync", "calendar"]);
+
+    let occurrences = fs::read_to_string(env.data_dir.join("charters/next.actions")).unwrap();
+    assert!(
+        occurrences.contains("@2026-11-10T09:00/2026-11-10T09:30 ")
+            || occurrences.contains("@2026-11-10T09:00:00/2026-11-10T09:30:00 "),
+        "{occurrences}"
+    );
+    assert_stable(&env, Some(LA));
+}

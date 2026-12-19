@@ -54,14 +54,25 @@ pub struct SeriesBlock {
 }
 
 impl SeriesBlock {
-    pub(super) fn local(habit: &Habit, facts: Option<&serde_json::Value>) -> Self {
+    /// The Habit's block as written. A time without a zone is in `host`, the
+    /// sync host's IANA zone when it has a name (platform Decision 77).
+    pub(super) fn local(
+        habit: &Habit,
+        facts: Option<&serde_json::Value>,
+        host: Option<&str>,
+    ) -> Self {
         Self::from_planned(
             habit.definition.planned.expect("validated Habit anchor"),
             facts,
+            host,
         )
     }
 
-    pub(super) fn from_planned(planned: Planned, facts: Option<&serde_json::Value>) -> Self {
+    pub(super) fn from_planned(
+        planned: Planned,
+        facts: Option<&serde_json::Value>,
+        host: Option<&str>,
+    ) -> Self {
         let frame = facts
             .and_then(|facts| facts.get("frame"))
             .and_then(|v| v.as_str())
@@ -72,14 +83,20 @@ impl SeriesBlock {
             .map(str::to_owned)
             .unwrap_or_else(|| match (planned.start.precision, planned.start.offset) {
                 (Precision::Day, _) => "DATE".into(),
-                (_, None) => "floating".into(),
+                (_, None) => host.unwrap_or("floating").into(),
                 (_, Some(offset)) if offset.local_minus_utc() == 0 => "UTC".into(),
                 (_, Some(offset)) => fixed_tzid(offset),
             });
         Self { planned, frame }
     }
 
-    pub(super) fn peer(calendar: &Calendar, event: &Event) -> Result<Self, String> {
+    /// The calendar's block. A time in `host`, the sync host's zone, reads as
+    /// a time without a zone, as the Habit writes it (platform Decision 77).
+    pub(super) fn peer(
+        calendar: &Calendar,
+        event: &Event,
+        host: Option<&str>,
+    ) -> Result<Self, String> {
         let start = event
             .properties()
             .get("DTSTART")
@@ -126,7 +143,33 @@ impl SeriesBlock {
             }),
             ..planned
         };
+        let planned = if host == Some(frame.as_str()) {
+            let unzoned = |bound: crate::domain::time::Bound| crate::domain::time::Bound {
+                offset: None,
+                ..bound
+            };
+            Planned {
+                start: unzoned(planned.start),
+                end: planned.end.map(unzoned),
+            }
+        } else {
+            planned
+        };
         Ok(Self { planned, frame })
+    }
+
+    /// Whether `floating` is this block written floating, when this block is
+    /// a time without a zone in the host's IANA zone (Decision 77).
+    pub(super) fn is_host_zoned_form_of(&self, floating: &Self) -> bool {
+        floating.frame == "floating"
+            && super::habit_time::iana_frame(&self.frame)
+            && self.planned.start.offset.is_none()
+            && self.planned.start.precision != Precision::Day
+            && Self {
+                frame: "floating".into(),
+                ..self.clone()
+            }
+            .equivalent(floating)
     }
 
     pub(super) fn equivalent(&self, other: &Self) -> bool {
@@ -158,7 +201,9 @@ impl SeriesBlock {
         if let Some(end) = self.planned.end {
             properties.push(bound_property("DTEND", end, tzid, true)?);
         }
+        // A time without a zone in a named zone is that zone's wall time.
         if let Some(tzid) = tzid
+            && self.planned.start.offset.is_some()
             && !self
                 .planned
                 .start

@@ -11,9 +11,7 @@ use crate::domain::habit_slots::occurrence_id;
 use crate::domain::{Action, Habit};
 use crate::workspace::MarkdownCharter;
 
-use super::habit_occurrences::{
-    overlay, pending_overrides, recurrence_id, series_in_host_zone, slot_key,
-};
+use super::habit_occurrences::{overlay, pending_overrides, recurrence_id, slot_key};
 use crate::reference::ReferenceEntity;
 use crate::workspace::WorkspaceError;
 use crate::workspace::actions::{
@@ -25,11 +23,12 @@ use crate::workspace::resource::{Effect, ResourceLocation};
 use super::habit_adoption::{HabitAdoption, PlanResourceState, append_lines};
 pub use super::habit_fields::{SeriesBlock, SeriesExceptions};
 use super::habit_fields::{description, equivalent_descriptions, facts};
-use super::habit_time::{fixed_timezone, fixed_tzid};
+use super::habit_time::{fixed_timezone, fixed_tzid, iana_timezone};
 use super::ics_write::write;
 use super::kind_change::HabitEnding;
 use super::reconcile::{OutcomeKind, Reconcile, kind, reconcile, reconcile_by, stamp_agreed};
 use super::sync_store::{PlansSyncStore, UID_FIELD};
+use crate::domain::time::Precision;
 
 const TITLE: &str = "habit_title";
 const RULE: &str = "habit_rrule";
@@ -121,18 +120,23 @@ impl SeriesFields {
             block: SeriesBlock::from_planned(
                 action.planned.ok_or("occurrence has no block")?,
                 None,
+                None,
             ),
             exceptions: SeriesExceptions::default(),
         })
     }
 
-    fn local(habit: &Habit, metadata: Option<&serde_json::Value>) -> Result<Self, String> {
+    fn local(
+        habit: &Habit,
+        metadata: Option<&serde_json::Value>,
+        host: Option<&str>,
+    ) -> Result<Self, String> {
         let facts = facts(metadata, habit.definition.id)?;
         Ok(Self {
             title: habit.definition.name.clone(),
             rule: habit.recurrence_rule.clone(),
             description: description(habit),
-            block: SeriesBlock::local(habit, facts),
+            block: SeriesBlock::local(habit, facts, host),
             exceptions: SeriesExceptions::local(facts)?,
         })
     }
@@ -181,6 +185,8 @@ pub struct HabitSeriesInput {
     ended: Vec<HabitEnding>,
     closed: Vec<HabitClosure>,
     pub(super) warnings: Vec<String>,
+    /// The sync host's IANA zone, when it has a name (platform Decision 77).
+    pub(super) host_zone: Option<String>,
     /// Immutable text reads obtained by the host for the resolved pulls.
     pub texts: BTreeMap<PathBuf, (ResourceLocation, String)>,
 }
@@ -192,8 +198,10 @@ impl HabitSeriesInput {
         charter: &MarkdownCharter,
         metadata: Option<&serde_json::Value>,
     ) -> Result<(), String> {
-        self.initial
-            .insert(habit.definition.id, SeriesFields::local(habit, metadata)?);
+        self.initial.insert(
+            habit.definition.id,
+            SeriesFields::local(habit, metadata, self.host_zone.as_deref())?,
+        );
         for sourced in &charter.actions {
             let action = &sourced.action;
             if action
@@ -217,7 +225,10 @@ impl HabitSeriesInput {
         event: &Event,
         metadata: Option<&serde_json::Value>,
     ) -> Result<(), String> {
-        let mut staged = Self::default();
+        let mut staged = Self {
+            host_zone: self.host_zone.clone(),
+            ..Self::default()
+        };
         staged.observe_master(
             habit,
             charter
@@ -255,7 +266,7 @@ impl HabitSeriesInput {
         }
         habit.validate()?;
         let mut proposed = habit.clone();
-        let block = match SeriesBlock::peer(calendar, event) {
+        let block = match SeriesBlock::peer(calendar, event, self.host_zone.as_deref()) {
             Ok(block) => Some(block),
             Err(error) => {
                 self.warnings.push(format!(
@@ -278,7 +289,7 @@ impl HabitSeriesInput {
             uid: event.get_uid().ok_or("missing calendar UID")?.to_owned(),
             path: path.to_path_buf(),
             calendar: resource.clone(),
-            local: SeriesFields::local(habit, metadata)?,
+            local: SeriesFields::local(habit, metadata, self.host_zone.as_deref())?,
             peer: SeriesFields {
                 title: title.to_owned(),
                 rule: proposed.recurrence_rule,
@@ -303,7 +314,11 @@ impl HabitSeriesInput {
         let mut pending = previous_pending.clone();
         let mut overrides = BTreeMap::new();
         let mut held = BTreeSet::new();
-        let host_zoned = series_in_host_zone(calendar, Some(&id.to_string()));
+        // A Habit written without a zone is in the host's zone (Decision 77).
+        let host_zoned = habit
+            .definition
+            .planned
+            .is_some_and(|p| p.start.precision != Precision::Day && p.start.offset.is_none());
         for (index, event) in calendar
             .components
             .iter()
@@ -471,6 +486,11 @@ impl HabitSeriesInput {
                     // An unreadable field is held, not treated as a missing
                     // resource (which would publish the local value).
                     block: peer_block.map_or(Reconcile::NoOp, |block| {
+                        // Decision 77: the calendar's floating time is this
+                        // host-zone time, so it is written again with the zone.
+                        if series.local.block.is_host_zoned_form_of(block) {
+                            return Reconcile::TakeAction(series.local.block.clone());
+                        }
                         reconcile_by(
                             &series.local.block,
                             blocks.get(&series.id),
@@ -1016,7 +1036,7 @@ fn override_block(
     master: &Event,
     block: &SeriesBlock,
 ) -> Result<SeriesBlock, String> {
-    let zoned = SeriesBlock::peer(calendar, master)
+    let zoned = SeriesBlock::peer(calendar, master, None)
         .ok()
         .filter(|series| series.frame.parse::<chrono_tz::Tz>().is_ok())
         .map(|series| SeriesBlock {
@@ -1027,17 +1047,25 @@ fn override_block(
     Ok(zoned.unwrap_or_else(|| block.clone()))
 }
 
-/// Define a ClearHead fixed-offset zone the first time a block written in it
-/// reaches this calendar.
+/// Define the zone a block is written in the first time it reaches this
+/// calendar: a ClearHead fixed-offset zone, or an IANA zone (Decision 77).
 fn add_fixed_zone(calendar: &mut Calendar, block: &SeriesBlock) -> Result<(), WorkspaceError> {
-    let Some(offset) = block.planned.start.offset else {
-        return Ok(());
-    };
     let defined = calendar.components.iter().any(|component| {
         matches!(component, CalendarComponent::Other(zone)
             if zone.component_kind() == "VTIMEZONE"
                 && zone.property_value("TZID") == Some(block.frame.as_str()))
     });
+    if !defined && super::habit_time::iana_frame(&block.frame) {
+        let zone: CalendarComponent = iana_timezone(&block.frame, block.planned.start.local)
+            .map_err(WorkspaceError::Parse)?
+            .parse()
+            .map_err(WorkspaceError::Parse)?;
+        calendar.components.push(zone);
+        return Ok(());
+    }
+    let Some(offset) = block.planned.start.offset else {
+        return Ok(());
+    };
     if block.frame == fixed_tzid(offset) && !defined {
         let zone: CalendarComponent = fixed_timezone(offset)
             .parse()

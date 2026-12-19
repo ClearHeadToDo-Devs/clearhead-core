@@ -1071,8 +1071,12 @@ fn occurrence_conflicts_resolve_by_action_uuid_and_share_the_series_calendar_wri
 }
 
 #[test]
-fn floating_and_utc_anchors_keep_their_value_forms() {
-    for (offset, suffix) in [("", ""), ("+00:00", "Z")] {
+fn a_utc_anchor_stays_utc_and_an_unzoned_one_takes_the_host_zone() {
+    // Decision 77: a time without a zone is in the sync host's zone.
+    for (offset, dtstart, zoned) in [
+        ("", "DTSTART;TZID=America/Los_Angeles:20261109T091500", true),
+        ("+00:00", "DTSTART:20261109T091500Z", false),
+    ] {
         const HABIT: &str = "01951111-0000-7000-8000-000000000031";
         let env = TestEnv::new();
         env.declare_root();
@@ -1080,16 +1084,15 @@ fn floating_and_utc_anchors_keep_their_value_forms() {
             "next.habits.actions",
             &format!("[ ] Review @2026-11-09T09:15{offset} R:FREQ=DAILY #{HABIT}\n"),
         );
-        env.command().args(["sync", "calendar"]).assert().success();
+        env.command()
+            .env("TZ", "America/Los_Angeles")
+            .args(["sync", "calendar"])
+            .assert()
+            .success();
         let event =
             fs::read_to_string(env.data_dir.join(format!("plans/{ROOT_ID}/{HABIT}.ics"))).unwrap();
-        assert!(
-            event
-                .lines()
-                .any(|line| line == format!("DTSTART:20261109T091500{suffix}")),
-            "{event}"
-        );
-        assert!(!event.contains("VTIMEZONE"), "{event}");
+        assert!(event.lines().any(|line| line == dtstart), "{event}");
+        assert_eq!(event.contains("VTIMEZONE"), zoned, "{event}");
     }
 }
 

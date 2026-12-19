@@ -74,6 +74,26 @@ pub struct CalendarSyncOptions {
     pub answers: clearhead_core::workspace::calendar::kind_change::KindAnswers,
     /// Choices for single conflicts, applied in order after `conflict`.
     pub conflicts: Vec<SyncConflictChoice>,
+    /// This machine's IANA zone (platform Decision 77): a time without a
+    /// zone goes to the calendar in it. `None` writes such a time floating.
+    pub host_zone: Option<String>,
+}
+
+/// This machine's IANA zone, for [`CalendarSyncOptions::host_zone`]: `TZ`
+/// when it names one, else the system's zone. A `TZ` that is not an IANA
+/// name (a POSIX rule such as `UTC0`) gives `None`, since it names no zone a
+/// calendar can carry. UTC is written `Etc/UTC`, as `UTC` already names the
+/// `Z` frame.
+pub fn host_zone() -> Option<String> {
+    let name = match std::env::var("TZ") {
+        Ok(tz) => tz.trim_start_matches(':').to_owned(),
+        Err(_) => iana_time_zone::get_timezone().ok()?,
+    };
+    let zone: chrono_tz::Tz = name.parse().ok()?;
+    Some(match zone.name() {
+        "UTC" | "Etc/UTC" | "Etc/Universal" | "Universal" | "Zulu" | "Etc/Zulu" => "Etc/UTC".into(),
+        other => other.to_owned(),
+    })
 }
 
 struct PreparedCalendarSync {
@@ -291,6 +311,7 @@ fn prepare_calendar_sync(
         &store,
         &options.answers,
         now,
+        options.host_zone.as_deref(),
         Uuid::now_v7,
         &|habits_file, name| read_template(&mounts, habits_file, name),
     )?;
@@ -301,8 +322,14 @@ fn prepare_calendar_sync(
         .filter(|a| !converted.contains(&a.id))
         .map(|a| (a.id, a.name.clone()))
         .collect();
-    let mut habit_exports =
-        plan_habit_exports(&workspace, &calendar_states, &metadata, &store, now)?;
+    let mut habit_exports = plan_habit_exports(
+        &workspace,
+        &calendar_states,
+        &metadata,
+        &store,
+        now,
+        options.host_zone.as_deref(),
+    )?;
     habit_exports.warnings.extend(found.warnings);
     for adoption in &found.habits {
         let location = ResourceLocation::workspace(logical_path(

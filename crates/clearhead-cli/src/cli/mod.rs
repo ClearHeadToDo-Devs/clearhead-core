@@ -1015,6 +1015,7 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
                         accept_all: *accept_all,
                     },
                     conflicts: Vec::new(),
+                    host_zone: clearhead_cli::filesystem::calendar::host_zone(),
                 },
             ),
         },

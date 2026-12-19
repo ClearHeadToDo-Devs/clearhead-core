@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Calendar sync writes a Habit whose block has no zone in the sync host's IANA zone (platform Decision 77): `DTSTART;TZID=<host>` with a VTIMEZONE built from chrono-tz through the new `calcard` dependency (MIT/Apache-2.0, 4 new crates). A floating series already on the calendar is rewritten once in the host's zone; its `F:` slot keys and occurrence ids do not change. `plan_habit_exports` and `adopt_series` take the host zone (`None` keeps writing floating), and `SeriesBlock::local`, `from_planned` and `peer` take it too.
+
 ### Fixed
 
 - A zoned or UTC `RECURRENCE-ID` on a series whose `DTSTART` is floating names the slot at that moment in the sync host's zone (platform Decision 77, specification Unreleased), and the moved block comes in as host-zone time without a zone. It used to key in its own frame (`U:`), never matching the series' `F:` slots, so the move waited forever. `slot_key` and `overlay` in `workspace::calendar::habit_occurrences` take whether the series is in the host's zone.

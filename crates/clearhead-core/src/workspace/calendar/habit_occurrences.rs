@@ -13,27 +13,32 @@ use crate::domain::time::{Bound, Precision};
 use super::habit_fields::SeriesBlock;
 use super::habit_time::read_bound;
 
-/// Whether a series start is written without a zone, which Decision 77 reads
-/// as the sync host's zone: a time that is neither a date, UTC nor zoned.
-pub(super) fn in_host_zone(start: &Property) -> bool {
-    start.params().get("TZID").is_none()
-        && !start.value().ends_with('Z')
+/// Whether a series start is in the sync host's zone (Decision 77): a time
+/// without a zone, or one in `host`, the host's IANA zone.
+pub(super) fn in_host_zone(start: &Property, host: Option<&str>) -> bool {
+    let tzid = start.params().get("TZID").map(|tzid| tzid.value());
+    !start.value().ends_with('Z')
         && start
             .params()
             .get("VALUE")
             .is_none_or(|kind| kind.value() != "DATE")
+        && (tzid.is_none() || tzid == host)
 }
 
 /// Whether the series `uid` in `calendar` is in the host's zone, read from
 /// its master's DTSTART.
-pub(super) fn series_in_host_zone(calendar: &Calendar, uid: Option<&str>) -> bool {
+pub(super) fn series_in_host_zone(
+    calendar: &Calendar,
+    uid: Option<&str>,
+    host: Option<&str>,
+) -> bool {
     calendar
         .components
         .iter()
         .filter_map(CalendarComponent::as_event)
         .find(|event| event.get_uid() == uid && event.property_value("RECURRENCE-ID").is_none())
         .and_then(|master| master.properties().get("DTSTART"))
-        .is_some_and(in_host_zone)
+        .is_some_and(|start| in_host_zone(start, host))
 }
 
 /// A zoned calendar time as the host's wall time at that moment, without a
@@ -121,7 +126,8 @@ pub(super) fn recurrence_id(
     // instant; hold it rather than write an override for the wrong slot.
     let mut probe = Event::new();
     probe.append_property(property.clone());
-    if slot_key(calendar, &probe, in_host_zone(start))?.as_str() != key {
+    // An F: key is a time without a zone: the series is in the host's zone.
+    if slot_key(calendar, &probe, key.starts_with("F:"))?.as_str() != key {
         return Err(format!("cannot name slot {key} in the series' time zone"));
     }
     Ok(property)
@@ -145,7 +151,7 @@ pub(super) fn overlay(
         action.description = Some(body.to_owned());
     }
     if event.property_value("DTSTART").is_some() {
-        let mut planned = SeriesBlock::peer(calendar, event)?.planned;
+        let mut planned = SeriesBlock::peer(calendar, event, None)?.planned;
         if host_zoned {
             planned.start = into_host_zone(planned.start);
             planned.end = planned.end.map(into_host_zone);

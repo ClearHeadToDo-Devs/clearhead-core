@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+### Added
+
+- `sync calendar` writes a Habit without a zone in this machine's zone (`TZ` when it names an IANA zone, else the system's), with a VTIMEZONE, so every device shows it at the same moment (platform Decision 77). A Habit already on the calendar as a floating time is rewritten once; its occurrences keep their ids. A `TZ` that names no IANA zone (such as `UTC0`) keeps writing floating times. One-off Actions are still written floating.
+
 ### Fixed
 
 - A phone that moves one occurrence of a Habit written without a zone, and names that occurrence with a zone, now moves that occurrence: the time is read in this machine's zone (platform Decision 77). The move used to wait forever, unmatched.

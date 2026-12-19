@@ -129,7 +129,7 @@ pub(super) fn habit_made_one_off(
     let root = &habit.definition;
     let open = open_occurrences(workspace, root.id);
     let current = open.last().map_or(root.planned, |a| a.planned);
-    let block = match SeriesBlock::peer(calendar, event) {
+    let block = match SeriesBlock::peer(calendar, event, None) {
         Ok(block) => pulled(current, &block.planned).map_or_else(String::new, |p| format!("@{p}")),
         Err(error) => format!("(unreadable block: {error})"),
     };
@@ -190,7 +190,7 @@ fn pulled(current: Option<Planned>, event: &Planned) -> Option<Planned> {
 }
 
 fn block(calendar: &Calendar, event: &Event) -> String {
-    match SeriesBlock::peer(calendar, event) {
+    match SeriesBlock::peer(calendar, event, None) {
         Ok(block) => format!("@{}", block.planned),
         Err(error) => format!("(unreadable block: {error})"),
     }
@@ -393,7 +393,7 @@ pub(super) fn end_habit(
         .find(|e| e.property_value("RECURRENCE-ID").is_none())
         .ok_or("no event")?;
     let uid = event.get_uid().ok_or("the event has no UID")?.to_owned();
-    let event_block = SeriesBlock::peer(calendar, event)?.planned;
+    let event_block = SeriesBlock::peer(calendar, event, None)?.planned;
     let plan_id = Some(plan_id_from_ics_uid(&uid));
     let (index, position) = workspace
         .charters
@@ -484,7 +484,7 @@ pub(super) fn revert_to_habit(
     metadata: Option<&serde_json::Value>,
     now: DateTime<Utc>,
 ) -> Result<String, String> {
-    let rendered = super::habit_projection::render_habit_master(habit, metadata, now)?;
+    let rendered = super::habit_projection::render_habit_master(habit, metadata, now, None)?;
     let series: Calendar = rendered.parse()?;
     let series = series
         .components

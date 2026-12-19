@@ -58,7 +58,7 @@ fn library_series_edit_preserves_facts_but_reorders_lines_and_augments_alarm() {
     );
     let now = "2026-11-01T00:00:00Z".parse().unwrap();
     let store = PlansSyncStore::new(std::path::Path::new("plans"));
-    let exports = plan_habit_exports(&workspace, &[], &BTreeMap::new(), &store, now).unwrap();
+    let exports = plan_habit_exports(&workspace, &[], &BTreeMap::new(), &store, now, None).unwrap();
     assert_eq!(exports.creations.len(), 1);
     let exported = &exports.creations[0].1.content;
     let alarm = "BEGIN:VALARM\r\nTRIGGER:-PT10M\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\n";

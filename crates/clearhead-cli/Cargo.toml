@@ -43,6 +43,10 @@ clearhead_core = { path = "../clearhead-core", version = "0.12.0", default-featu
 # Absorbed from clearhead-workspace-fs (the native filesystem adapter, now the
 # `filesystem` module) and clearhead-lsp (now the `lsp` module).
 blake3 = "1.8"
+# The host's IANA zone for calendar sync (platform Decision 77); already in the
+# tree through chrono.
+iana-time-zone = "0.1"
+chrono-tz = "0.10"
 dashmap = "6.1.0"
 dirs = "6.0.0"
 shellexpand = "3.1"

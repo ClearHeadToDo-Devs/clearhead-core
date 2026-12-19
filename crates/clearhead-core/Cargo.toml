@@ -27,6 +27,9 @@ spec-conformance = ["formatting", "dep:jsonschema"]
 # Shared domain, workspace, persistence, and configuration dependencies
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
+# VTIMEZONE components for IANA zones, from the same chrono-tz data (platform
+# Decision 77: a time without a zone goes to the calendar in the host's zone).
+calcard = { version = "0.3.14", default-features = false }
 icalendar = { version = "0.17.10", features = ["chrono-tz"] }
 iso8601 = "0.6"
 jsonschema = { version = "0.18", optional = true }
