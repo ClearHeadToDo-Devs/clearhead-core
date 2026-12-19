@@ -26,6 +26,11 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      # The zone-change tests run a host whose zone is a legacy name
+      # (US/Pacific, as tiny-server's was); Ubuntu ships those names apart.
+      - name: Install legacy time zone names
+        run: sudo apt-get install -y --no-install-recommends tzdata-legacy
+
       - name: Format
         run: cargo fmt --all --check
 
