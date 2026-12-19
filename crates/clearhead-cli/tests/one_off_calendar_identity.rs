@@ -252,7 +252,8 @@ fn a_peer_move_of_an_unzoned_one_off_is_pulled_unzoned_on_any_machine() {
 }
 
 #[test]
-fn a_peer_move_written_in_another_zone_is_pulled_as_host_wall_time() {
+fn a_peer_move_written_in_another_zone_is_pulled_as_host_wall_time_and_written_back_in_the_host_zone()
+ {
     let zone = "America/Los_Angeles";
     let (env, path) = pushed("vevent", zone, "2027-01-05T12:00/2027-01-05T13:00");
     let event = std::fs::read_to_string(&path).unwrap();
@@ -275,12 +276,16 @@ fn a_peer_move_written_in_another_zone_is_pulled_as_host_wall_time() {
         "{}",
         actions(&env)
     );
+    sync(&env, zone);
+    let event = std::fs::read_to_string(&path).unwrap();
+    assert_unzoned(&event, Some(zone), "DTSTART", "20270105T150000");
+    assert!(!event.contains("America/New_York"), "{event}");
     assert_idle(&env, zone);
 }
 
 #[test]
-fn a_floating_event_from_the_calendar_arrives_floating_on_any_machine() {
-    for (zone, _) in ZONES {
+fn a_floating_event_from_the_calendar_arrives_unzoned_and_goes_back_in_the_host_zone() {
+    for (zone, name) in ZONES {
         let env = TestEnv::new();
         env.declare_root();
         env.write_actions("next.actions", "");
@@ -294,6 +299,11 @@ fn a_floating_event_from_the_calendar_arrives_floating_on_any_machine() {
             "TZ={zone}: {}",
             actions(&env)
         );
+        sync(&env, zone);
+        let event =
+            std::fs::read_to_string(env.data_dir.join(format!("plans/{ROOT_ID}/phone.ics")))
+                .unwrap();
+        assert_unzoned(&event, name, "DTSTART", "20270105T120000");
         assert_idle(&env, zone);
     }
 }
@@ -334,6 +344,8 @@ fn a_phone_one_off_is_taken_in_in_its_written_frame_on_any_machine() {
                 "TZ={zone} {block}: {}",
                 actions(&env)
             );
+            // A floating time goes back to the calendar in the host's zone.
+            sync(&env, zone);
             assert_idle(&env, zone);
         }
     }
@@ -341,8 +353,10 @@ fn a_phone_one_off_is_taken_in_in_its_written_frame_on_any_machine() {
 
 #[test]
 fn a_one_off_keeps_its_wall_time_when_the_host_zone_changes() {
-    {
-        let (from, to) = ("America/Los_Angeles", "America/New_York");
+    for (from, to) in [
+        ("America/Los_Angeles", "America/New_York"),
+        ("US/Pacific", "America/Los_Angeles"),
+    ] {
         let block = "2027-01-05T12:00/2027-01-05T13:00";
         let (env, path) = pushed("vevent", from, block);
 
@@ -359,4 +373,63 @@ fn a_one_off_keeps_its_wall_time_when_the_host_zone_changes() {
         assert!(!event.contains(&format!("TZID:{from}\r\n")), "{event}");
         assert_idle(&env, to);
     }
+}
+
+#[test]
+fn an_unzoned_one_off_held_in_another_form_is_rewritten_in_the_host_zone() {
+    let zone = "America/Los_Angeles";
+    // 12:00 and 13:00 on the host, written floating, in UTC and in New York.
+    for (start, end) in [
+        ("DTSTART:20270105T120000", "DTEND:20270105T130000"),
+        ("DTSTART:20270105T200000Z", "DTEND:20270105T210000Z"),
+        (
+            "DTSTART;TZID=America/New_York:20270105T150000",
+            "DTEND;TZID=America/New_York:20270105T160000",
+        ),
+    ] {
+        let block = "2027-01-05T12:00/2027-01-05T13:00";
+        let (env, path) = pushed("vevent", zone, block);
+        let event = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace(&format!("DTSTART;TZID={zone}:20270105T120000"), start)
+            .replace(&format!("DTEND;TZID={zone}:20270105T130000"), end);
+        assert!(event.contains(start), "{event}");
+        std::fs::write(&path, event).unwrap();
+
+        sync(&env, zone);
+
+        assert!(
+            actions(&env).contains(&format!("@{block} ")),
+            "{start}: {}",
+            actions(&env)
+        );
+        let event = std::fs::read_to_string(&path).unwrap();
+        assert_unzoned(&event, Some(zone), "DTSTART", "20270105T120000");
+        assert_unzoned(&event, Some(zone), "DTEND", "20270105T130000");
+        assert_idle(&env, zone);
+    }
+}
+
+#[test]
+fn a_dated_one_off_held_as_a_time_is_rewritten_as_a_date() {
+    let zone = "America/Los_Angeles";
+    let (env, path) = pushed("vevent", zone, "2027-01-05");
+    let event = std::fs::read_to_string(&path).unwrap();
+    assert!(event.contains("DTSTART;VALUE=DATE:20270105\r\n"), "{event}");
+    // Midnight on the host, as a calendar might write an all-day block.
+    std::fs::write(
+        &path,
+        event.replace(
+            "DTSTART;VALUE=DATE:20270105\r\n",
+            "DTSTART:20270105T080000Z\r\n",
+        ),
+    )
+    .unwrap();
+
+    sync(&env, zone);
+
+    assert!(actions(&env).contains("@2027-01-05 "), "{}", actions(&env));
+    let event = std::fs::read_to_string(&path).unwrap();
+    assert!(event.contains("DTSTART;VALUE=DATE:20270105\r\n"), "{event}");
+    assert_idle(&env, zone);
 }

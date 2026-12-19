@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+### Changed
+
+- `sync calendar` writes every one-off back in the form it writes for the text, once both sides agree on the time: a date as an all-day date, and a time without a zone in this machine's zone (platform Decision 77). A one-off the calendar holds floating, in UTC or in another zone (a phone's edit, or one written before 0.13.0) is rewritten once, at the same moment; its text does not change.
+
 ### Fixed
 
 - Changing this machine's time zone, by renaming it (`US/Pacific` to `America/Los_Angeles`) or moving to another, keeps every Habit's wall time: `sync calendar` rewrites the series and its moved occurrences in the new zone, and waiting phone moves still find their occurrence (platform Decision 77). The series used to conflict on every run, and a waiting move was dropped. One-offs moved across zones keep their time too, and the old zone's definition leaves the calendar file.

@@ -19,7 +19,7 @@ use clearhead_core::workspace::calendar::plans::plan_collection_name;
 use clearhead_core::workspace::calendar::reconcile::{
     AppliedSync, CalendarSyncPreparationInput, SyncActionResourceState, SyncCodecMigration,
     SyncConflictChoice, SyncImport, SyncLifecycleEntry, SyncLifecycleKind, SyncMirrorResourceState,
-    SyncPlanLink, SyncPlanUnlink, SyncReport, plan_one_off_sync, prepare_sync,
+    SyncPlanLink, SyncPlanUnlink, SyncReport, plan_one_off_sync_in, prepare_sync,
     sync_import_actions_file,
 };
 use clearhead_core::workspace::calendar::sync_store::{PlansSyncStore, decode_plans_sync_store};
@@ -455,7 +455,12 @@ fn prepare_calendar_sync(
         .iter()
         .map(|resource| (resource.action_id, resource.location.clone()))
         .collect::<HashMap<_, _>>();
-    let mut report = plan_one_off_sync(&linked_model, &store, &one_off_plans)?;
+    let mut report = plan_one_off_sync_in(
+        &linked_model,
+        &store,
+        &one_off_plans,
+        options.host_zone.as_deref(),
+    )?;
     report.imports.extend(lifecycle_imports);
     report.habit_exports = habit_export_ids;
     report.habit_adoptions = adopted;

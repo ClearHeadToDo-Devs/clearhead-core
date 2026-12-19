@@ -38,6 +38,9 @@ pub struct ICSPlan {
     pub schedule_end: Option<DateTime<Local>>,
     /// The planned block in the frame the calendar wrote it, for a new Action.
     pub planned: Option<Planned>,
+    /// The zone DTSTART names (its TZID), which with `planned` is the form the
+    /// calendar holds the block in.
+    pub start_zone: Option<String>,
     /// Task-client fields present only when the observed codec is VTODO.
     pub task_fields: Option<PlanTaskFields>,
     /// Observed wire codec. Mutation follows the resource being patched rather
@@ -236,6 +239,11 @@ fn component_to_plan<T: Component>(
     Ok(Some(ICSPlan {
         path: path.to_path_buf(),
         planned: written_block(component, schedule_end),
+        start_zone: component
+            .properties()
+            .get("DTSTART")
+            .and_then(|start| start.params().get("TZID"))
+            .map(|tzid| tzid.value().to_owned()),
         schedule_end,
         task_fields: None,
         component_kind,

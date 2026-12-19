@@ -214,6 +214,13 @@ fn preferring_the_calendar_takes_its_whole_block() {
             "{codec}"
         );
         assert!(ws.event().is_some(), "{codec}");
+        // The calendar's UTC time goes back once in the host's zone (Decision 77).
+        ws.sync();
+        assert_eq!(
+            ws.block(),
+            Some(("20370105T090000Z".into(), Some("20370105T113000Z".into()))),
+            "{codec}"
+        );
         assert_eq!(ws.sync().applied, Default::default(), "{codec}");
     }
 }

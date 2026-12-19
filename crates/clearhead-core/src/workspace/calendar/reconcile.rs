@@ -5,7 +5,9 @@
 //! VTODO field is merged independently against its last-agreed value so a
 //! conflict in one field never blocks safe changes in another.
 
-use crate::domain::time::{planned_end, planned_start, with_planned_end, with_planned_start};
+use crate::domain::time::{
+    Planned, Precision, planned_end, planned_start, with_planned_end, with_planned_start,
+};
 use chrono::{DateTime, Local, Utc};
 use icalendar::{Calendar, CalendarComponent, Component, Event, Todo, TodoStatus};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -424,6 +426,18 @@ pub fn plan_one_off_sync(
     store: &PlansSyncStore,
     plans: &[ICSPlan],
 ) -> Result<SyncReport, WorkspaceError> {
+    plan_one_off_sync_in(model, store, plans, None)
+}
+
+/// [`plan_one_off_sync`] on a sync host whose IANA zone is `host`: a one-off
+/// whose block both sides agree on, but which the calendar holds in another
+/// form than sync writes, is written again (platform Decision 77).
+pub fn plan_one_off_sync_in(
+    model: &DomainModel,
+    store: &PlansSyncStore,
+    plans: &[ICSPlan],
+    host: Option<&str>,
+) -> Result<SyncReport, WorkspaceError> {
     let scheduled_bases: HashMap<Uuid, Time> = store.field_bases(SCHEDULED_AT_FIELD)?;
     let end_bases: HashMap<Uuid, Time> = store.field_bases(SCHEDULED_END_FIELD)?;
     let state_bases: HashMap<Uuid, ActionState> = store.field_bases(STATE_FIELD)?;
@@ -526,7 +540,7 @@ pub fn plan_one_off_sync(
                     None,
                 ),
             };
-        let (scheduled_at, scheduled_end) = reconcile_block(
+        let (mut scheduled_at, mut scheduled_end) = reconcile_block(
             (
                 planned_start(action.planned.as_ref()),
                 planned_end(action.planned.as_ref()),
@@ -534,6 +548,16 @@ pub fn plan_one_off_sync(
             (scheduled_bases.get(&action.id), end_bases.get(&action.id)),
             (resource.plan.dtstart, resource.schedule_end),
         );
+        let agreed = |outcome: &Reconcile<Time>| {
+            matches!(outcome, Reconcile::NoOp | Reconcile::Converged(_))
+        };
+        if agreed(&scheduled_at)
+            && agreed(&scheduled_end)
+            && !in_written_form(action.planned.as_ref(), resource, host)
+        {
+            scheduled_at = Reconcile::TakeAction(planned_start(action.planned.as_ref()));
+            scheduled_end = Reconcile::TakeAction(planned_end(action.planned.as_ref()));
+        }
         let entry = SyncEntry {
             action_id: action.id,
             uid,
@@ -552,6 +576,26 @@ pub fn plan_one_off_sync(
         }
     }
     Ok(report)
+}
+
+/// Whether the calendar holds a one-off's block in the form sync writes for
+/// its text: a date as a DATE, and a time without a zone in the host's zone,
+/// or floating on a host whose zone has no IANA name (Decision 77). A time with
+/// an offset keeps the frame it was written in.
+fn in_written_form(action: Option<&Planned>, plan: &ICSPlan, host: Option<&str>) -> bool {
+    let (Some(action), Some(calendar)) = (action, plan.planned.as_ref()) else {
+        return true;
+    };
+    if action.start.precision == Precision::Day {
+        return calendar.start.precision == Precision::Day;
+    }
+    if action.start.offset.is_some() {
+        return true;
+    }
+    match host {
+        Some(host) => plan.start_zone.as_deref() == Some(host),
+        None => calendar.start.offset.is_none() && plan.start_zone.is_none(),
+    }
 }
 
 /// Merge a planned block. Its start and end reconcile independently while both

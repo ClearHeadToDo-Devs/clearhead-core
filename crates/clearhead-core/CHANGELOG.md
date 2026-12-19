@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `plan_one_off_sync_in` takes the sync host's zone: a one-off whose block both sides agree on, but which the calendar holds in another form than sync writes (a date as a DATE-TIME; a time without a zone floating, in UTC or in a zone other than the host's), is pushed again (platform Decision 77). `plan_one_off_sync` keeps its behaviour. `ICSPlan::start_zone`, a new public field, carries DTSTART's TZID, so code that builds the struct by hand must set it.
+
 ### Fixed
 
 - A series sync last wrote in the host's previous zone (the merge base's `habit_block` frame) keeps its wall time when the host's zone changes (platform Decision 77, specification Unreleased): it is read in the host's zone, its master, overrides, `EXDATE`/`RDATE` and waiting overrides are relabelled into it, and the master is pushed. It used to read as a calendar edit in another zone, a conflict on every run, and waiting overrides keyed `F:` were dropped as naming no occurrence. A one-off mirror drops VTIMEZONEs no time names any more. New `habit_time::rezone` and `prune_zones`.
