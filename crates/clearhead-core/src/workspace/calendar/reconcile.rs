@@ -238,6 +238,9 @@ pub struct SyncReport {
     pub kind_restored: Vec<(Uuid, String)>,
     /// Habits completed because their series was deleted on the calendar.
     pub habit_closures: Vec<(Uuid, String)>,
+    /// Calendar resources that do not read cleanly, by path, with the reason.
+    /// Sync leaves them as they are and reads no event as deleted meanwhile.
+    pub held: Vec<(String, String)>,
     pub warnings: Vec<String>,
 }
 
@@ -282,6 +285,7 @@ impl SyncReport {
             && self.kind_ended.is_empty()
             && self.kind_restored.is_empty()
             && self.habit_closures.is_empty()
+            && self.held.is_empty()
             && self.warnings.is_empty()
     }
 

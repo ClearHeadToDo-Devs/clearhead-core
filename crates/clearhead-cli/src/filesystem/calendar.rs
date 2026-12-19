@@ -260,6 +260,11 @@ fn prepare_calendar_sync(
             "plans vdir changed while calendar sync was being read".into(),
         ));
     }
+    // A resource that does not read cleanly is held, and while one is held no
+    // event's absence is a deletion (ics_schedule_spec.md, VEVENT-only
+    // integration): the held resource may be the missing event.
+    let held = hold_unreadable(&mut observation.resources);
+    let hold_absent = !held.is_empty();
 
     let plans_root = mounts.plans_root();
     let store_path = WorkspacePath::new("sync/plans.json")
@@ -294,7 +299,7 @@ fn prepare_calendar_sync(
             break;
         }
     }
-    if !options.force_delete && !store.actions.is_empty() && !populated_history {
+    if !options.force_delete && !hold_absent && !store.actions.is_empty() && !populated_history {
         return Err(WorkspaceError::Actions(
             "sync calendar refused: plans vdir is missing or every collection with sync history is empty; restore the calendar or use --force-delete to accept these deletions".into(),
         ));
@@ -329,6 +334,7 @@ fn prepare_calendar_sync(
         &store,
         now,
         options.host_zone.as_deref(),
+        hold_absent,
     )?;
     habit_exports.warnings.extend(found.warnings);
     for adoption in &found.habits {
@@ -472,6 +478,7 @@ fn prepare_calendar_sync(
     report.kind_ended = ended;
     report.kind_restored = found.restored;
     report.habit_closures = habit_exports.series.closures();
+    report.held = held;
     report.warnings.extend(habit_exports.warnings);
     let mut mirror_resources = linked_mirrors;
     // A charter whose document declares no id owns no collection, so its
@@ -527,6 +534,7 @@ fn prepare_calendar_sync(
     }
     let mut plan_unlinks = Vec::new();
     let mut lifecycle = Vec::new();
+    let mut absent_while_held = HashSet::new();
     for action in linked_model.all_actions() {
         let Some(plan_id) = action.plan_id else {
             continue;
@@ -537,6 +545,10 @@ fn prepare_calendar_sync(
         }
         let calendar_location = linked_locations.get(&action.id).cloned();
         let calendar_deleted = !observed_one_off_plan_ids.contains(&plan_id);
+        if calendar_deleted && hold_absent {
+            absent_while_held.insert(action.id);
+            continue;
+        }
         let action_unscheduled = report.unschedules(action);
         if calendar_deleted || action_unscheduled {
             let kind = if action_unscheduled {
@@ -565,9 +577,9 @@ fn prepare_calendar_sync(
 
     plan_links.retain(|link| !unlink_ids.contains(&link.action_id));
     report.lifecycle = lifecycle;
-    report
-        .entries
-        .retain(|entry| !unlink_ids.contains(&entry.action_id));
+    report.entries.retain(|entry| {
+        !unlink_ids.contains(&entry.action_id) && !absent_while_held.contains(&entry.action_id)
+    });
     let codec_migrations = if report.tally().conflict == 0 {
         let migrations = prepare_codec_migrations(&observation.resources, configured_component)?;
         if !migrations.is_empty() {
@@ -729,6 +741,22 @@ fn plan_resource_states(
             })
         })
         .collect()
+}
+
+/// Take out each resource that does not read cleanly, returning its path and
+/// why, so the rest of the vdir syncs without it.
+fn hold_unreadable(resources: &mut Vec<CalendarResource>) -> Vec<(String, String)> {
+    let mut held = Vec::new();
+    resources.retain(|resource| {
+        let reason = match std::str::from_utf8(&resource.bytes) {
+            Ok(source) => clearhead_core::workspace::calendar::unreadable_reason(source),
+            Err(error) => Some(format!("is not UTF-8: {error}")),
+        };
+        let Some(reason) = reason else { return true };
+        held.push((resource.location.path.as_str().to_owned(), reason));
+        false
+    });
+    held
 }
 
 struct ObservedOneOffPlan {

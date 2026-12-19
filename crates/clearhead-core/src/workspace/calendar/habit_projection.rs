@@ -37,6 +37,7 @@ pub fn plan_habit_exports(
     store: &PlansSyncStore,
     now: DateTime<Local>,
     host_zone: Option<&str>,
+    hold_absent: bool,
 ) -> Result<HabitExports, WorkspaceError> {
     let mut exports = HabitExports::default();
     exports.series.host_zone = host_zone.map(str::to_owned);
@@ -158,6 +159,12 @@ pub fn plan_habit_exports(
     for (uid, (charter, collection, habit, metadata)) in habits {
         let id = habit.definition.id;
         if observed.contains(&uid) || habit.definition.state.is_terminal() {
+            continue;
+        }
+        // While a calendar resource is held, a synced series' absence is not
+        // a deletion: the held resource may be it, so neither close the Habit
+        // nor write its series again.
+        if hold_absent && has_series_bases(store, id) {
             continue;
         }
         if has_series_bases(store, id)

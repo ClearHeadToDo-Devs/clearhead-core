@@ -146,7 +146,11 @@ pub fn sync_calendar(
             "Dry run complete. {} push, {} pull, {} converged, {} conflict.",
             tally.take_action, tally.take_calendar, tally.converged, tally.conflict
         );
-        exit_if_unresolved(tally.conflict, preview.report.kind_changes.len());
+        exit_if_unresolved(
+            tally.conflict,
+            preview.report.kind_changes.len(),
+            preview.report.held.len(),
+        );
         return Ok(());
     }
 
@@ -173,6 +177,7 @@ pub fn sync_calendar(
     render_sync_report(&result.report);
     emit_conversions(&result.report);
     let deferred = result.report.kind_changes.len();
+    let held = result.report.held.len();
 
     if result.report.is_empty() {
         println!("Already in sync.");
@@ -185,7 +190,7 @@ pub fn sync_calendar(
         "Sync complete. {} push, {} pull, {} converged, {} conflict.",
         applied.take_action, applied.take_calendar, applied.converged, applied.conflict
     );
-    exit_if_unresolved(applied.conflict, deferred);
+    exit_if_unresolved(applied.conflict, deferred, held);
     Ok(())
 }
 
@@ -209,9 +214,9 @@ fn emit_conversions(report: &clearhead_core::SyncReport) {
 /// decide, distinct from `1` for a sync that could not run.
 const UNRESOLVED_CONFLICTS: i32 = 2;
 
-/// Fail a sync that left conflicts or kind changes for a person to decide,
-/// so automation notices them.
-fn exit_if_unresolved(conflicts: usize, kind_changes: usize) {
+/// Fail a sync that left conflicts, kind changes or held calendar files for a
+/// person to settle, so automation notices them.
+fn exit_if_unresolved(conflicts: usize, kind_changes: usize, held: usize) {
     if conflicts > 0 {
         eprintln!(
             "{conflicts} conflict(s) left unresolved; choose a side with `clearhead sync calendar --conflict action|calendar [--action <id>]`"
@@ -222,7 +227,12 @@ fn exit_if_unresolved(conflicts: usize, kind_changes: usize) {
             "{kind_changes} kind change(s) proposed and deferred: nothing changed for them, and the next sync asks again; answer with `clearhead sync calendar --accept '#<id>'`, `--revert '#<id>'` or `--accept-all`"
         );
     }
-    if conflicts > 0 || kind_changes > 0 {
+    if held > 0 {
+        eprintln!(
+            "{held} calendar file(s) held: they are left as they are, and no event is read as deleted until each reads cleanly or is removed"
+        );
+    }
+    if conflicts > 0 || kind_changes > 0 || held > 0 {
         std::process::exit(UNRESOLVED_CONFLICTS);
     }
 }
@@ -230,6 +240,9 @@ fn exit_if_unresolved(conflicts: usize, kind_changes: usize) {
 fn render_sync_report(report: &clearhead_core::SyncReport) {
     for warning in &report.warnings {
         eprintln!("{}", warning);
+    }
+    for (path, reason) in &report.held {
+        eprintln!("held {path}: {reason}");
     }
     for import in &report.imports {
         println!(

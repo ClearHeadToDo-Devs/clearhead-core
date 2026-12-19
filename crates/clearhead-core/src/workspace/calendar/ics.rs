@@ -66,6 +66,50 @@ pub fn plan_id_from_ics_uid(uid: &str) -> uuid::Uuid {
 
 /// Observe event/task identities without requiring a legacy Plan-compatible
 /// schedule (native Habits can use custom time zones). No filesystem reads.
+/// Why a plans resource does not read cleanly, or `None` when it does
+/// (ics_schedule_spec.md, VEVENT-only integration): it does not parse, holds
+/// no event or task, or has a component without a UID or a master without
+/// SUMMARY or DTSTART. (A start or end that is present but cannot be read
+/// still refuses the sync, as before.) Sync holds such
+/// a resource and, while any is held, reads no event as deleted, because the
+/// held one may be the event it is missing.
+pub fn unreadable_reason(content: &str) -> Option<String> {
+    let calendar: Calendar = match content.parse() {
+        Ok(calendar) => calendar,
+        Err(error) => return Some(format!("does not parse: {error}")),
+    };
+    let mut components = 0;
+    for component in &calendar.components {
+        let problem = match component {
+            CalendarComponent::Event(event) => component_problem(event),
+            CalendarComponent::Todo(todo) => component_problem(todo),
+            _ => continue,
+        };
+        components += 1;
+        if problem.is_some() {
+            return problem;
+        }
+    }
+    (components == 0).then(|| "holds no event".to_owned())
+}
+
+fn component_problem<T: Component>(component: &T) -> Option<String> {
+    let Some(uid) = component.get_uid() else {
+        return Some("an event has no UID".to_owned());
+    };
+    if component.property_value("RECURRENCE-ID").is_some() {
+        return None;
+    }
+    if component.get_summary().is_none() {
+        return Some(format!("event {uid} has no SUMMARY"));
+    }
+    component
+        .properties()
+        .get("DTSTART")
+        .is_none()
+        .then(|| format!("event {uid} has no DTSTART"))
+}
+
 pub fn calendar_component_uids(content: &str) -> Result<Vec<String>, WorkspaceError> {
     let calendar: Calendar = content.parse().map_err(WorkspaceError::Parse)?;
     Ok(calendar

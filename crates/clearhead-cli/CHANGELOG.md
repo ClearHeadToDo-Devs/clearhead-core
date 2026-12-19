@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## Unreleased
+
+### Fixed
+
+- `sync calendar` holds a calendar file that does not read cleanly (it does not parse, holds no event, or an event lacks a UID, a title or a start): it leaves the file as it is, prints `held <path>: <reason>`, and exits 2 like a conflict. While a file is held, no event is read as deleted, so a linked action keeps its schedule and a Habit stays open; everything else syncs. A file with one line ending in a bare LF used to hide its event's UID, and sync unscheduled the action or completed the Habit. A file that does not parse used to stop the whole sync.
+
 ## 0.14.0 - 2026-12-19
 
 Ships Core 0.14.0 and specification v0.15.0; grammar v0.14.0 stays pinned. Changing this machine's time zone keeps every time's wall time, and one-offs go back to the calendar in the form sync writes for them.

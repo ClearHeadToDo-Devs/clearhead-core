@@ -28,7 +28,7 @@ pub mod undecided;
 pub use ics::{
     ICSPlan, PlanActionProjection, PlanTaskFields, action_to_vtodo, actions_to_icalendar,
     plan_to_vevent, plan_to_vtodo, plans_to_icalendar, plans_to_icalendar_with_component,
-    render_plan_resource_with_component,
+    render_plan_resource_with_component, unreadable_reason,
 };
 pub use plans::{
     action_mirror_path, plan_collection_name, plan_file_name, plan_output_path, slugify,
