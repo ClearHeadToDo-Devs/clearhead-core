@@ -964,6 +964,10 @@ fn edit_component(
     recurrence_id: Option<&Property>,
     entry: &HabitSeriesEntry,
 ) -> Result<(), WorkspaceError> {
+    let block = match &entry.block {
+        Reconcile::TakeAction(block) => Some(written_block(calendar, uid, recurrence_id, block)?),
+        _ => None,
+    };
     let event = calendar
         .events_mut()
         .find(|event| {
@@ -1009,7 +1013,7 @@ fn edit_component(
                 .collect(),
         );
     }
-    if let Reconcile::TakeAction(block) = &entry.block {
+    if let Some(block) = &block {
         replace(
             &["DTSTART", "DTEND"],
             block.properties().map_err(WorkspaceError::Parse)?,
@@ -1021,10 +1025,30 @@ fn edit_component(
             exceptions.properties().map_err(WorkspaceError::Parse)?,
         );
     }
-    if let Reconcile::TakeAction(block) = &entry.block {
+    if let Some(block) = &block {
         add_fixed_zone(calendar, block)?;
     }
     Ok(())
+}
+
+/// The block as the calendar gets it: an override of a floating time takes
+/// the series zone, as a new override does (Decision 77); the master and
+/// every other frame keep theirs.
+fn written_block(
+    calendar: &Calendar,
+    uid: &str,
+    recurrence_id: Option<&Property>,
+    block: &SeriesBlock,
+) -> Result<SeriesBlock, WorkspaceError> {
+    let master = calendar.events().find(|event| {
+        event.get_uid() == Some(uid) && event.property_value("RECURRENCE-ID").is_none()
+    });
+    match master {
+        Some(master) if recurrence_id.is_some() && block.frame == "floating" => {
+            override_block(calendar, master, block).map_err(WorkspaceError::Parse)
+        }
+        _ => Ok(block.clone()),
+    }
 }
 
 /// An override for an occurrence the calendar so far shows only through its

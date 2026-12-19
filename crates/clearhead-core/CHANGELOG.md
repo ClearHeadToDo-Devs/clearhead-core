@@ -4,6 +4,12 @@ All notable changes to clearhead-core will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A local edit of an occurrence of a Habit without a zone writes its override in the series master's IANA zone (platform Decision 77), as a new override already did; the floating block used to replace it. The merge base keeps the block without a zone, so the next sync is idle.
+
 ## [0.13.0] - 2026-12-19
 
 Included in the ClearHead 0.13.0 binary release. Declares specification v0.14.0 and uses registry tree-sitter-actions `=0.14.0`.

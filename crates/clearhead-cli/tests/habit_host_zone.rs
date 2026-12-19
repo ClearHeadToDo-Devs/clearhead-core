@@ -156,6 +156,34 @@ fn a_phone_move_in_the_host_zone_lands_as_an_unzoned_time() {
 }
 
 #[test]
+fn a_local_move_of_an_unzoned_occurrence_goes_to_the_calendar_in_the_host_zone() {
+    let env = TestEnv::new();
+    let (path, _) = habit(&env);
+    run(&env, Some(LA), &["sync", "calendar"]);
+    run(&env, Some(LA), &["apply", "habits"]);
+    let occurrences = env.data_dir.join("charters/next.actions");
+    let text = fs::read_to_string(&occurrences).unwrap();
+    assert!(text.contains("@2026-11-10T12:00 "), "{text}");
+    fs::write(
+        &occurrences,
+        text.replace("@2026-11-10T12:00 ", "@2026-11-10T09:00/2026-11-10T09:30 "),
+    )
+    .unwrap();
+
+    run(&env, Some(LA), &["sync", "calendar"]);
+
+    let resource = fs::read_to_string(&path).unwrap();
+    for line in [
+        format!("DTSTART;TZID={LA}:20261110T090000\r\n"),
+        format!("DTEND;TZID={LA}:20261110T093000\r\n"),
+    ] {
+        assert!(resource.contains(&line), "{resource}");
+    }
+    assert!(!resource.contains("DTSTART:20261110"), "{resource}");
+    assert_stable(&env, Some(LA));
+}
+
+#[test]
 fn a_series_made_on_the_phone_in_the_host_zone_becomes_an_unzoned_habit() {
     let env = TestEnv::new();
     env.declare_root();
