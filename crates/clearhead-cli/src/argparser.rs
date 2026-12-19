@@ -1175,7 +1175,7 @@ pub enum SyncTarget {
         #[arg(long, value_enum)]
         conflict: Option<ConflictResolutionArg>,
 
-        /// Apply --conflict only to this action: '#<uuid or prefix>' (quoted) or urn:uuid:<uuid>
+        /// Apply --conflict only to this action or Habit: alias, '#<uuid or prefix>' (quoted) or urn:uuid:<uuid>
         #[arg(long, requires = "conflict")]
         action: Option<String>,
 

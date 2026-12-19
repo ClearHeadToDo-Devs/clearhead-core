@@ -257,6 +257,41 @@ fn calendar_rdates_land_on_the_native_habit() {
 }
 
 #[test]
+fn a_habit_conflict_is_settled_for_one_habit_by_its_alias() {
+    let (env, path, original) = series_fixture("2026-11-09T09:00", "=review $Base$");
+    env.write_actions(
+        "next.habits.actions",
+        &original.replace("$Base$", "$Local$"),
+    );
+    let peer = fs::read_to_string(&path)
+        .unwrap()
+        .replace("DESCRIPTION:Base", "DESCRIPTION:Phone");
+    fs::write(&path, &peer).unwrap();
+    env.command()
+        .args(["sync", "calendar"])
+        .assert()
+        .code(2)
+        .stdout(contains("conflict description"));
+    env.command()
+        .args([
+            "sync",
+            "calendar",
+            "--conflict",
+            "action",
+            "--action",
+            "review",
+        ])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("DESCRIPTION:Local")
+    );
+    assert_series_stable(&env);
+}
+
+#[test]
 fn a_description_conflict_does_not_block_safe_block_and_exception_edits() {
     let (env, path, original) = series_fixture("2026-11-09T09:00", "$Base$");
     env.write_actions(

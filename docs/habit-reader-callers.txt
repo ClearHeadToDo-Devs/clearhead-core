@@ -10,7 +10,7 @@
 4 crates/clearhead-cli/src/cli/orient.rs
 1 crates/clearhead-cli/src/cli/query.rs
 1 crates/clearhead-cli/src/cli/resolver.rs
-2 crates/clearhead-cli/src/cli/service.rs
+3 crates/clearhead-cli/src/cli/service.rs
 4 crates/clearhead-cli/src/cli/template.rs
 1 crates/clearhead-cli/src/display/detail.rs
 6 crates/clearhead-cli/src/display/tree.rs

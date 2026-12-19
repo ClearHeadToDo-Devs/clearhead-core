@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Fixed
 
 - `sync calendar` holds a calendar file that does not read cleanly (it does not parse, holds no event, or an event lacks a UID, a title or a start): it leaves the file as it is, prints `held <path>: <reason>`, and exits 2 like a conflict. While a file is held, no event is read as deleted, so a linked action keeps its schedule and a Habit stays open; everything else syncs. A file with one line ending in a bare LF used to hide its event's UID, and sync unscheduled the action or completed the Habit. A file that does not parse used to stop the whole sync.
+- `sync calendar --conflict … --action` accepts an action's or Habit's alias, as other verbs do. It used to answer "no unresolved calendar conflict matches" for an alias even when that action had a conflict; only an id worked.
 - `doctor` reports a held calendar file as an error (`held-calendar-file`), with the reason, so a held file shows up beside the other findings and not only in sync's output.
 
 ## 0.14.0 - 2026-12-19

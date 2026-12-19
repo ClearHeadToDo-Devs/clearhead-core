@@ -105,6 +105,9 @@ pub fn sync_calendar(
     options: clearhead_cli::filesystem::CalendarSyncOptions,
 ) -> anyhow::Result<()> {
     ctx.require_source_integrity("sync calendar")?;
+    let action = action
+        .map(|query| conflict_reference(ctx, &query))
+        .transpose()?;
     let choice = conflict_choice(conflict, action);
     let mut options = options;
 
@@ -219,7 +222,7 @@ const UNRESOLVED_CONFLICTS: i32 = 2;
 fn exit_if_unresolved(conflicts: usize, kind_changes: usize, held: usize) {
     if conflicts > 0 {
         eprintln!(
-            "{conflicts} conflict(s) left unresolved; choose a side with `clearhead sync calendar --conflict action|calendar [--action <id>]`"
+            "{conflicts} conflict(s) left unresolved; choose a side with `clearhead sync calendar --conflict action|calendar [--action <alias or id>]`"
         );
     }
     if kind_changes > 0 {
@@ -313,6 +316,39 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
             ),
         }
     }
+}
+
+/// `--action` names an Action or Habit by any reference. A sync's conflicts
+/// carry ids only, so an alias or alias path becomes its `urn:uuid:` form here;
+/// an id reference, and an alias that names nothing or more than one item, is
+/// passed on as written for the conflicts to match or refuse.
+fn conflict_reference(ctx: &CommandContext, query: &str) -> anyhow::Result<String> {
+    let query = super::resolver::reference_argument(ctx, query)?.into_owned();
+    if query.starts_with('#') || query.starts_with("urn:uuid:") {
+        return Ok(query);
+    }
+    let read = clearhead_cli::filesystem::read_workspace(&ctx.data_dir)?;
+    let matches: Vec<_> = read
+        .charters
+        .iter()
+        .flat_map(|charter| {
+            let habits = charter
+                .habits
+                .iter()
+                .flat_map(|habit| std::iter::once(&habit.definition).chain(&habit.children));
+            charter
+                .actions
+                .iter()
+                .map(|sourced| &sourced.action)
+                .chain(habits)
+        })
+        .filter(|action| action.alias.as_deref() == Some(query.as_str()))
+        .map(|action| action.id)
+        .collect();
+    Ok(match matches.as_slice() {
+        [id] => format!("urn:uuid:{id}"),
+        _ => query,
+    })
 }
 
 fn conflict_choice(
