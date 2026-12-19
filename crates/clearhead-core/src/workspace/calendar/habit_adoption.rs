@@ -152,7 +152,7 @@ pub fn adopt_series(
             && !habit.definition.state.is_terminal()
         {
             found.kind_changes.push(kind_change::habit_made_one_off(
-                workspace, habit, location, &calendar, event,
+                workspace, habit, location, &calendar, event, host_zone,
             ));
             made_one_off.push((resource, habit.definition.id));
             continue;
@@ -170,7 +170,7 @@ pub fn adopt_series(
             && let Some(event) = event
         {
             found.kind_changes.push(kind_change::one_off_made_recurring(
-                workspace, action, location, &calendar, event,
+                workspace, action, location, &calendar, event, host_zone,
             ));
             found.held.push((location.clone(), plan_id));
             made_recurring.push((resource, action.id, plan_id));
@@ -243,8 +243,13 @@ pub fn adopt_series(
                     find_action(workspace, id).ok_or_else(|| failed("no Action".into()))?;
                 found.reverts.push(SyncCalendarWrite {
                     location: resource.location.clone(),
-                    content: kind_change::revert_to_one_off(&resource.source, uid, action)
-                        .map_err(failed)?,
+                    content: kind_change::revert_to_one_off(
+                        &resource.source,
+                        uid,
+                        action,
+                        host_zone,
+                    )
+                    .map_err(failed)?,
                 });
                 found.reverted.push((id, name));
             }
@@ -265,8 +270,9 @@ pub fn adopt_series(
         let calendar: Calendar = resource.source.parse().map_err(failed)?;
         match answer {
             KindAnswer::Accept => {
-                let ending = kind_change::end_habit(workspace, &calendar, id, Bound::minute(now))
-                    .map_err(failed)?;
+                let ending =
+                    kind_change::end_habit(workspace, &calendar, id, Bound::minute(now), host_zone)
+                        .map_err(failed)?;
                 found.endings.push(ending);
             }
             KindAnswer::Revert => {
@@ -283,6 +289,7 @@ pub fn adopt_series(
                         habit,
                         charter.plans_dir.as_ref().and_then(|dir| sidecars.get(dir)),
                         now.to_utc(),
+                        host_zone,
                     )
                     .map_err(failed)?,
                 });

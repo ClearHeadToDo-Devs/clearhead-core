@@ -752,3 +752,45 @@ fn a_floating_one_off_made_recurring_becomes_a_floating_habit_on_any_machine() {
         assert_eq!(snapshot_tree(&env.data_dir), before, "TZ={zone}");
     }
 }
+
+#[test]
+fn reverting_an_unzoned_one_off_made_recurring_writes_it_in_the_host_zone() {
+    let la = "America/Los_Angeles";
+    let env = TestEnv::new();
+    env.declare_root();
+    env.write_actions(
+        "next.actions",
+        &format!("[ ] Dentist @2026-11-10T09:00/2026-11-10T10:00 #{ACTION}\n"),
+    );
+    env.command()
+        .env("TZ", la)
+        .args(["sync", "calendar"])
+        .assert()
+        .success();
+    let path = make_weekly(&env);
+
+    env.command()
+        .env("TZ", la)
+        .args(["sync", "calendar", "--revert", &format!("#{ACTION}")])
+        .assert()
+        .success();
+
+    let event = fs::read_to_string(&path).unwrap();
+    assert!(!event.contains("RRULE:FREQ=WEEKLY"), "{event}");
+    assert!(
+        event.contains("DTSTART;TZID=America/Los_Angeles:20261110T090000\r\n"),
+        "{event}"
+    );
+    assert!(
+        event.contains("BEGIN:VTIMEZONE\r\nTZID:America/Los_Angeles\r\n"),
+        "{event}"
+    );
+    let before = snapshot_tree(&env.data_dir);
+    env.command()
+        .env("TZ", la)
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .stdout(contains("Already in sync."));
+    assert_eq!(snapshot_tree(&env.data_dir), before);
+}

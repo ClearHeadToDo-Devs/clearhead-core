@@ -85,6 +85,7 @@ pub(super) fn one_off_made_recurring(
     location: &ResourceLocation,
     calendar: &Calendar,
     event: &Event,
+    host: Option<&str>,
 ) -> KindChange {
     let rule = event.property_value("RRULE").unwrap_or_default().trim();
     let children = workspace
@@ -107,7 +108,7 @@ pub(super) fn one_off_made_recurring(
         name: action.name.clone(),
         direction: KindDirection::OneOffToRecurring,
         location: location.clone(),
-        block: format!("{} R:{rule}", block(calendar, event)),
+        block: format!("{} R:{rule}", block(calendar, event, host)),
         state: action.state,
         priority: action.priority,
         contexts: action.contexts.clone().unwrap_or_default(),
@@ -125,11 +126,12 @@ pub(super) fn habit_made_one_off(
     location: &ResourceLocation,
     calendar: &Calendar,
     event: &Event,
+    host: Option<&str>,
 ) -> KindChange {
     let root = &habit.definition;
     let open = open_occurrences(workspace, root.id);
     let current = open.last().map_or(root.planned, |a| a.planned);
-    let block = match SeriesBlock::peer(calendar, event, None) {
+    let block = match SeriesBlock::peer(calendar, event, host) {
         Ok(block) => pulled(current, &block.planned).map_or_else(String::new, |p| format!("@{p}")),
         Err(error) => format!("(unreadable block: {error})"),
     };
@@ -189,8 +191,8 @@ fn pulled(current: Option<Planned>, event: &Planned) -> Option<Planned> {
     )
 }
 
-fn block(calendar: &Calendar, event: &Event) -> String {
-    match SeriesBlock::peer(calendar, event, None) {
+fn block(calendar: &Calendar, event: &Event, host: Option<&str>) -> String {
+    match SeriesBlock::peer(calendar, event, host) {
         Ok(block) => format!("@{}", block.planned),
         Err(error) => format!("(unreadable block: {error})"),
     }
@@ -320,6 +322,7 @@ pub(super) fn revert_to_one_off(
     source: &str,
     uid: &str,
     action: &Action,
+    host: Option<&str>,
 ) -> Result<String, String> {
     let mut calendar: Calendar = source.parse()?;
     calendar.components.retain(|component| {
@@ -345,7 +348,7 @@ pub(super) fn revert_to_one_off(
             SyncField::Description,
         ],
         PlanComponentKind::VEvent,
-        None,
+        host,
     )
     .map_err(|e| e.to_string())
 }
@@ -386,6 +389,7 @@ pub(super) fn end_habit(
     calendar: &Calendar,
     habit_id: Uuid,
     closed: Bound,
+    host: Option<&str>,
 ) -> Result<HabitEnding, String> {
     let event = calendar
         .components
@@ -394,7 +398,7 @@ pub(super) fn end_habit(
         .find(|e| e.property_value("RECURRENCE-ID").is_none())
         .ok_or("no event")?;
     let uid = event.get_uid().ok_or("the event has no UID")?.to_owned();
-    let event_block = SeriesBlock::peer(calendar, event, None)?.planned;
+    let event_block = SeriesBlock::peer(calendar, event, host)?.planned;
     let plan_id = Some(plan_id_from_ics_uid(&uid));
     let (index, position) = workspace
         .charters
@@ -484,8 +488,9 @@ pub(super) fn revert_to_habit(
     habit: &Habit,
     metadata: Option<&serde_json::Value>,
     now: DateTime<Utc>,
+    host: Option<&str>,
 ) -> Result<String, String> {
-    let rendered = super::habit_projection::render_habit_master(habit, metadata, now, None)?;
+    let rendered = super::habit_projection::render_habit_master(habit, metadata, now, host)?;
     let series: Calendar = rendered.parse()?;
     let series = series
         .components
