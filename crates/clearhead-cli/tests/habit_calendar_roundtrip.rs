@@ -1742,3 +1742,83 @@ fn a_zoned_move_waiting_for_its_floating_occurrence_lands_when_it_is_stamped() {
         wall("2026-11-11T12:00")
     );
 }
+
+fn sync_output(env: &TestEnv) -> String {
+    let output = env
+        .command()
+        .args(["sync", "calendar"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr)
+}
+
+fn habit_facts(env: &TestEnv) -> serde_json::Value {
+    let sidecar = env.data_dir.join("charters/.next.json");
+    let Ok(text) = fs::read_to_string(sidecar) else {
+        return serde_json::Value::Null;
+    };
+    let facts: serde_json::Value = serde_json::from_str(&text).unwrap();
+    facts["habits"][SERIES].clone()
+}
+
+#[test]
+fn an_override_that_names_no_occurrence_is_held_and_reported() {
+    // The series has three days from 2026-11-09; the phone names a fourth.
+    let (env, path, definition) = series_fixture("2026-11-09", "$Original body$");
+    add_override(
+        &path,
+        "RECURRENCE-ID;VALUE=DATE:20261115\r\nDTSTART;VALUE=DATE:20261120\r\nDTEND;VALUE=DATE:20261121\r\nSUMMARY:Stray",
+    );
+    let peer = fs::read_to_string(&path).unwrap();
+
+    let shown = sync_output(&env);
+
+    assert!(shown.contains("names no occurrence"), "{shown}");
+    assert!(shown.contains("D:2026-11-15"), "{shown}");
+    assert!(habit_facts(&env).get("pending_overrides").is_none());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        peer,
+        "held on the calendar"
+    );
+    assert_eq!(materialize(&env, "2026-11-21T12:00:00Z"), 3);
+    assert!(
+        !fs::read_to_string(env.data_dir.join("charters/next.actions"))
+            .unwrap()
+            .contains("Stray")
+    );
+    assert_eq!(
+        fs::read_to_string(env.data_dir.join("charters/next.habits.actions")).unwrap(),
+        definition
+    );
+    let before = snapshot_tree(&env.data_dir);
+    assert!(
+        sync_output(&env).contains("names no occurrence"),
+        "reported on every sync"
+    );
+    assert_eq!(snapshot_tree(&env.data_dir), before);
+}
+
+#[test]
+fn a_waiting_override_that_names_no_occurrence_is_dropped_and_reported() {
+    // As an earlier release could leave one: keyed in another frame.
+    let (env, _, _) = series_fixture("2026-11-09", "$Original body$");
+    assert_eq!(materialize(&env, "2026-11-09T12:00:00Z"), 1);
+    env.command().args(["sync", "calendar"]).assert().success();
+    let sidecar = env.data_dir.join("charters/.next.json");
+    let mut facts: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&sidecar).unwrap()).unwrap();
+    facts["habits"][SERIES]["pending_overrides"] = serde_json::json!({
+        "U:2026-11-13T20:00:00Z": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+    });
+    fs::write(&sidecar, serde_json::to_string_pretty(&facts).unwrap()).unwrap();
+
+    let shown = sync_output(&env);
+
+    assert!(shown.contains("U:2026-11-13T20:00:00Z"), "{shown}");
+    assert!(shown.contains("names no occurrence"), "{shown}");
+    assert!(habit_facts(&env).get("pending_overrides").is_none());
+    assert_series_stable(&env);
+}

@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- An occurrence override whose `RECURRENCE-ID` names no instance of its series master's recurrence set (RFC 5545 3.8.4.4) is held and reported, not kept in `pending_overrides` (ics_schedule_spec.md). A pending override whose slot key names no instance is dropped with a warning; a key Core cannot read is kept. New `HabitSchedule::contains`.
 - A zoned or UTC `RECURRENCE-ID` on a series whose `DTSTART` is floating names the slot at that moment in the sync host's zone (platform Decision 77, specification Unreleased), and the moved block comes in as host-zone time without a zone. It used to key in its own frame (`U:`), never matching the series' `F:` slots, so the move waited forever. `slot_key` and `overlay` in `workspace::calendar::habit_occurrences` take whether the series is in the host's zone.
 - A calendar `DTEND` equal to a date-time `DTSTART` reads as no end (RFC 5545 3.6.1), for one-off Plans and Habit series alike. It used to read as a zero-length block, so a calendar adding one rewrote the Habit's `@` as `start/start`.
 

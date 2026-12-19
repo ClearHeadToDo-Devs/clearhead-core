@@ -142,6 +142,28 @@ impl HabitSchedule {
         &self.excluded
     }
 
+    /// Whether `key` names a slot of the set that no EXDATE removes. Keys of
+    /// one frame sort in time order, so the search stops at the first slot
+    /// at or after `key`; a key in another frame names no slot.
+    pub fn contains(&self, key: &SlotKey) -> Result<bool, String> {
+        if self.excluded.contains(key) {
+            return Ok(false);
+        }
+        let any = DateTime::UNIX_EPOCH.fixed_offset();
+        for (_, slot) in self.slots(&any)? {
+            let slot = slot?;
+            if slot.key.as_str().split_once(':').map(|(frame, _)| frame)
+                != key.as_str().split_once(':').map(|(frame, _)| frame)
+            {
+                return Ok(false);
+            }
+            if slot.key.as_str() >= key.as_str() {
+                return Ok(slot.key == *key);
+            }
+        }
+        Ok(false)
+    }
+
     /// Every slot of the set in order, flagged whether it has arrived by `now`.
     /// Excluded slots are included; the caller skips them by key.
     pub fn slots(

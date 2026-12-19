@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use icalendar::{Calendar, CalendarComponent, Component, Event, Property};
 use uuid::Uuid;
 
-use crate::domain::habit_slots::occurrence_id;
+use crate::domain::habit_recurrence::HabitSchedule;
+use crate::domain::habit_slots::{SlotKey, occurrence_id};
 use crate::domain::{Action, Habit};
 use crate::workspace::MarkdownCharter;
 
@@ -311,7 +312,27 @@ impl HabitSeriesInput {
     ) -> Result<(), String> {
         let id = habit.definition.id;
         let previous_pending = pending_overrides(metadata, id)?;
+        // A move can only land on an occurrence of the series: one whose
+        // RECURRENCE-ID names none is held and reported (ics_schedule_spec.md).
+        // An unreadable schedule is reported where it is read; it holds
+        // nothing here.
+        let schedule = calendar_schedule(calendar, self.host_zone.as_deref());
+        let names_slot = |key: &SlotKey| {
+            schedule
+                .as_ref()
+                .is_none_or(|schedule| schedule.contains(key).unwrap_or(true))
+        };
         let mut pending = previous_pending.clone();
+        pending.retain(|key, _| {
+            // A key ClearHead cannot read is kept, as other unknown facts are.
+            let kept = key.parse::<SlotKey>().map_or(true, |key| names_slot(&key));
+            if !kept {
+                self.warnings.push(format!(
+                    "Habit #{id} waiting occurrence override {key} dropped: it names no occurrence of the series"
+                ));
+            }
+            kept
+        });
         let mut overrides = BTreeMap::new();
         let mut held = BTreeSet::new();
         // A Habit written without a zone is in the host's zone (Decision 77).
@@ -338,6 +359,14 @@ impl HabitSeriesInput {
                     continue;
                 }
             };
+            if !names_slot(&slot) {
+                self.warnings.push(format!(
+                    "Habit #{id} occurrence override {} held at {}: its RECURRENCE-ID names no occurrence of the series",
+                    slot.as_str(),
+                    resource.location
+                ));
+                continue;
+            }
             let target = occurrence_id(id, &slot);
             let mut validated = habit.definition.clone();
             if let Err(error) = overlay(calendar, event, &mut validated, host_zoned) {
@@ -617,6 +646,12 @@ impl HabitSeriesInput {
         }
         for (id, pending) in &self.pending {
             let (path, facts) = habit_sidecar(workspace, resources, *id)?;
+            if pending.is_empty() {
+                if facts.remove("pending_overrides").is_some() {
+                    dirty.insert(path);
+                }
+                continue;
+            }
             let value = serde_json::json!(pending);
             if facts.get("pending_overrides") != Some(&value) {
                 facts.insert("pending_overrides".into(), value);
@@ -1045,6 +1080,26 @@ fn override_block(
         })
         .filter(|zoned| zoned.properties().is_ok());
     Ok(zoned.unwrap_or_else(|| block.clone()))
+}
+
+/// The recurrence set of the calendar's series master, which a RECURRENCE-ID
+/// names an instance of (RFC 5545 3.8.4.4), read as a Habit would read it.
+fn calendar_schedule(calendar: &Calendar, host: Option<&str>) -> Option<HabitSchedule> {
+    let master = calendar
+        .components
+        .iter()
+        .filter_map(CalendarComponent::as_event)
+        .find(|event| event.property_value("RECURRENCE-ID").is_none())?;
+    let block = SeriesBlock::peer(calendar, master, host).ok()?;
+    let exceptions = SeriesExceptions::peer(master).ok()?;
+    HabitSchedule::new(
+        block.planned.start,
+        master.property_value("RRULE")?.trim(),
+        Some(block.habit_frame()),
+        &exceptions.exdate,
+        &exceptions.rdate,
+    )
+    .ok()
 }
 
 /// Define the zone a block is written in the first time it reaches this
