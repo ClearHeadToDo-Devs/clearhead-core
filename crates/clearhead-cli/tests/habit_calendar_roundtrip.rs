@@ -829,7 +829,7 @@ fn a_moved_occurrence_keeps_its_original_slot_and_native_uuid_in_every_text_fram
 }
 
 #[test]
-fn a_future_override_survives_sync_and_applies_when_the_original_slot_arrives() {
+fn a_future_override_survives_sync_and_applies_when_its_moved_occurrence_arrives() {
     let (env, path, definition) = series_fixture("2026-11-09", "$Original body$");
     assert_eq!(materialize(&env, "2026-11-09T12:00:00Z"), 1);
     env.command().args(["sync", "calendar"]).assert().success();
@@ -851,7 +851,12 @@ fn a_future_override_survives_sync_and_applies_when_the_original_slot_arrives() 
     // Catch-up consumes native sidecar facts, not a second read of the calendar.
     fs::remove_file(&path).unwrap();
     assert_eq!(materialize(&env, "2026-11-10T12:00:00Z"), 1);
-    assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 1);
+    assert_eq!(
+        materialize(&env, "2026-11-11T12:00:00Z"),
+        0,
+        "moved to the 20th"
+    );
+    assert_eq!(materialize(&env, "2026-11-20T12:00:00Z"), 1);
     // The occurrence now carries the edit, so the sidecar no longer holds it.
     let facts: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&sidecar).unwrap()).unwrap();
@@ -916,7 +921,12 @@ fn a_zoned_future_override_is_retained_byte_for_byte_and_repeat_sync_is_idle() {
         modified
     );
     fs::remove_file(&path).unwrap();
-    assert_eq!(materialize(&env, "2026-11-11T12:00:00Z"), 3);
+    assert_eq!(
+        materialize(&env, "2026-11-11T12:00:00Z"),
+        2,
+        "moved to the 20th"
+    );
+    assert_eq!(materialize(&env, "2026-11-20T05:30:00Z"), 1);
     let changed = native_occurrence(&env, "U:2026-11-11T03:30:00Z");
     assert_eq!(changed.name, "Future rename");
     assert_eq!(
@@ -1776,6 +1786,71 @@ fn a_zoned_move_waiting_for_its_floating_occurrence_lands_when_it_is_stamped() {
             .local,
         wall("2026-11-11T12:00")
     );
+}
+
+/// The DTSTART line's parameters and a wall time in the series' own form.
+fn recurrence_line(path: &std::path::Path, name: &str, wall: &str) -> String {
+    let source = fs::read_to_string(path).unwrap();
+    let start = source
+        .lines()
+        .find(|line| line.starts_with("DTSTART"))
+        .unwrap();
+    let (head, _) = start.split_once(':').unwrap();
+    format!("{}:{wall}", head.replacen("DTSTART", name, 1))
+}
+
+#[test]
+fn an_occurrence_moved_earlier_arrives_at_its_new_time() {
+    let (env, path, _) = series_fixture("2026-11-09T12:00", "$note$");
+    add_override(
+        &path,
+        &format!(
+            "{}\r\n{}\r\nSUMMARY:Review",
+            recurrence_line(&path, "RECURRENCE-ID", "20261111T120000"),
+            recurrence_line(&path, "DTSTART", "20261110T150000"),
+        ),
+    );
+    env.command().args(["sync", "calendar"]).assert().success();
+    assert_eq!(
+        materialize(&env, "2026-11-10T14:00:00Z"),
+        2,
+        "not before its new time"
+    );
+    assert_eq!(
+        materialize(&env, "2026-11-10T15:00:00Z"),
+        1,
+        "at its new time, before its slot"
+    );
+    let planned = native_occurrence(&env, "F:2026-11-11T12:00:00")
+        .planned
+        .unwrap();
+    assert_eq!(planned.start.local.to_string(), "2026-11-10 15:00:00");
+    assert!(habit_facts(&env).get("pending_overrides").is_none());
+    assert_eq!(materialize(&env, "2026-11-12T00:00:00Z"), 0);
+}
+
+#[test]
+fn a_dated_occurrence_moved_earlier_or_later_arrives_on_its_new_day() {
+    let (env, path, _) = series_fixture("2026-11-09", "$note$");
+    add_override(
+        &path,
+        "RECURRENCE-ID;VALUE=DATE:20261110\r\nDTSTART;VALUE=DATE:20261112\r\nDTEND;VALUE=DATE:20261113\r\nSUMMARY:Later",
+    );
+    add_override(
+        &path,
+        "RECURRENCE-ID;VALUE=DATE:20261111\r\nDTSTART;VALUE=DATE:20261109\r\nDTEND;VALUE=DATE:20261110\r\nSUMMARY:Earlier",
+    );
+    env.command().args(["sync", "calendar"]).assert().success();
+    // On the 9th: its own slot and the one moved to it, not the one moved away.
+    assert_eq!(materialize(&env, "2026-11-09T12:00:00Z"), 2);
+    assert_eq!(native_occurrence(&env, "D:2026-11-11").name, "Earlier");
+    assert_eq!(
+        materialize(&env, "2026-11-11T12:00:00Z"),
+        0,
+        "the 10th moved to the 12th"
+    );
+    assert_eq!(materialize(&env, "2026-11-12T12:00:00Z"), 1);
+    assert_eq!(native_occurrence(&env, "D:2026-11-10").name, "Later");
 }
 
 fn sync_output(env: &TestEnv) -> String {

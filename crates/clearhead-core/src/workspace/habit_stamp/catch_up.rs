@@ -1,11 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
 use uuid::Uuid;
 
 use crate::domain::habit_recurrence::HabitSchedule;
 use crate::domain::habit_slots::{NativeSlot, SlotKey, occurrence_id};
-use crate::domain::time::Bound;
+use crate::domain::time::{Bound, Precision};
 use crate::workspace::{WorkspaceError, predecessors::PredecessorScope};
 
 use super::{AliasClaims, PreparedStamp, StampSource, StampedOccurrence, prepare_stamp};
@@ -59,9 +59,12 @@ pub fn plan_catch_up(
 
 /// Compute arrivals from the Habit's schedule in its series frame. The
 /// explicit clock's wall date/time is used only for DATE and floating cutoffs.
+/// A slot in `moved` arrives at its moved start instead, earlier or later than
+/// the slot (specification `process.md`, Habits).
 pub fn plan_habit_catch_up(
     input: CatchUpInput<'_>,
     schedule: &HabitSchedule,
+    moved: &HashMap<SlotKey, Bound>,
     now: &DateTime<FixedOffset>,
 ) -> Result<CatchUpBatch, WorkspaceError> {
     let Some(stamp) = input.prepare()? else {
@@ -74,12 +77,51 @@ pub fn plan_habit_catch_up(
             &error,
         ))
     };
-    let slots = schedule
-        .slots(now)
-        .map_err(from_source)?
-        .take_while(|(arrived, _)| *arrived)
-        .map(|(_, slot)| slot.map_err(from_source));
+    let started: HashMap<&SlotKey, bool> = moved
+        .iter()
+        .map(|(key, start)| (key, has_started(start, now)))
+        .collect();
+    // Slots moved earlier whose own time has not come: the walk past the
+    // arrived slots goes on until it has met each. Only a slot of the set is
+    // kept, so the walk ends.
+    let mut early: HashSet<&SlotKey> = HashSet::new();
+    for (key, arrived) in &started {
+        if *arrived && schedule.contains(key).map_err(from_source)? {
+            early.insert(*key);
+        }
+    }
+    let mut all = schedule.slots(now).map_err(from_source)?;
+    let slots = std::iter::from_fn(move || {
+        loop {
+            let (arrived, slot) = all.next()?;
+            let slot = match slot {
+                Ok(slot) => slot,
+                Err(error) => return Some(Err(error)),
+            };
+            early.remove(&slot.key);
+            if started.get(&slot.key).copied().unwrap_or(arrived) {
+                return Some(Ok(slot));
+            }
+            if !arrived && early.is_empty() {
+                return None;
+            }
+        }
+    })
+    .map(|slot| slot.map_err(from_source));
     select_batch(&input, &stamp, slots)
+}
+
+/// Whether a start has come by `now`: a date by its day, a time without a
+/// zone by the clock's wall time, a zoned time by its instant.
+fn has_started(start: &Bound, now: &DateTime<FixedOffset>) -> bool {
+    match (start.precision, start.offset) {
+        (Precision::Day, _) => start.local.date() <= now.date_naive(),
+        (_, Some(offset)) => start
+            .local
+            .checked_sub_offset(offset)
+            .is_some_and(|utc| utc <= now.naive_utc()),
+        (_, None) => start.local <= now.naive_local(),
+    }
 }
 
 /// A Habit's schedule from its `@` anchor and `R:` rule plus the series

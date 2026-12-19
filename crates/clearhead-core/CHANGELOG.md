@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
+- `plan_habit_catch_up` takes `moved`, the start each waiting occurrence edit moves its slot to (`moved_starts` reads them from the Habit's sidecar facts): such a slot arrives at that start instead of at the slot (specification `process.md`, Habits). Callers pass an empty map for the old behaviour.
 - `plan_habit_exports` takes `hold_absent`: while a calendar resource is held, a synced Habit whose series is missing is neither completed nor written again. Callers pass `false` for the old behaviour.
 
 ## [0.14.0] - 2026-12-19

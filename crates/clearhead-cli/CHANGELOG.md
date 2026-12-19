@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+### Changed
+
+- `apply habits` materializes an occurrence that a calendar edit moved when its new time arrives, not its original slot: moved earlier, it appears early; moved later, not before the new time. An occurrence moved from Sunday to Saturday used to appear on Sunday, a day after the time it was moved to.
+
 ### Fixed
 
 - `sync calendar` holds a calendar file that does not read cleanly (it does not parse, holds no event, or an event lacks a UID, a title or a start): it leaves the file as it is, prints `held <path>: <reason>`, and exits 2 like a conflict. While a file is held, no event is read as deleted, so a linked action keeps its schedule and a Habit stays open; everything else syncs. A file with one line ending in a bare LF used to hide its event's UID, and sync unscheduled the action or completed the Habit. A file that does not parse used to stop the whole sync.

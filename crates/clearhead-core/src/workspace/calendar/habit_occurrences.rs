@@ -1,6 +1,6 @@
 //! Native occurrence addresses and retained calendar edits.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use icalendar::{Calendar, CalendarComponent, Component, Event, Property};
@@ -202,6 +202,45 @@ pub fn take_pending_override(
         return Err("pending occurrence override has a different original slot".into());
     }
     overlay(&calendar, event, action, host_zoned)
+}
+
+/// Where each waiting edit that moves an occurrence puts its start, by the
+/// slot it waits for, as stamping would apply it. An edit that does not move
+/// the occurrence, or does not read, leaves the slot's own arrival; stamping
+/// reports one that does not read.
+pub fn moved_starts(
+    habits: Option<&serde_json::Value>,
+    id: Uuid,
+) -> Result<HashMap<SlotKey, Bound>, String> {
+    let mut moved = HashMap::new();
+    for (key, source) in pending_overrides(habits, id)? {
+        let Ok(calendar) = source.parse::<Calendar>() else {
+            continue;
+        };
+        let Some(event) = calendar.components.iter().find_map(|c| c.as_event()) else {
+            continue;
+        };
+        if event.property_value("DTSTART").is_none() {
+            continue;
+        }
+        let (Ok(slot), Ok(block)) = (
+            key.parse::<SlotKey>(),
+            SeriesBlock::peer(&calendar, event, None),
+        ) else {
+            continue;
+        };
+        let start = block.planned.start;
+        let host_zoned = key.starts_with("F:");
+        moved.insert(
+            slot,
+            if host_zoned {
+                into_host_zone(start)
+            } else {
+                start
+            },
+        );
+    }
+    Ok(moved)
 }
 
 pub fn pending_overrides(

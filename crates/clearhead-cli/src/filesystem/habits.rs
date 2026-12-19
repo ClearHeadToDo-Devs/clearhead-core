@@ -12,7 +12,7 @@ use clearhead_core::domain::habit_slots::{SlotKey, occurrence_id};
 use clearhead_core::workspace::action_files::{
     ActionFileRole, actions_anchor, classify_action_file,
 };
-use clearhead_core::workspace::calendar::habit_occurrences::take_pending_override;
+use clearhead_core::workspace::calendar::habit_occurrences::{moved_starts, take_pending_override};
 use clearhead_core::workspace::calendar::habit_series::{has_series_bases, stamp_occurrence_base};
 use clearhead_core::workspace::calendar::sync_store::{
     PlansSyncStore, decode_plans_sync_store, encode_plans_sync_store,
@@ -289,6 +289,8 @@ impl CatchUp<'_> {
             })
             .transpose()
             .map_err(WorkspaceError::Actions)?;
+        let moved =
+            moved_starts(metadata.extra.get("habits"), root.id).map_err(WorkspaceError::Actions)?;
         let excluded = schedule
             .as_ref()
             .map(|schedule| schedule.excluded().clone())
@@ -306,7 +308,7 @@ impl CatchUp<'_> {
             budget: self.budget - self.result.occurrences,
         };
         match &schedule {
-            Some(schedule) => plan_habit_catch_up(input, schedule, &self.now),
+            Some(schedule) => plan_habit_catch_up(input, schedule, &moved, &self.now),
             // Core reports the missing anchor.
             None => plan_catch_up(input, std::iter::empty()),
         }

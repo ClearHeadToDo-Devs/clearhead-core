@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use clearhead_core::domain::ActionState;
 use clearhead_core::domain::habit_slots::{SlotFrame, canonical_slot, occurrence_id, step_id};
@@ -43,6 +43,7 @@ fn batches_resume_from_observed_ids_without_losing_missed_slots() {
                 budget,
             },
             &schedule,
+            &HashMap::new(),
             &now,
         )
         .unwrap()
@@ -122,6 +123,7 @@ fn date_floating_and_offset_rules_only_stage_arrived_slots() {
                 budget: 10,
             },
             &schedule_of(&doc, spec, None).unwrap(),
+            &HashMap::new(),
             &now,
         )
         .unwrap();
@@ -225,6 +227,7 @@ fn staged_keys(spec: &str, facts: serde_json::Value, now: &str) -> Result<Vec<St
             budget: 10,
         },
         &schedule,
+        &HashMap::new(),
         &now.parse().unwrap(),
     )
     .map_err(|error| error.to_string())?;
@@ -364,6 +367,7 @@ fn an_occurrence_alias_takes_its_written_date_and_a_second_slot_that_day_goes_wi
             budget: 10,
         },
         &schedule_of(&doc, "R:FREQ=HOURLY;INTERVAL=12;COUNT=3", None).unwrap(),
+        &HashMap::new(),
         &"2026-11-25T00:00:00-08:00".parse().unwrap(),
     )
     .unwrap();
