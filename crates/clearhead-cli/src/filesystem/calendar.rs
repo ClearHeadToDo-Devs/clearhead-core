@@ -783,8 +783,10 @@ fn prepare_codec_migrations(
     for resource in resources {
         let source = std::str::from_utf8(&resource.bytes)
             .map_err(|error| WorkspaceError::Parse(error.to_string()))?;
+        // A recurring resource is a Habit's, held, or one adoption refused:
+        // none is a one-off, so none changes codec.
         for plan in parse_ics(source, &resource.relative_path)? {
-            if plan.component_kind != configured_component {
+            if plan.component_kind != configured_component && plan.plan.recurrence.is_none() {
                 migrations.push(SyncCodecMigration {
                     location: resource.location.clone(),
                     source: source.to_owned(),
@@ -1613,6 +1615,38 @@ mod tests {
         sync_calendar_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
         assert_eq!(std::fs::read_to_string(&resource).unwrap(), todo);
     }
+    #[test]
+    fn a_recurring_event_adoption_refuses_is_held_not_migrated() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let plans_root = project.join(".clearhead/plans");
+        let actions = project.join(".clearhead/charters/inbox.actions");
+        std::fs::create_dir_all(actions.parent().unwrap()).unwrap();
+        declare_inbox(&actions);
+        std::fs::create_dir_all(plans_root.join(INBOX)).unwrap();
+        std::fs::write(&actions, "").unwrap();
+        // Reads cleanly, but a two-line SUMMARY is not a Habit name.
+        let resource = plans_root.join(INBOX).join("phone-made.ics");
+        let source = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:phone-made\r\nDTSTAMP:20261201T000000Z\r\nSUMMARY:Two\\nlines\r\nDTSTART:20261201T090000\r\nDTEND:20261201T093000\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        std::fs::write(&resource, source).unwrap();
+
+        let preview =
+            preview_calendar_sync_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
+        let warnings = &preview.report.warnings;
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("not taken in as a Habit")),
+            "{warnings:?}"
+        );
+        assert!(
+            !warnings.iter().any(|w| w.contains("migrate")),
+            "{warnings:?}"
+        );
+        sync_calendar_with_component(&project, None, PlanComponentKind::VTodo).unwrap();
+        assert_eq!(std::fs::read_to_string(&resource).unwrap(), source);
+    }
+
     #[test]
     fn action_schedule_clearing_removes_and_unlinks_both_codecs() {
         for (index, component_kind) in [PlanComponentKind::VEvent, PlanComponentKind::VTodo]
