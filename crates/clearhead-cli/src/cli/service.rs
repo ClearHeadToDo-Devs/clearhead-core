@@ -110,6 +110,7 @@ pub fn sync_calendar(
         .transpose()?;
     let choice = conflict_choice(conflict, action);
     let mut options = options;
+    let mut prompted = false;
 
     // In a terminal, ask for each proposal no flag answered (Decision 56,
     // amended 2026-12-14), then for each conflict no flag settled
@@ -133,6 +134,7 @@ pub fn sync_calendar(
             &preview.report.conflict_decisions(),
             &mut options.conflicts,
         )?;
+        prompted = true;
     }
 
     if dry_run {
@@ -142,7 +144,7 @@ pub fn sync_calendar(
             ctx.config.plan_component,
             options,
         )?;
-        render_sync_report(&preview.report);
+        render_sync_report(&preview.report, false);
         let tally = preview.report.tally();
         info!(?tally, "Calendar sync dry run complete");
         println!(
@@ -177,7 +179,7 @@ pub fn sync_calendar(
         );
     }
 
-    render_sync_report(&result.report);
+    render_sync_report(&result.report, prompted);
     emit_conversions(&result.report);
     let deferred = result.report.kind_changes.len();
     let held = result.report.held.len();
@@ -240,7 +242,8 @@ fn exit_if_unresolved(conflicts: usize, kind_changes: usize, held: usize) {
     }
 }
 
-fn render_sync_report(report: &clearhead_core::SyncReport) {
+/// `prompted`: the terminal prompt has already shown each kind change.
+fn render_sync_report(report: &clearhead_core::SyncReport, prompted: bool) {
     for warning in &report.warnings {
         eprintln!("{}", warning);
     }
@@ -285,7 +288,7 @@ fn render_sync_report(report: &clearhead_core::SyncReport) {
         );
     }
     for change in &report.kind_changes {
-        print!("{}", super::kind_prompt::render(change));
+        print!("{}", super::kind_prompt::render_deferred(change, prompted));
     }
     for (id, name) in &report.kind_converted {
         println!("pull calendar → kind change accepted, now a Habit: {name} #{id}");

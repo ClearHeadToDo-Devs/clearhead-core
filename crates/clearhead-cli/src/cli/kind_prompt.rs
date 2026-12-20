@@ -85,6 +85,16 @@ pub(crate) fn render(change: &KindChange) -> String {
     text
 }
 
+/// A deferred proposal in the sync report: in full, or as one line when the
+/// prompt has already shown it.
+pub(crate) fn render_deferred(change: &KindChange, shown: bool) -> String {
+    if shown {
+        format!("kind change deferred: {} #{}\n", change.name, change.id)
+    } else {
+        render(change)
+    }
+}
+
 fn state_word(state: ActionState) -> &'static str {
     use ActionState::*;
     match state {
@@ -219,6 +229,14 @@ mod tests {
         assert_eq!(answers.revert, vec![format!("#{SECOND}")]);
         assert!(shown.contains("'yes' is not an answer"), "{shown}");
         assert_eq!(shown.matches("accept, revert or defer?").count(), 3);
+    }
+
+    #[test]
+    fn a_proposal_deferred_at_the_prompt_is_listed_not_shown_again() {
+        let change = proposal(FIRST);
+        let listed = render_deferred(&change, true);
+        assert_eq!(listed, format!("kind change deferred: Review #{FIRST}\n"));
+        assert_eq!(render_deferred(&change, false), render(&change));
     }
 
     #[test]
