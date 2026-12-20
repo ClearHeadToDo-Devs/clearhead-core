@@ -672,6 +672,80 @@ fn reverting_a_habit_made_one_off_restores_its_series_and_changes_nothing_here()
     assert_idle(&env);
 }
 
+/// The phone moved the Habit's last, not yet generated, occurrence two hours
+/// later; a sync keeps the move waiting. Returns the move's override text.
+fn move_waiting_slot(env: &TestEnv) -> &'static str {
+    const MOVE: &str = "BEGIN:VEVENT\r\nUID:HABIT_ID\r\nDTSTAMP:20261101T000000Z\r\nRECURRENCE-ID:20261111T090000Z\r\nDTSTART:20261111T110000Z\r\nDTEND:20261111T120000Z\r\nSUMMARY:Review\r\nEND:VEVENT\r\n";
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{HABIT}.ics"));
+    let series = fs::read_to_string(&path).unwrap();
+    let moved = MOVE.replace("HABIT_ID", HABIT);
+    fs::write(
+        &path,
+        series.replacen("END:VCALENDAR", &format!("{moved}END:VCALENDAR"), 1),
+    )
+    .unwrap();
+    env.command().args(["sync", "calendar"]).assert().success();
+    assert!(
+        sidecar(env)["habits"][HABIT]["pending_overrides"]
+            .as_object()
+            .is_some_and(|pending| pending.len() == 1),
+        "{}",
+        sidecar(env)
+    );
+    "RECURRENCE-ID:20261111T090000Z"
+}
+
+/// Revert a Habit made one-off whose waiting move the phone kept or
+/// dropped: the series comes back with the move on it once.
+fn revert_with_waiting_move(phone_drops_the_move: bool) {
+    let (env, _) = habit_made_one_off_after(Some("2026-11-09T12:00:00Z"));
+    // The fixture dropped the recurrence; put it back to record the move first.
+    let path = env.data_dir.join(format!("plans/{ROOT_ID}/{HABIT}.ics"));
+    let single = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        single.replacen(
+            "\r\nSUMMARY:",
+            "\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:",
+            1,
+        ),
+    )
+    .unwrap();
+    env.command().args(["sync", "calendar"]).assert().success();
+    let slot = move_waiting_slot(&env);
+    drop_recurrence(&env, HABIT);
+    if phone_drops_the_move {
+        let event = fs::read_to_string(&path).unwrap();
+        let start = event
+            .find(slot)
+            .and_then(|at| event[..at].rfind("BEGIN:VEVENT"))
+            .unwrap();
+        let end = start + event[start..].find("END:VEVENT\r\n").unwrap() + "END:VEVENT\r\n".len();
+        fs::write(&path, format!("{}{}", &event[..start], &event[end..])).unwrap();
+    }
+    let charters = snapshot_tree(&env.data_dir.join("charters"));
+    env.command()
+        .args(["sync", "calendar", "--revert", &format!("#{HABIT}")])
+        .assert()
+        .success();
+    let event = fs::read_to_string(&path).unwrap();
+    assert!(event.contains("RRULE:FREQ=DAILY;COUNT=3"), "{event}");
+    assert_eq!(event.matches(slot).count(), 1, "{event}");
+    assert!(event.contains("DTSTART:20261111T110000Z"), "{event}");
+    assert_eq!(snapshot_tree(&env.data_dir.join("charters")), charters);
+    assert_idle(&env);
+}
+
+#[test]
+fn reverting_a_habit_made_one_off_keeps_a_waiting_move_the_phone_kept() {
+    revert_with_waiting_move(false);
+}
+
+#[test]
+fn reverting_a_habit_made_one_off_restores_a_waiting_move_the_phone_dropped() {
+    revert_with_waiting_move(true);
+}
+
 #[test]
 fn accept_all_answers_kind_changes_in_both_directions() {
     let env = TestEnv::new();

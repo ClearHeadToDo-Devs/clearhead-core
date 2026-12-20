@@ -12,7 +12,7 @@ use crate::domain::habit_slots::{SlotKey, occurrence_id};
 use crate::domain::{Action, Habit};
 use crate::workspace::MarkdownCharter;
 
-use super::habit_occurrences::{overlay, pending_overrides, recurrence_id, slot_key};
+use super::habit_occurrences::{host_zoned, overlay, pending_overrides, recurrence_id, slot_key};
 use crate::reference::ReferenceEntity;
 use crate::workspace::WorkspaceError;
 use crate::workspace::actions::{
@@ -389,11 +389,7 @@ impl HabitSeriesInput {
         });
         let mut overrides = BTreeMap::new();
         let mut held = BTreeSet::new();
-        // A Habit written without a zone is in the host's zone (Decision 77).
-        let host_zoned = habit
-            .definition
-            .planned
-            .is_some_and(|p| p.start.precision != Precision::Day && p.start.offset.is_none());
+        let host_zoned = host_zoned(habit);
         for (index, event) in calendar
             .components
             .iter()

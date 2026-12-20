@@ -58,6 +58,15 @@ fn into_host_zone(bound: Bound) -> Bound {
     }
 }
 
+/// Whether a Habit is in the host's zone: written with a time and no zone
+/// (Decision 77).
+pub(super) fn host_zoned(habit: &crate::domain::Habit) -> bool {
+    habit
+        .definition
+        .planned
+        .is_some_and(|p| p.start.precision != Precision::Day && p.start.offset.is_none())
+}
+
 /// The canonical key of the slot an override's RECURRENCE-ID names. For a
 /// series in the host's zone (`host_zoned`), a zoned RECURRENCE-ID names the
 /// slot at that moment in the host's zone (Decision 77).

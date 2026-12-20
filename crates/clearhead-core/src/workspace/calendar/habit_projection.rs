@@ -180,6 +180,9 @@ pub fn plan_habit_exports(
         }
         let content = if uid != id.to_string() {
             Err("recreating a previously linked calendar resource is not supported yet".into())
+        } else if has_pending_overrides(metadata, id) {
+            // The master writer writes no override, so a waiting move would go.
+            Err("cannot recreate a Habit resource with pending occurrence overrides".into())
         } else {
             render_habit_master(habit, metadata, now.to_utc(), host_zone)
         };
@@ -228,6 +231,18 @@ fn component_address(component: &impl Component) -> (Option<&str>, bool) {
     )
 }
 
+fn has_pending_overrides(metadata: Option<&serde_json::Value>, id: Uuid) -> bool {
+    facts(metadata, id)
+        .ok()
+        .flatten()
+        .and_then(|facts| facts.get("pending_overrides"))
+        .is_some_and(|overrides| {
+            overrides
+                .as_object()
+                .is_none_or(|overrides| !overrides.is_empty())
+        })
+}
+
 pub(super) fn render_habit_master(
     habit: &Habit,
     metadata: Option<&serde_json::Value>,
@@ -247,16 +262,6 @@ pub(super) fn render_habit_master(
         event.description(&body);
     }
     let facts = facts(metadata, root.id)?;
-    if facts
-        .and_then(|facts| facts.get("pending_overrides"))
-        .is_some_and(|overrides| {
-            overrides
-                .as_object()
-                .is_none_or(|overrides| !overrides.is_empty())
-        })
-    {
-        return Err("cannot recreate a Habit resource with pending occurrence overrides".into());
-    }
     let series_block = SeriesBlock::local(habit, facts, host_zone);
     for property in series_block.properties()? {
         event.append_property(property);

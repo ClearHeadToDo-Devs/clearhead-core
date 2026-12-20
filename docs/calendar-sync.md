@@ -142,8 +142,11 @@ Recurring → one-off (`end_habit` and `revert_to_habit` in `kind_change.rs`):
 - **Revert** rewrites the event's master as the Habit's series through the
   Habit master writer (recurrence, block, exceptions, name, description),
   keeping its UID, other properties and the resource's other components.
-  Nothing changes locally. A Habit with pending occurrence overrides cannot be
-  rewritten this way and the revert fails.
+  Nothing changes locally. A waiting move (a pending occurrence override) the
+  client dropped with the recurrence is put back from the sidecar, matched by
+  the slot it names (`restore_waiting_moves`), so the series is as it was at
+  the last sync (Decision 56). Overrides of occurrences already generated are
+  not restored; how clients treat them is open (=unrecur-series-test).
 
 ## The merge rule
 

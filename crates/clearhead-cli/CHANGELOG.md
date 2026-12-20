@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - `sync calendar --conflict … --action` accepts an action's or Habit's alias, as other verbs do. It used to answer "no unresolved calendar conflict matches" for an alias even when that action had a conflict; only an id worked.
 - `sync calendar` leaves a recurring event alone when it cannot take it in as a Habit (a title on two lines, say): it warns and writes nothing. With `plan_component` set to `vtodo` it used to convert the event to a recurring task anyway, which sync does not read.
 - In a terminal, a kind change deferred at `sync calendar`'s prompt is listed in one line in the report (`kind change deferred: <name> #<id>`). The whole proposal used to print a second time.
+- `sync calendar --revert` works for a Habit whose event lost its recurrence while an occurrence move was waiting for its slot. It used to fail with "cannot recreate a Habit resource with pending occurrence overrides". The series comes back with the move on it, and a move the phone dropped along with the recurrence is put back.
 - `doctor` reports a held calendar file as an error (`held-calendar-file`), with the reason, so a held file shows up beside the other findings and not only in sync's output.
 
 ## 0.14.0 - 2026-12-19

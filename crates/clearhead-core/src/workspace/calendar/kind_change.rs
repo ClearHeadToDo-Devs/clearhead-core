@@ -3,7 +3,7 @@
 //! recurrence. Sync proposes each with the effects a person must review, and
 //! applies none until it is answered.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -479,6 +479,50 @@ pub(super) fn end_habit(
     })
 }
 
+/// Put back each waiting move a client dropped with the recurrence, so the
+/// series is as it was at the last sync (Decision 56). A move is matched by
+/// the slot it names, so one the calendar still holds stays as it is.
+fn restore_waiting_moves(
+    calendar: &mut Calendar,
+    habit: &Habit,
+    metadata: Option<&serde_json::Value>,
+) -> Result<(), String> {
+    let host_zoned = super::habit_occurrences::host_zoned(habit);
+    let view: &Calendar = calendar;
+    let present: HashSet<String> = view
+        .components
+        .iter()
+        .filter_map(CalendarComponent::as_event)
+        .filter(|event| event.property_value("RECURRENCE-ID").is_some())
+        .filter_map(|event| super::habit_occurrences::slot_key(view, event, host_zoned).ok())
+        .map(|key| key.as_str().to_owned())
+        .collect();
+    let pending = super::habit_occurrences::pending_overrides(metadata, habit.definition.id)?;
+    for (_, source) in pending
+        .into_iter()
+        .filter(|(key, _)| !present.contains(key))
+    {
+        let pending: Calendar = source.parse()?;
+        for component in pending.components {
+            let keep = match &component {
+                CalendarComponent::Event(_) => true,
+                CalendarComponent::Other(zone) if zone.component_kind() == "VTIMEZONE" => {
+                    !calendar.components.iter().any(|c| {
+                        matches!(c, CalendarComponent::Other(defined)
+                            if defined.component_kind() == "VTIMEZONE"
+                                && defined.property_value("TZID") == zone.property_value("TZID"))
+                    })
+                }
+                _ => false,
+            };
+            if keep {
+                calendar.components.push(component);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The event as the Habit's series again: the Habit master writer's
 /// recurrence, block, exceptions, name and description on the event's master.
 /// Its UID and other properties (alarms, extensions) stay, as do the
@@ -529,6 +573,7 @@ pub(super) fn revert_to_habit(
     for property in series.multi_properties().values().flatten() {
         master.append_multi_property(property.clone());
     }
+    restore_waiting_moves(&mut calendar, habit, metadata)?;
     let mut content = super::ics_write::write(calendar);
     // The writer's fixed-offset zone, when the client dropped it.
     if !content.contains("BEGIN:VTIMEZONE")
