@@ -762,9 +762,9 @@ fn move_waiting_slot(env: &TestEnv) -> &'static str {
     "RECURRENCE-ID:20261111T090000Z"
 }
 
-/// Revert a Habit made one-off whose waiting move the phone kept or
-/// dropped: the series comes back with the move on it once.
-fn revert_with_waiting_move(phone_drops_the_move: bool) {
+/// A Habit with a move waiting for its last slot, whose event then lost its
+/// recurrence. Returns the event's path and the move's RECURRENCE-ID line.
+fn habit_with_waiting_move_made_one_off() -> (TestEnv, PathBuf, &'static str) {
     let (env, _) = habit_made_one_off_after(Some("2026-11-09T12:00:00Z"));
     // The fixture dropped the recurrence; put it back to record the move first.
     let path = env.data_dir.join(format!("plans/{ROOT_ID}/{HABIT}.ics"));
@@ -781,6 +781,29 @@ fn revert_with_waiting_move(phone_drops_the_move: bool) {
     env.command().args(["sync", "calendar"]).assert().success();
     let slot = move_waiting_slot(&env);
     drop_recurrence(&env, HABIT);
+    (env, path, slot)
+}
+
+/// The Habit ended, so no slot is left for the move to wait for.
+#[test]
+fn accepting_a_habit_made_one_off_drops_its_waiting_move() {
+    let (env, _, _) = habit_with_waiting_move_made_one_off();
+    env.command()
+        .args(["sync", "calendar", "--accept", &format!("#{HABIT}")])
+        .assert()
+        .success();
+    let sidecar = sidecar(&env);
+    assert!(
+        sidecar["habits"][HABIT].get("pending_overrides").is_none(),
+        "{sidecar}"
+    );
+    assert_idle(&env);
+}
+
+/// Revert a Habit made one-off whose waiting move the phone kept or
+/// dropped: the series comes back with the move on it once.
+fn revert_with_waiting_move(phone_drops_the_move: bool) {
+    let (env, path, slot) = habit_with_waiting_move_made_one_off();
     if phone_drops_the_move {
         let event = fs::read_to_string(&path).unwrap();
         let start = event

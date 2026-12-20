@@ -60,7 +60,9 @@ drives a run; Core decides each step:
    field, so the merge only records its bases. A Habit whose series was
    synced (it has a merge base for its rule) and is now gone was deleted on
    the calendar: it is completed (`HabitClosure`), its occurrences stay
-   open, and its bases are cleared, so reopening it publishes it again.
+   open, and its bases and waiting moves are cleared, so reopening it
+   publishes it again (`forget_waiting_moves`). A Habit a kind change ends
+   drops its waiting moves the same way.
 3. **Link one-offs.** Each one-off `.ics` either matches the Action linked to
    it or is a new event: it gets a new Action UUID and is imported into its
    charter (`SyncImport`). A linked Action whose event vanished unlinks here;

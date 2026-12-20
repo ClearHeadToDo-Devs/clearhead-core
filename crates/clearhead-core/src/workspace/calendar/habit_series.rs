@@ -734,6 +734,13 @@ impl HabitSeriesInput {
                 dirty.insert(path);
             }
         }
+        let ended = self.ended.iter().filter(|e| e.closed.is_some());
+        let closed = ended
+            .map(|e| e.habit_id)
+            .chain(self.closed.iter().map(|c| c.habit_id));
+        for id in closed {
+            dirty.extend(forget_waiting_moves(workspace, resources, id));
+        }
         Ok(dirty)
     }
 
@@ -894,6 +901,27 @@ fn habit_sidecar<'a>(
         .as_object_mut()
         .ok_or_else(|| WorkspaceError::Parse("invalid Habit sidecar".into()))?;
     Ok((path, facts))
+}
+
+/// A Habit whose series ended keeps no waiting move: no slot is left for it,
+/// and a reopened Habit publishes its series afresh. Returns the sidecar's
+/// actions file when a move was dropped.
+fn forget_waiting_moves(
+    workspace: &crate::workspace::Workspace,
+    resources: &mut [super::reconcile::SyncActionResourceState],
+    id: Uuid,
+) -> Option<PathBuf> {
+    let charter = workspace
+        .charters
+        .iter()
+        .find(|charter| charter.habits.iter().any(|h| h.definition.id == id))?;
+    let resource = resources
+        .iter_mut()
+        .find(|r| Some(&r.actions_file) == charter.actions_file.as_ref())?;
+    let habits = resource.sidecar.extra.get_mut("habits")?;
+    let facts = habits.get_mut(id.to_string().as_str())?.as_object_mut()?;
+    facts.remove("pending_overrides")?;
+    Some(resource.actions_file.clone())
 }
 
 /// What the calendar shows: the merge base for an occurrence it has no

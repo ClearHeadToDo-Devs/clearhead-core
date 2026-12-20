@@ -1527,7 +1527,25 @@ fn a_series_deleted_from_the_calendar_completes_its_habit_and_stays_deleted() {
 
 #[test]
 fn a_reopened_habit_publishes_its_series_again() {
+    reopen_after_deletion(false);
+}
+
+/// The waiting move went with the deleted series, so it holds nothing back.
+#[test]
+fn a_reopened_habit_publishes_its_series_again_after_a_move_was_waiting() {
+    reopen_after_deletion(true);
+}
+
+fn reopen_after_deletion(move_waiting: bool) {
     let (env, path) = two_synced_series();
+    if move_waiting {
+        add_override(
+            &path,
+            "RECURRENCE-ID;VALUE=DATE:20261111\r\nDTSTART;VALUE=DATE:20261120\r\nDTEND;VALUE=DATE:20261121\r\nSUMMARY:Review",
+        );
+        env.command().args(["sync", "calendar"]).assert().success();
+        assert!(habit_facts(&env).get("pending_overrides").is_some());
+    }
     fs::remove_file(&path).unwrap();
     env.command().args(["sync", "calendar"]).assert().success();
     let habits = env.data_dir.join("charters/next.habits.actions");

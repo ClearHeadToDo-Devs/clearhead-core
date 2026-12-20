@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - In a terminal, a kind change deferred at `sync calendar`'s prompt is listed in one line in the report (`kind change deferred: <name> #<id>`). The whole proposal used to print a second time.
 - `sync calendar --revert` works for a Habit whose event lost its recurrence while an occurrence move was waiting for its slot. It used to fail with "cannot recreate a Habit resource with pending occurrence overrides". The series comes back with the move on it, and a move the phone dropped along with the recurrence is put back.
 - `sync calendar --accept` for a Habit whose event lost its recurrence keeps a rename or description edit the phone made in the same edit: the new one-off takes it, and a name changed on both sides is a conflict. The local name used to overwrite the phone's.
+- A Habit reopened after its series was deleted on the calendar is published again even if a phone move was waiting for one of its occurrences. Sync used to skip it on every run with "not exported: cannot recreate a Habit resource with pending occurrence overrides".
 - `doctor` reports a held calendar file as an error (`held-calendar-file`), with the reason, so a held file shows up beside the other findings and not only in sync's output.
 
 ## 0.14.0 - 2026-12-19

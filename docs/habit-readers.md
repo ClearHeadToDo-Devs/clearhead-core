@@ -131,7 +131,9 @@ changes in the same text file.
 Overrides for unmaterialized slots are retained under the Habit's UUID in
 `pending_overrides`, as calendar text including its time-zone definitions.
 Catch-up applies those sidecar facts when the original slot arrives, without
-reading the calendar or moving the arrival cutoff to the new DTSTART. Repeated
+reading the calendar or moving the arrival cutoff to the new DTSTART, and
+removes each one it applies. Sync drops one whose slot the series no longer
+has, and all of a Habit's when its series is deleted or a kind change ends it. Repeated
 sync does not rewrite unchanged pending facts. The added reader inventory
 matches are owning ordinary-Action file lookups and reuse of already hydrated
 native lineage, not discovery or lowering of Habit/template rows. Additional
