@@ -6,6 +6,7 @@ Normative behavior lives in the [ClearHead specifications](https://github.com/Cl
 
 ## Calendar compositions
 
+- [Put your actions and Habits on a calendar](../../../../docs/tutorials/sync-a-calendar.md) — the tutorial: sync, a conflict, then a CalDAV server.
 - [Radicale and vdirsyncer](./radicale-vdirsyncer.md) — expose ClearHead's filesystem vdir through CalDAV without coupling ClearHead to a server.
 
 ## Git tutorials

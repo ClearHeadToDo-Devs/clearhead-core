@@ -69,6 +69,12 @@ reopen before saving to keep it active. A reopened root with closed children can
 produce W003; closed roots with open children can produce W002. Both remain
 warnings, not closure prohibitions.
 
+## Using ClearHead with a calendar
+
+- [Put your actions and Habits on a calendar](docs/tutorials/sync-a-calendar.md):
+  sync a one-off and a Habit, settle a conflict, and carry the calendar to a
+  CalDAV server with vdirsyncer.
+
 ## Using ClearHead with Git
 
 - [Merge ClearHead actions with Git](docs/tutorials/merge-actions-with-git.md):
