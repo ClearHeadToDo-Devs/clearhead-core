@@ -655,6 +655,73 @@ fn accepting_a_habit_made_one_off_with_no_open_occurrence_keeps_the_habit_uuid()
     assert_idle(&env);
 }
 
+/// The phone renames the event in the same edit that drops its recurrence;
+/// accepting takes the phone's name, since only the phone changed it.
+fn accept_with_phone_rename(applied: Option<&str>) -> clearhead_core::Action {
+    let (env, path) = habit_made_one_off_after(applied);
+    let event = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        event.replace("SUMMARY:Review", "SUMMARY:Weekly review"),
+    )
+    .unwrap();
+    env.command()
+        .args(["sync", "calendar", "--accept", &format!("#{HABIT}")])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("SUMMARY:Weekly review"),
+        "the event keeps the phone's name"
+    );
+    assert_idle(&env);
+    let one_off = applied.map_or(HABIT.to_owned(), |_| {
+        first_occurrence(HABIT, "U:2026-11-11T09:00:00Z").to_string()
+    });
+    action(&env, &one_off)
+}
+
+#[test]
+fn accepting_a_habit_made_one_off_takes_a_rename_the_phone_made_with_it() {
+    let one_off = accept_with_phone_rename(Some("2026-11-11T12:00:00Z"));
+    assert_eq!(one_off.name, "Weekly review");
+}
+
+#[test]
+fn accepting_a_habit_with_no_open_occurrence_made_one_off_takes_a_phone_rename() {
+    let one_off = accept_with_phone_rename(None);
+    assert_eq!(one_off.name, "Weekly review");
+}
+
+#[test]
+fn accepting_a_habit_made_one_off_renamed_on_both_sides_is_a_conflict() {
+    let (env, path) = habit_made_one_off_after(None);
+    let event = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        event.replace("SUMMARY:Review", "SUMMARY:Weekly review"),
+    )
+    .unwrap();
+    let habits = env.data_dir.join("charters/next.habits.actions");
+    let text = fs::read_to_string(&habits).unwrap();
+    fs::write(&habits, text.replacen("Review", "Monthly review", 1)).unwrap();
+    env.command()
+        .args(["sync", "calendar", "--accept", &format!("#{HABIT}")])
+        .assert()
+        .code(2)
+        .stdout(contains(
+            r#"conflict title action="Monthly review" calendar="Weekly review""#,
+        ))
+        .stdout(contains("kind change accepted, Habit ended"));
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("SUMMARY:Weekly review")
+    );
+    assert_eq!(action(&env, HABIT).name, "Monthly review");
+}
+
 #[test]
 fn reverting_a_habit_made_one_off_restores_its_series_and_changes_nothing_here() {
     let (env, path) = habit_made_one_off();

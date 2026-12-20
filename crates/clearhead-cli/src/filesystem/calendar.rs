@@ -271,7 +271,7 @@ fn prepare_calendar_sync(
         .map_err(|error| WorkspaceError::Actions(error.to_string()))?;
     let store_location = ResourceLocation::workspace(store_path);
     let store_expected = expected_resource(&mounts, &store_location)?;
-    let store = read_plans_sync_store(workspace_root, &plans_root)?;
+    let mut store = read_plans_sync_store(workspace_root, &plans_root)?;
     // The store has no collection paths. History evidence is its keys and
     // UIDs. Only a matching observed event proves synced data survived, never
     // current charter ownership.
@@ -354,7 +354,7 @@ fn prepare_calendar_sync(
         .iter()
         .map(|e| (e.habit_id, e.name.clone(), e.action_id))
         .collect();
-    habit_exports.series.end(found.endings);
+    habit_exports.series.end(found.endings, &mut store)?;
     // Native Habit resources and held recurring ones are not inputs to one-off
     // import or configured codec migration.
     let held_plan_ids: HashSet<Uuid> = found.held.iter().map(|(_, id)| *id).collect();

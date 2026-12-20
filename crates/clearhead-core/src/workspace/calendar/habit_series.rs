@@ -28,7 +28,7 @@ use super::habit_time::{define_iana_zone, fixed_timezone, fixed_tzid, iana_frame
 use super::ics_write::write;
 use super::kind_change::HabitEnding;
 use super::reconcile::{OutcomeKind, Reconcile, kind, reconcile, reconcile_by, stamp_agreed};
-use super::sync_store::{PlansSyncStore, UID_FIELD};
+use super::sync_store::{DESCRIPTION_FIELD, PlansSyncStore, TITLE_FIELD, UID_FIELD};
 use crate::domain::time::Precision;
 
 const TITLE: &str = "habit_title";
@@ -625,9 +625,28 @@ impl HabitSeriesInput {
     }
 
     /// Habits an accepted kind change ended (`kind_change::end_habit`): sync
-    /// writes their habits text, sidecar link and merge bases.
-    pub fn end(&mut self, endings: Vec<HabitEnding>) {
+    /// writes their habits text, sidecar link and merge bases. The one-off
+    /// starts from the series' last agreed name and description, so a rename
+    /// the phone made with the kind change is pulled, not overwritten.
+    pub fn end(
+        &mut self,
+        endings: Vec<HabitEnding>,
+        store: &mut PlansSyncStore,
+    ) -> Result<(), WorkspaceError> {
+        for ending in &endings {
+            let series = store
+                .actions
+                .get(&ending.habit_id)
+                .cloned()
+                .unwrap_or_default();
+            for (from, to) in [(TITLE, TITLE_FIELD), (DESCRIPTION, DESCRIPTION_FIELD)] {
+                if let Some(base) = series.get(from) {
+                    store.stamp(ending.action_id, to, base)?;
+                }
+            }
+        }
         self.ended.extend(endings);
+        Ok(())
     }
 
     /// The actions files an ending changed.
