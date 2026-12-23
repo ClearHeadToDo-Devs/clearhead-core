@@ -1,5 +1,5 @@
 {
-  "$schema": "https://clearhead.dev/schemas/v0.10.0/charter_metadata.schema.json",
+  "$schema": "https://clearhead.dev/schemas/v0.15.0/charter_metadata.schema.json",
   "actions": {
     "019d573f-95fd-7e93-a1ac-78dbec9be4b8": {
       "created": "2026-04-04T06:47:00Z"
@@ -96,6 +96,9 @@
     },
     "01a0d4a7-f0c4-775b-adcb-b7f6402d7e43": {
       "created": "2026-09-24T18:22:51.076Z"
+    },
+    "01a0d71a-88a1-7319-b7f2-0b7964cfb13a": {
+      "created": "2026-09-25T05:47:15.489Z"
     },
     "01a0d9b6-2e52-7ab0-9bc1-0f4ae5ca4869": {
       "created": "2026-09-25T17:56:30.418Z"
@@ -198,9 +201,6 @@
     },
     "f4e2bb84-0b07-45d2-9cad-21f60e697e1a": {
       "created": "2026-04-10T06:18:00Z"
-    },
-    "01a0d71a-88a1-7319-b7f2-0b7964cfb13a": {
-      "created": "2026-09-25T05:47:15.489Z"
     }
   },
   "notes": {
@@ -209,6 +209,13 @@
         "at": "2026-11-25T01:18:26Z",
         "by": "agent:facilitator",
         "text": "Claim c42."
+      }
+    ],
+    "01a0d71a-88a1-7319-b7f2-0b7964cfb13a": [
+      {
+        "at": "2026-12-23T23:09:27Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Rescoped 2026-12-19 (agent:claude, Darrion's cleanup run): docs/cookbook/radicale-vdirsyncer.md no longer exists, and the earlier plan (separate clearhead-sync and vdirsyncer units on staggered timers) is not what works: tiny-server runs one ordered cycle (vdirsyncer sync, apply habits, sync calendar, vdirsyncer sync, metasync) from one timer. Write docs/tutorials/run-calendar-sync-unattended.md, the next step after sync-a-calendar.md: the cycle in order, a systemd timer, a stored password (systemd-creds, never on argv), exit 2 as a journal warning and not a failure, discovery of a new charter's calendar as a deliberate step, and the plans_names pair so names never need setting by hand. The wait on personal-os =services-up is dropped: what it lacks now (telemetry, backups) has nothing to do with sync."
       }
     ],
     "01a0dafb-2037-7302-8099-77a95be083b8": [
@@ -251,6 +258,27 @@
         "text": "Done by Core 6c5539f: show action --json prints the action per actions.schema.json, notes included."
       }
     ],
+    "01a210ae-7e72-7981-b33b-5ece49d095a6": [
+      {
+        "at": "2026-12-23T23:09:26Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Any sidecar write (jot, doctor) re-serializes every action's created time in UTC, so 2026-05-26T00:13:28-07:00 becomes 2026-05-26T07:13:28Z: same instant, lost offset, noisy diffs. Keep the written form, as Decision 52 does for .actions."
+      }
+    ],
+    "01a21188-a8c2-7500-84a7-755b414380b9": [
+      {
+        "at": "2026-12-23T23:09:26Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Darrion chose workspace-level templates only (platform charter-local-templates, 2026-11-25), matching the spec. Drop charter_dir/templates from template_candidates in workspace/templates.rs and resolve only root templates/. Update or remove the charter-local cases in generated_template_invariants.rs, clearhead-cli tests/fs_wrappers.rs and filesystem/templates.rs. No workspace has a charter-local templates/ folder today."
+      }
+    ],
+    "01a2154f-ac60-7890-a2d2-01e0677a6817": [
+      {
+        "at": "2026-12-23T23:09:27Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: A child marker at the top level (E004) or a skipped level (E005) is reported as a generic syntax-error 'unexpected token', though linting.md names both codes. Report them by code with the offending line. Also, recover-mode reads, LSP and doctor take parent links from tree-sitter's error recovery, which can change with any grammar edit: treat an action recovered inside an ERROR node as having no parent. Split from merge-actions core-error-structure, 2026-11-26."
+      }
+    ],
     "01a225b3-f1a6-70a1-85a8-51b90b810206": [
       {
         "at": "2026-12-05T04:38:15Z",
@@ -258,11 +286,60 @@
         "text": "Landed 2026-12-05 as run curr4 (agent/20261129-224741) past agent-land's test lock, Darrion's call (=curr4-test-lock). Later commits 1981aa1, 182c734, ea96b6f touched locked test files only to add or move tests; 182c734 changes no test. Facilitator gate on main + curr4 + calendar-e2e with specifications v0.10.0 beside it: all checks passed."
       }
     ],
+    "01a24503-2c1d-7503-a72c-5e26c6d8fcb5": [
+      {
+        "at": "2026-12-23T23:09:27Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found by the Claude review of =caldav-move-zone (run 20261205-064607, 2026-12-05), pre-existing: with_planned_start in domain/time.rs shifts a Day-precision end by a non-whole-day delta (a whole-day start moved to a timed instant, or a timed start with a date end), leaving a Day bound with a time of day. Example: 2037-01-05/2037-01-06 moved to 2037-01-07T10:00 writes /2037-01-08, but in memory the end is 2037-01-09T10:00 while the reparsed file says 2037-01-09T00:00. apply_report masks it because with_planned_end follows; start-only callers see it."
+      }
+    ],
     "01a24585-9037-7841-9c2e-3310714014c0": [
       {
         "at": "2026-12-05T10:32:41Z",
         "by": "agent:claude",
         "text": "Run 20261205-102125 (agent:claude) stopped at its spend cap. Committed in clearhead-core 71791fa: core select_argument_reference[_where] (validates # and urn:uuid: syntax, bare UUID-prefix NotFound error with the quoted '#' hint and urn:uuid:<id>), require_uuid_reference for Plan args, urn:uuid:<full> matching, and hints in resolve_reference. Not committed (needs the run's working tree or a redo): move every reference::legacy caller (CLI action/charter/plan/notes/archive_charter/fast_forward; core filter.rs and calendar reconcile.rs) to the new selector and delete legacy; unique_short_ids FLOOR 4; argparser help (REFERENCE_HELP after_help plus per-arg text); urn:uuid: in the printed 'update charter' hints (doctor.rs, init.rs, action.rs). That migration breaks 55 CLI integration tests in 17 files that pass bare UUIDs as arguments: action_source_state actions apply_habits cancel_history close_individually fast_forward_habit habit_calendar_roundtrip habit_reader_conformance habit_reader_paths jot_notes lifecycle_target_lookup missing_workspace occurrence_close_atomic plans show_notes workspace workspace_role_paths. Each needs '#'/urn:uuid: arguments. Not started: clearhead.nvim callers and doc, platform scripts."
+      }
+    ],
+    "01a2734a-5f0c-7802-a0b7-94d61aa5b22a": [
+      {
+        "at": "2026-12-23T23:09:27Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: 2026-12-14, platform workspace: clearhead add action X --parent core-habit (core-habit lives in implement-habits.actions) wrote X as a depth-1 child line into next.actions, under an unrelated action (=habit-reader-tidy), and still reported added. Expected: route to the parent's file and insert under the parent, or refuse. Reproduce in a scratch workspace with two charters, then fix test-first."
+      }
+    ],
+    "01a2734a-5f30-70e1-bae0-9899d53958dd": [
+      {
+        "at": "2026-12-23T23:09:28Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found while deleting the plan commands (2026-12-14): clearhead read actions --file missing.actions exits 0 with nothing printed. It should error naming the file, as lint file does."
+      }
+    ],
+    "01a277e2-096d-7e02-92c0-d6161e1af35c": [
+      {
+        "at": "2026-12-23T23:09:28Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-15: in a workspace with three occurrences named 'Weekly review', clearhead show action review (and 'revi') matched no alias, fell back to names and showed the first, with no ambiguity error. Spec v0.10.0 (action_file_format.md, reference_syntax.md): names are not references; a client may search by name but not resolve by it. Either refuse with the candidates or drop the fallback."
+      }
+    ],
+    "01a27e07-5801-7c50-b497-436c87e60ced": [
+      {
+        "at": "2026-12-23T23:09:28Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-16 while scoping =rename-charter: in a scratch workspace, '< nothere/ship' and the unrooted '< work/ship' (paths start at the root charter) resolve to nothing, yet 'clearhead lint file' says no issues and doctor reports nothing; dangling-predecessor appears to cover UUID references only. Done when an alias or path predecessor that resolves nowhere gets a finding, per reference_syntax.md."
+      }
+    ],
+    "01a28fc6-64f1-74e0-9152-50a71e0e7c7a": [
+      {
+        "at": "2026-12-23T23:09:28Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-19: '#01a28fc2-1199' is refused (needs a full UUID or at least four hex digits) though it is the start of a UUID; '#01a28fc2' works. People copy the first groups of an id with the dash. Spec first if references.md defines the prefix as hex only."
+      }
+    ],
+    "01a28fc6-6516-74b7-b072-2183bab9ed74": [
+      {
+        "at": "2026-12-23T23:09:29Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-19 writing the calendar tutorial: add action has no recurrence option, so a Habit is written by hand into <charter>.habits.actions and then normalize file -w gives it an id; until then apply habits fails with habit-id-missing. A verb (or add action --recurrence routed to the habits file) would make Habits discoverable."
       }
     ],
     "af439c6c-83af-5ba4-aaa9-e15a76ee2230": [
