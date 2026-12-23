@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - `unreadable_reason` says why a plans resource does not read cleanly (ics_schedule_spec.md, VEVENT-only integration), and `SyncReport::held` lists such resources by path and reason. Workspace assembly reports each as a `held-calendar-file` violation.
 
+### Removed
+
+- `DescriptionUpdate`. `ActionUpdate::description` is now `Option<String>` and always replaces; additions are notes.
+
 ### Changed
 
 - `plan_habit_catch_up` takes `moved`, the start each waiting occurrence edit moves its slot to (`moved_starts` reads them from the Habit's sidecar facts): such a slot arrives at that start instead of at the slot (specification `process.md`, Habits). Callers pass an empty map for the old behaviour.

@@ -265,7 +265,6 @@ pub fn update_action(
     state: Option<crate::argparser::ActionStateArg>,
     scheduled_at: &Option<String>,
     description: &Option<String>,
-    append_description: &Option<String>,
     context: &[String],
     predecessor: &[String],
     sequential: bool,
@@ -292,14 +291,7 @@ pub fn update_action(
 
     let update = clearhead_core::ActionUpdate {
         name: name.clone(),
-        description: description
-            .clone()
-            .map(clearhead_core::DescriptionUpdate::Replace)
-            .or_else(|| {
-                append_description
-                    .clone()
-                    .map(clearhead_core::DescriptionUpdate::Append)
-            }),
+        description: description.clone(),
         priority,
         state: state.map(Into::into),
         context: if context.is_empty() {

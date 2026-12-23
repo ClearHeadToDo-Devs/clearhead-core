@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+### Removed
+
+- `update action --append-description`. Use `--description` to replace the description, and `clearhead jot` to add what happened: a note carries its own time and writer.
+
 ### Changed
 
 - `apply habits` materializes an occurrence that a calendar edit moved when its new time arrives, not its original slot: moved earlier, it appears early; moved later, not before the new time. An occurrence moved from Sunday to Saturday used to appear on Sunday, a day after the time it was moved to.

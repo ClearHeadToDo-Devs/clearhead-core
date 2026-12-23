@@ -20,9 +20,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::domain::collect_subtree_ids;
-use crate::domain::update::{
-    ActionUpdate, DescriptionUpdate, apply_updates, disallowed_terminal_update,
-};
+use crate::domain::update::{ActionUpdate, apply_updates, disallowed_terminal_update};
 use crate::verb_result::{VerbError, VerbOutcome, canonical_id};
 use crate::workspace::actions::format::require_actions_formatting;
 use crate::workspace::actions::{Action, ActionState};
@@ -101,7 +99,7 @@ impl ActionUpdateSet {
 
         Ok(ActionUpdate {
             name: self.name,
-            description: self.description.map(DescriptionUpdate::Replace),
+            description: self.description,
             priority: self.priority,
             context: self.context,
             predecessors: None,

@@ -420,7 +420,7 @@ fn test_add_and_update_action_predecessors() {
 }
 
 #[test]
-fn test_append_description_preserves_the_existing_note_verbatim() {
+fn test_update_description_replaces_the_whole_description() {
     let env = TestEnv::new();
     let path = env.data_dir.join("charters/work.actions");
     env.write_actions(
@@ -432,18 +432,15 @@ fn test_append_description_preserves_the_existing_note_verbatim() {
         .arg("update")
         .arg("action")
         .arg("Record resolution")
-        .arg("--append-description")
-        .arg("RESOLVED: stayed under $600.")
+        .arg("--description")
+        .arg("Stay under $600.")
         .arg("--file")
         .arg(&path)
         .assert()
         .success();
 
     let actions = clearhead_cli::filesystem::read_actions(&path).unwrap();
-    assert_eq!(
-        actions[0].description.as_deref(),
-        Some("Original note with $500 budget. RESOLVED: stayed under $600.")
-    );
+    assert_eq!(actions[0].description.as_deref(), Some("Stay under $600."));
 }
 
 #[test]
