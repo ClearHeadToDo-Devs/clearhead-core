@@ -6,7 +6,7 @@ Work items live in plain-text `.actions` files that any editor can read and writ
 
 ## Installation
 
-Each [GitHub release](https://github.com/ClearHeadToDo-Devs/clearhead-core/releases) carries a prebuilt x86_64 Linux archive holding `clearhead` and `clearhead-lsp`. It needs glibc 2.34 or later (Debian 12, Ubuntu 22.04, Arch).
+Each [GitHub release](https://github.com/ClearHeadToDo-Devs/clearhead-core/releases) carries a prebuilt x86_64 Linux archive holding `clearhead` and `clearhead-lsp`. It needs glibc 2.34 or later (Debian 12, Ubuntu 22.04, Arch). Releases after 0.15.0 also carry `clearhead-aarch64-linux-android.tar.xz`, for Termux on a phone.
 
 With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), which downloads that archive rather than compiling:
 
