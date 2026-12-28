@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::str::FromStr;
 
 use thiserror::Error;
 
@@ -46,11 +47,19 @@ impl fmt::Display for WorkspacePath {
     }
 }
 
+impl FromStr for WorkspacePath {
+    type Err = WorkspacePathError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::new(value)
+    }
+}
+
 impl TryFrom<&str> for WorkspacePath {
     type Error = WorkspacePathError;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::new(value)
+        value.parse()
     }
 }
 
