@@ -3,6 +3,62 @@
   "actions": {
     "01a1e2a7-dfb3-7b80-99ab-72b5d414c08d": {
       "created": "2026-11-16T04:40:15.027Z"
+    },
+    "01a2210d-fc86-79e0-b2de-573c8acb4cd7": {
+      "created": "2026-11-28T07:28:14.470Z"
+    },
+    "01a225b3-f1a6-70a1-85a8-51b90b810206": {
+      "created": "2026-11-29T05:07:59.526Z"
+    },
+    "01a24503-2c11-72a2-b61f-060fc8ece9c0": {
+      "created": "2026-12-05T07:02:45.521Z"
+    },
+    "01a2456b-ed0d-7e71-9503-09eafadd6f97": {
+      "created": "2026-12-05T08:57:10.669Z"
+    },
+    "01a24585-9037-7841-9c2e-3310714014c0": {
+      "created": "2026-12-05T09:25:10.839Z"
+    },
+    "01a277f8-1ed5-7312-a843-58d311676309": {
+      "created": "2026-12-15T04:31:19.253Z"
+    },
+    "01a277fb-52a7-7f20-a551-77dbb7ab1d7e": {
+      "created": "2026-12-15T04:34:49.127Z"
     }
+  },
+  "notes": {
+    "01a1e2a7-dfb3-7b80-99ab-72b5d414c08d": [
+      {
+        "at": "2026-11-25T01:33:55Z",
+        "by": "agent:facilitator",
+        "text": "Done by Core 6c5539f: show action --json prints the action per actions.schema.json, notes included."
+      }
+    ],
+    "01a225b3-f1a6-70a1-85a8-51b90b810206": [
+      {
+        "at": "2026-12-05T04:38:15Z",
+        "by": "agent:claude",
+        "text": "Landed 2026-12-05 as run curr4 (agent/20261129-224741) past agent-land's test lock, Darrion's call (=curr4-test-lock). Later commits 1981aa1, 182c734, ea96b6f touched locked test files only to add or move tests; 182c734 changes no test. Facilitator gate on main + curr4 + calendar-e2e with specifications v0.10.0 beside it: all checks passed."
+      }
+    ],
+    "01a24585-9037-7841-9c2e-3310714014c0": [
+      {
+        "at": "2026-12-05T10:32:41Z",
+        "by": "agent:claude",
+        "text": "Run 20261205-102125 (agent:claude) stopped at its spend cap. Committed in clearhead-core 71791fa: core select_argument_reference[_where] (validates # and urn:uuid: syntax, bare UUID-prefix NotFound error with the quoted '#' hint and urn:uuid:<id>), require_uuid_reference for Plan args, urn:uuid:<full> matching, and hints in resolve_reference. Not committed (needs the run's working tree or a redo): move every reference::legacy caller (CLI action/charter/plan/notes/archive_charter/fast_forward; core filter.rs and calendar reconcile.rs) to the new selector and delete legacy; unique_short_ids FLOOR 4; argparser help (REFERENCE_HELP after_help plus per-arg text); urn:uuid: in the printed 'update charter' hints (doctor.rs, init.rs, action.rs). That migration breaks 55 CLI integration tests in 17 files that pass bare UUIDs as arguments: action_source_state actions apply_habits cancel_history close_individually fast_forward_habit habit_calendar_roundtrip habit_reader_conformance habit_reader_paths jot_notes lifecycle_target_lookup missing_workspace occurrence_close_atomic plans show_notes workspace workspace_role_paths. Each needs '#'/urn:uuid: arguments. Not started: clearhead.nvim callers and doc, platform scripts."
+      }
+    ],
+    "01a2bbef-a62e-7785-a3ec-90386a6fb734": [
+      {
+        "at": "2026-12-28T09:41:16Z",
+        "by": "agent:facilitator",
+        "text": "2026-12-28: built and tried on the phone from PR 1 (branch release-phone-build, worktree ~/.cache/cc-phone): right local time, doctor clean, lsp starts. platform e59ef9b (local) teaches install-release the Android archive; on the phone it refuses v0.15.0, which has none. Left: merge, cut a release, run install-release on the phone, push platform, remove the worktree."
+      },
+      {
+        "at": "2026-12-28T19:08:20Z",
+        "by": "agent:facilitator",
+        "text": "0.15.1 released (b657e61) and installed by download and checksum on the phone and devbox; both binaries run in Termux, doctor clean, sync ran."
+      }
+    ]
   }
 }

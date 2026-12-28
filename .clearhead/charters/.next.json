@@ -61,9 +61,6 @@
     "019e4839-53b4-73e3-9454-6254f8d75f87": {
       "created": "2026-05-21T01:49:37.076050751Z"
     },
-    "019e48ba-fd76-7db3-85d7-ec4bc52af0e6": {
-      "created": "2026-05-21T04:13:09.875796308Z"
-    },
     "019e48bf-8264-7402-979b-8fda2e7bfd2e": {
       "created": "2026-05-21T05:10:43.061926126Z"
     },
@@ -75,24 +72,6 @@
     },
     "019e48c0-56a0-78a0-b3a5-f98deec0f728": {
       "created": "2026-05-21T05:10:43.061930558Z"
-    },
-    "019e48f1-7072-73e2-8912-419435eb6401": {
-      "created": "2026-05-21T05:10:43.058207364Z"
-    },
-    "019e48f1-707f-7f43-aff5-a61fae428b31": {
-      "created": "2026-05-21T05:10:43.071180323Z"
-    },
-    "019e48f1-7083-70c1-95d9-835ffa0d7315": {
-      "created": "2026-05-21T05:10:43.075347973Z"
-    },
-    "019e60cb-36c3-7f13-b92e-3e0a872dc0bb": {
-      "created": "2026-05-25T20:19:51.107Z"
-    },
-    "019f53df-f461-7ca2-95ed-67551462ec50": {
-      "created": "2026-07-12T01:10:13.857Z"
-    },
-    "019f5433-f370-7580-a94e-6c333bf3e64b": {
-      "created": "2026-07-12T02:41:58.640Z"
     },
     "01a0d4a7-f0c4-775b-adcb-b7f6402d7e43": {
       "created": "2026-09-24T18:22:51.076Z"
@@ -133,9 +112,6 @@
     "01a1c949-dcb2-7651-bbe3-b99c4832ff90": {
       "created": "2026-11-11T06:27:03.474Z"
     },
-    "01a1e2a7-dfb3-7b80-99ab-72b5d414c08d": {
-      "created": "2026-11-16T04:40:15.027Z"
-    },
     "01a1f7c4-6838-7391-b753-e66b9e3fc2cd": {
       "created": "2026-11-20T07:03:26.520Z"
     },
@@ -148,23 +124,8 @@
     "01a2154f-ac60-7890-a2d2-01e0677a6817": {
       "created": "2026-11-26T00:44:32.736Z"
     },
-    "01a2210d-fc86-79e0-b2de-573c8acb4cd7": {
-      "created": "2026-11-28T07:28:14.470Z"
-    },
-    "01a225b3-f1a6-70a1-85a8-51b90b810206": {
-      "created": "2026-11-29T05:07:59.526Z"
-    },
-    "01a24503-2c11-72a2-b61f-060fc8ece9c0": {
-      "created": "2026-12-05T07:02:45.521Z"
-    },
     "01a24503-2c1d-7503-a72c-5e26c6d8fcb5": {
       "created": "2026-12-05T07:02:45.533Z"
-    },
-    "01a2456b-ed0d-7e71-9503-09eafadd6f97": {
-      "created": "2026-12-05T08:57:10.669Z"
-    },
-    "01a24585-9037-7841-9c2e-3310714014c0": {
-      "created": "2026-12-05T09:25:10.839Z"
     },
     "01a24d2a-0e07-7222-95a6-36d4922f2630": {
       "created": "2026-12-06T21:02:11.463Z"
@@ -177,12 +138,6 @@
     },
     "01a277e2-096d-7e02-92c0-d6161e1af35c": {
       "created": "2026-12-15T04:07:11.981Z"
-    },
-    "01a277f8-1ed5-7312-a843-58d311676309": {
-      "created": "2026-12-15T04:31:19.253Z"
-    },
-    "01a277fb-52a7-7f20-a551-77dbb7ab1d7e": {
-      "created": "2026-12-15T04:34:49.127Z"
     },
     "01a27e07-5801-7c50-b497-436c87e60ced": {
       "created": "2026-12-16T08:45:40.225Z"
@@ -308,13 +263,6 @@
         "text": "2026-11-25: blocked moving closed children's long descriptions to notes; update action returns already-closed, so the 7 in platform next.actions were trimmed by hand after jot."
       }
     ],
-    "01a1e2a7-dfb3-7b80-99ab-72b5d414c08d": [
-      {
-        "at": "2026-11-25T01:33:55Z",
-        "by": "agent:facilitator",
-        "text": "Done by Core 6c5539f: show action --json prints the action per actions.schema.json, notes included."
-      }
-    ],
     "01a210ae-7e72-7981-b33b-5ece49d095a6": [
       {
         "at": "2026-12-23T23:09:26Z",
@@ -336,25 +284,11 @@
         "text": "Description until 2026-12-23, kept word for word: A child marker at the top level (E004) or a skipped level (E005) is reported as a generic syntax-error 'unexpected token', though linting.md names both codes. Report them by code with the offending line. Also, recover-mode reads, LSP and doctor take parent links from tree-sitter's error recovery, which can change with any grammar edit: treat an action recovered inside an ERROR node as having no parent. Split from merge-actions core-error-structure, 2026-11-26."
       }
     ],
-    "01a225b3-f1a6-70a1-85a8-51b90b810206": [
-      {
-        "at": "2026-12-05T04:38:15Z",
-        "by": "agent:claude",
-        "text": "Landed 2026-12-05 as run curr4 (agent/20261129-224741) past agent-land's test lock, Darrion's call (=curr4-test-lock). Later commits 1981aa1, 182c734, ea96b6f touched locked test files only to add or move tests; 182c734 changes no test. Facilitator gate on main + curr4 + calendar-e2e with specifications v0.10.0 beside it: all checks passed."
-      }
-    ],
     "01a24503-2c1d-7503-a72c-5e26c6d8fcb5": [
       {
         "at": "2026-12-23T23:09:27Z",
         "by": "agent:facilitator",
         "text": "Description until 2026-12-23, kept word for word: Found by the Claude review of =caldav-move-zone (run 20261205-064607, 2026-12-05), pre-existing: with_planned_start in domain/time.rs shifts a Day-precision end by a non-whole-day delta (a whole-day start moved to a timed instant, or a timed start with a date end), leaving a Day bound with a time of day. Example: 2037-01-05/2037-01-06 moved to 2037-01-07T10:00 writes /2037-01-08, but in memory the end is 2037-01-09T10:00 while the reparsed file says 2037-01-09T00:00. apply_report masks it because with_planned_end follows; start-only callers see it."
-      }
-    ],
-    "01a24585-9037-7841-9c2e-3310714014c0": [
-      {
-        "at": "2026-12-05T10:32:41Z",
-        "by": "agent:claude",
-        "text": "Run 20261205-102125 (agent:claude) stopped at its spend cap. Committed in clearhead-core 71791fa: core select_argument_reference[_where] (validates # and urn:uuid: syntax, bare UUID-prefix NotFound error with the quoted '#' hint and urn:uuid:<id>), require_uuid_reference for Plan args, urn:uuid:<full> matching, and hints in resolve_reference. Not committed (needs the run's working tree or a redo): move every reference::legacy caller (CLI action/charter/plan/notes/archive_charter/fast_forward; core filter.rs and calendar reconcile.rs) to the new selector and delete legacy; unique_short_ids FLOOR 4; argparser help (REFERENCE_HELP after_help plus per-arg text); urn:uuid: in the printed 'update charter' hints (doctor.rs, init.rs, action.rs). That migration breaks 55 CLI integration tests in 17 files that pass bare UUIDs as arguments: action_source_state actions apply_habits cancel_history close_individually fast_forward_habit habit_calendar_roundtrip habit_reader_conformance habit_reader_paths jot_notes lifecycle_target_lookup missing_workspace occurrence_close_atomic plans show_notes workspace workspace_role_paths. Each needs '#'/urn:uuid: arguments. Not started: clearhead.nvim callers and doc, platform scripts."
       }
     ],
     "01a2734a-5f0c-7802-a0b7-94d61aa5b22a": [
@@ -397,18 +331,6 @@
         "at": "2026-12-23T23:09:29Z",
         "by": "agent:facilitator",
         "text": "Description until 2026-12-23, kept word for word: Found 2026-12-19 writing the calendar tutorial: add action has no recurrence option, so a Habit is written by hand into <charter>.habits.actions and then normalize file -w gives it an id; until then apply habits fails with habit-id-missing. A verb (or add action --recurrence routed to the habits file) would make Habits discoverable."
-      }
-    ],
-    "01a2bbef-a62e-7785-a3ec-90386a6fb734": [
-      {
-        "at": "2026-12-28T09:41:16Z",
-        "by": "agent:facilitator",
-        "text": "2026-12-28: built and tried on the phone from PR 1 (branch release-phone-build, worktree ~/.cache/cc-phone): right local time, doctor clean, lsp starts. platform e59ef9b (local) teaches install-release the Android archive; on the phone it refuses v0.15.0, which has none. Left: merge, cut a release, run install-release on the phone, push platform, remove the worktree."
-      },
-      {
-        "at": "2026-12-28T19:08:20Z",
-        "by": "agent:facilitator",
-        "text": "0.15.1 released (b657e61) and installed by download and checksum on the phone and devbox; both binaries run in Termux, doctor clean, sync ran."
       }
     ],
     "af439c6c-83af-5ba4-aaa9-e15a76ee2230": [
