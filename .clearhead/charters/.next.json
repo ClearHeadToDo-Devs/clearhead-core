@@ -1,5 +1,5 @@
 {
-  "$schema": "https://clearhead.dev/schemas/v0.15.0/charter_metadata.schema.json",
+  "$schema": "https://clearhead.dev/schemas/v0.16.0/charter_metadata.schema.json",
   "actions": {
     "019d573f-95fd-7e93-a1ac-78dbec9be4b8": {
       "created": "2026-04-04T06:47:00Z"
@@ -135,6 +135,63 @@
     },
     "01a1e2a7-dfb3-7b80-99ab-72b5d414c08d": {
       "created": "2026-11-16T04:40:15.027Z"
+    },
+    "01a1f7c4-6838-7391-b753-e66b9e3fc2cd": {
+      "created": "2026-11-20T07:03:26.520Z"
+    },
+    "01a210ae-7e72-7981-b33b-5ece49d095a6": {
+      "created": "2026-11-25T03:10:00.818Z"
+    },
+    "01a21188-a8c2-7500-84a7-755b414380b9": {
+      "created": "2026-11-25T07:08:18.498Z"
+    },
+    "01a2154f-ac60-7890-a2d2-01e0677a6817": {
+      "created": "2026-11-26T00:44:32.736Z"
+    },
+    "01a2210d-fc86-79e0-b2de-573c8acb4cd7": {
+      "created": "2026-11-28T07:28:14.470Z"
+    },
+    "01a225b3-f1a6-70a1-85a8-51b90b810206": {
+      "created": "2026-11-29T05:07:59.526Z"
+    },
+    "01a24503-2c11-72a2-b61f-060fc8ece9c0": {
+      "created": "2026-12-05T07:02:45.521Z"
+    },
+    "01a24503-2c1d-7503-a72c-5e26c6d8fcb5": {
+      "created": "2026-12-05T07:02:45.533Z"
+    },
+    "01a2456b-ed0d-7e71-9503-09eafadd6f97": {
+      "created": "2026-12-05T08:57:10.669Z"
+    },
+    "01a24585-9037-7841-9c2e-3310714014c0": {
+      "created": "2026-12-05T09:25:10.839Z"
+    },
+    "01a24d2a-0e07-7222-95a6-36d4922f2630": {
+      "created": "2026-12-06T21:02:11.463Z"
+    },
+    "01a2734a-5f0c-7802-a0b7-94d61aa5b22a": {
+      "created": "2026-12-14T06:43:03.564Z"
+    },
+    "01a2734a-5f30-70e1-bae0-9899d53958dd": {
+      "created": "2026-12-14T06:43:03.600Z"
+    },
+    "01a277e2-096d-7e02-92c0-d6161e1af35c": {
+      "created": "2026-12-15T04:07:11.981Z"
+    },
+    "01a277f8-1ed5-7312-a843-58d311676309": {
+      "created": "2026-12-15T04:31:19.253Z"
+    },
+    "01a277fb-52a7-7f20-a551-77dbb7ab1d7e": {
+      "created": "2026-12-15T04:34:49.127Z"
+    },
+    "01a27e07-5801-7c50-b497-436c87e60ced": {
+      "created": "2026-12-16T08:45:40.225Z"
+    },
+    "01a28fc6-64f1-74e0-9152-50a71e0e7c7a": {
+      "created": "2026-12-19T19:27:53.585Z"
+    },
+    "01a28fc6-6516-74b7-b072-2183bab9ed74": {
+      "created": "2026-12-19T19:27:53.622Z"
     },
     "0a6b8f91-9cb0-4d0d-a5f0-0c012c1d9f01": {
       "created": "2026-04-10T06:40:00Z"
@@ -340,6 +397,18 @@
         "at": "2026-12-23T23:09:29Z",
         "by": "agent:facilitator",
         "text": "Description until 2026-12-23, kept word for word: Found 2026-12-19 writing the calendar tutorial: add action has no recurrence option, so a Habit is written by hand into <charter>.habits.actions and then normalize file -w gives it an id; until then apply habits fails with habit-id-missing. A verb (or add action --recurrence routed to the habits file) would make Habits discoverable."
+      }
+    ],
+    "01a2bbef-a62e-7785-a3ec-90386a6fb734": [
+      {
+        "at": "2026-12-28T09:41:16Z",
+        "by": "agent:facilitator",
+        "text": "2026-12-28: built and tried on the phone from PR 1 (branch release-phone-build, worktree ~/.cache/cc-phone): right local time, doctor clean, lsp starts. platform e59ef9b (local) teaches install-release the Android archive; on the phone it refuses v0.15.0, which has none. Left: merge, cut a release, run install-release on the phone, push platform, remove the worktree."
+      },
+      {
+        "at": "2026-12-28T19:08:20Z",
+        "by": "agent:facilitator",
+        "text": "0.15.1 released (b657e61) and installed by download and checksum on the phone and devbox; both binaries run in Termux, doctor clean, sync ran."
       }
     ],
     "af439c6c-83af-5ba4-aaa9-e15a76ee2230": [
