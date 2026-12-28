@@ -10,6 +10,15 @@ ci = "github"
 # The installers to generate for each app
 installers = []
 # Target platforms to build apps for (Rust target-triple syntax)
-targets = ["x86_64-unknown-linux-gnu"]
+# Android is the phone (Termux). A static musl build runs there too, but finds no
+# time zone and stamps UTC as local time.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-linux-android"]
+# Points cargo and cc at the NDK the runner carries.
+github-build-setup = "../build-setup.yml"
 # Where to host releases
 hosting = "github"
+
+# dist would pick an ARM runner; the NDK's compiler runs on x86_64.
+[dist.github-custom-runners.aarch64-linux-android]
+runner = "ubuntu-22.04"
+host = "x86_64-unknown-linux-gnu"
