@@ -4,6 +4,14 @@ All notable changes to clearhead-core will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.1] - 2026-12-28
+
+Included in the ClearHead 0.15.1 binary release. Declares specification v0.16.0 and uses registry tree-sitter-actions `=0.14.0`.
+
+### Added
+
+- `WorkspacePath` implements `FromStr`, so `"a/b".parse()` works; `TryFrom<&str>` stays.
+
 ## [0.15.0] - 2026-12-23
 
 Included in the ClearHead 0.15.0 binary release. Declares specification v0.16.0 and uses registry tree-sitter-actions `=0.14.0`.

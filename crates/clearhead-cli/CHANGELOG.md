@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## 0.15.1 - 2026-12-28
+
+Ships Core 0.15.1; specification v0.16.0 and grammar v0.14.0 are unchanged. Commands behave as in 0.15.0.
+
+### Added
+
+- Releases carry `clearhead-aarch64-linux-android.tar.xz`, with `clearhead` and `clearhead-lsp` for Termux on a phone.
+
 ## 0.15.0 - 2026-12-23
 
 Ships Core 0.15.0 and specification v0.16.0; grammar v0.14.0 stays pinned. A calendar file that does not read cleanly is held instead of read as a deletion, a moved occurrence arrives at its new time, and `update action --append-description` is gone.
