@@ -7,4 +7,6 @@ See the crate [README](README.md) for user-facing behavior and the workspace
 presentation, invocation-scoped orchestration, and the optional in-process
 SPARQL evaluator. Durable native loading and delivery belong to
 the `filesystem` module of this crate; semantic models, codecs, and mutation decisions belong
-to `clearhead_core`. The standalone LSP is a sibling crate, not a CLI module.
+to `clearhead_core`. The LSP is this crate's `lsp` module, built as the
+standalone `clearhead-lsp` binary: a frontend like the CLI, so its features call
+`clearhead_core` rather than holding logic of their own.
