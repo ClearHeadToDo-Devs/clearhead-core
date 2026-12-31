@@ -33,6 +33,7 @@ impl LanguageServer for Backend {
             })
             .collect();
         let _ = self.workspace_roots.set(roots);
+        let _ = self.client_capabilities.set(params.capabilities);
 
         Ok(InitializeResult {
             server_info: Some(ServerInfo {
@@ -86,6 +87,44 @@ impl LanguageServer for Backend {
             },
             ..Default::default()
         })
+    }
+
+    async fn initialized(&self, _: InitializedParams) {
+        // Only ask what the client offers: a request to a client that did not
+        // announce support may never be answered.
+        if !self
+            .client_capabilities
+            .get()
+            .is_some_and(offers_watched_files_registration)
+        {
+            return;
+        }
+        // A jot writes a sidecar (`.<name>.json`) from another process; watch
+        // for it so the notes hints can be refreshed (Decision 78).
+        let options = DidChangeWatchedFilesRegistrationOptions {
+            watchers: vec![FileSystemWatcher {
+                glob_pattern: GlobPattern::String("**/.*.json".to_string()),
+                kind: None,
+            }],
+        };
+        let registration = Registration {
+            id: "watch-sidecars".to_string(),
+            method: "workspace/didChangeWatchedFiles".to_string(),
+            register_options: serde_json::to_value(options).ok(),
+        };
+        if let Err(e) = self.client.register_capability(vec![registration]).await {
+            debug!(error = %e, "Client did not accept the sidecar watcher");
+        }
+    }
+
+    async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {
+        if self
+            .client_capabilities
+            .get()
+            .is_some_and(offers_inlay_hint_refresh)
+        {
+            let _ = self.client.inlay_hint_refresh().await;
+        }
     }
 
     async fn shutdown(&self) -> Result<()> {
@@ -215,7 +254,11 @@ impl LanguageServer for Backend {
         if let Some(doc) = self.documents.get(&uri)
             && let Some(ref parsed) = doc.parsed
         {
-            return Ok(Some(compute_inlay_hints(parsed, None)));
+            let notes = self
+                .workspace_for_uri(&uri)
+                .map(|root| action_notes(&root, parsed))
+                .unwrap_or_default();
+            return Ok(Some(compute_inlay_hints(parsed, None, &notes)));
         }
         Ok(None)
     }
@@ -557,6 +600,44 @@ fn notes_card(
     let entity = entity_at(parsed, &read.charters, row, column)?;
     let notes = notes_across(read.sidecars.values(), entity);
     (!notes.is_empty()).then(|| notes_markdown(&notes))
+}
+
+/// Whether the client accepts dynamic registration of file watchers.
+fn offers_watched_files_registration(caps: &ClientCapabilities) -> bool {
+    caps.workspace
+        .as_ref()
+        .and_then(|w| w.did_change_watched_files.as_ref())
+        .and_then(|c| c.dynamic_registration)
+        == Some(true)
+}
+
+/// Whether the client lets the server ask it to refresh inlay hints.
+fn offers_inlay_hint_refresh(caps: &ClientCapabilities) -> bool {
+    caps.workspace
+        .as_ref()
+        .and_then(|w| w.inlay_hint.as_ref())
+        .and_then(|c| c.refresh_support)
+        == Some(true)
+}
+
+/// The notes of each action in `parsed` that has any, as Markdown by id.
+fn action_notes(
+    workspace_root: &std::path::Path,
+    parsed: &ParsedDocument,
+) -> std::collections::HashMap<uuid::Uuid, String> {
+    let Ok(read) = crate::filesystem::read_workspace_with_archive(workspace_root)
+        .inspect_err(|e| warn!(error = %e, "Failed to read workspace for inlay hints"))
+    else {
+        return Default::default();
+    };
+    parsed
+        .actions
+        .iter()
+        .filter_map(|action| {
+            let notes = notes_across(read.sidecars.values(), action.id);
+            (!notes.is_empty()).then(|| (action.id, notes_markdown(&notes)))
+        })
+        .collect()
 }
 
 /// Resolve a reference string to a `(file_path, Range)` using the core reference resolver.

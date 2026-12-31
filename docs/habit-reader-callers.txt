@@ -30,9 +30,9 @@
 6 crates/clearhead-cli/src/filesystem/rename_charter.rs
 4 crates/clearhead-cli/src/filesystem/templates.rs
 6 crates/clearhead-cli/src/lib.rs
-7 crates/clearhead-cli/src/lsp/handlers.rs
+8 crates/clearhead-cli/src/lsp/handlers.rs
 15 crates/clearhead-cli/src/lsp/mod.rs
-8 crates/clearhead-cli/src/lsp/providers.rs
+9 crates/clearhead-cli/src/lsp/providers.rs
 1 crates/clearhead-cli/src/query/sparql/index.rs
 8 crates/clearhead-core/src/domain/diff.rs
 4 crates/clearhead-core/src/domain/filter.rs

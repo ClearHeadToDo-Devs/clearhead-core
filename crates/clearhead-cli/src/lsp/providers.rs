@@ -193,12 +193,31 @@ pub fn compute_code_actions(
 pub fn compute_inlay_hints(
     doc: &ParsedDocument,
     base_time: Option<DateTime<Local>>,
+    notes: &std::collections::HashMap<Uuid, String>,
 ) -> Vec<InlayHint> {
     let mut hints = Vec::new();
     let now = base_time.unwrap_or_else(Local::now);
 
     for action in &doc.actions {
         if let Some(metadata) = doc.source_map.get(&action.id) {
+            // Notes Hint: a mark at the end of the line, the notes as tooltip.
+            if let Some(markdown) = notes.get(&action.id) {
+                let end = metadata.line_range;
+                hints.push(InlayHint {
+                    position: Position::new(end.end_row as u32, end.end_col as u32),
+                    label: InlayHintLabel::String(" 📝".to_string()),
+                    kind: None,
+                    text_edits: None,
+                    tooltip: Some(InlayHintTooltip::MarkupContent(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: markdown.clone(),
+                    })),
+                    padding_left: Some(true),
+                    padding_right: Some(false),
+                    data: None,
+                });
+            }
+
             // Do Date Hint
             if let (Some(dt), Some(range)) =
                 (action.planned.map(|p| p.start.at()), metadata.do_date)
@@ -454,7 +473,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
 
-        let hints = compute_inlay_hints(&parsed, Some(base_time));
+        let hints = compute_inlay_hints(&parsed, Some(base_time), &Default::default());
 
         assert_eq!(hints.len(), 1);
         match &hints[0].label {
@@ -473,7 +492,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
 
-        let hints = compute_inlay_hints(&parsed, Some(base_time));
+        let hints = compute_inlay_hints(&parsed, Some(base_time), &Default::default());
 
         assert_eq!(hints.len(), 1);
         match &hints[0].label {
@@ -490,7 +509,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
 
-        let hints = compute_inlay_hints(&parsed, Some(base_time));
+        let hints = compute_inlay_hints(&parsed, Some(base_time), &Default::default());
 
         assert_eq!(hints.len(), 1);
         match &hints[0].label {
@@ -509,7 +528,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
 
-        let hints = compute_inlay_hints(&parsed, Some(base_time));
+        let hints = compute_inlay_hints(&parsed, Some(base_time), &Default::default());
 
         assert_eq!(hints.len(), 1);
         match &hints[0].label {
@@ -527,9 +546,36 @@ mod tests {
         let text = "[ ] Plain task #019baaec-00b6-7991-be34-94b68212619a";
         let parsed = get_parsed_document(text).unwrap();
 
-        let hints = compute_inlay_hints(&parsed, None);
+        let hints = compute_inlay_hints(&parsed, None, &Default::default());
 
         assert!(hints.is_empty(), "Expected no hints for task without dates");
+    }
+
+    #[test]
+    fn test_inlay_hint_marks_action_with_notes() {
+        let text = "[ ] Noted task #019baaec-00b6-7991-be34-94b68212619a";
+        let parsed = get_parsed_document(text).unwrap();
+        let id = parsed.actions[0].id;
+        let notes = std::collections::HashMap::from([(id, "### note".to_string())]);
+
+        let hints = compute_inlay_hints(&parsed, None, &notes);
+
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[0].position.line, 0);
+        assert_eq!(hints[0].position.character as usize, text.len());
+        match &hints[0].tooltip {
+            Some(InlayHintTooltip::MarkupContent(m)) => assert_eq!(m.value, "### note"),
+            other => panic!("Expected markdown tooltip, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_inlay_hint_none_for_action_without_notes() {
+        let text = "[ ] Plain task #019baaec-00b6-7991-be34-94b68212619a";
+        let parsed = get_parsed_document(text).unwrap();
+        let other = std::collections::HashMap::from([(Uuid::nil(), "x".to_string())]);
+
+        assert!(compute_inlay_hints(&parsed, None, &other).is_empty());
     }
 
     // Unit tests for compute_semantic_tokens

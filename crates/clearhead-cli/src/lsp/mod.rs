@@ -32,6 +32,7 @@ struct Backend {
     client: Client,
     documents: DashMap<Uri, DocumentState>,
     workspace_roots: OnceCell<HashMap<Uri, PathBuf>>,
+    client_capabilities: OnceCell<ClientCapabilities>,
 }
 
 impl Backend {
@@ -213,6 +214,7 @@ pub async fn serve_stdio() {
         client,
         documents: DashMap::new(),
         workspace_roots: OnceCell::new(),
+        client_capabilities: OnceCell::new(),
     });
     Server::new(stdin, stdout, socket).serve(service).await;
 }
@@ -258,6 +260,7 @@ mod tests {
             client,
             documents: DashMap::new(),
             workspace_roots: OnceCell::new(),
+            client_capabilities: OnceCell::new(),
         });
         let backend = service.inner();
         let Some(uri) = Uri::from_file_path(child_path) else {
@@ -312,6 +315,7 @@ mod tests {
             client,
             documents: DashMap::new(),
             workspace_roots: OnceCell::new(),
+            client_capabilities: OnceCell::new(),
         });
         let backend = service.inner();
         let uri = Uri::from_file_path("/test.actions").unwrap();
@@ -346,6 +350,7 @@ mod tests {
             client,
             documents: DashMap::new(),
             workspace_roots: OnceCell::new(),
+            client_capabilities: OnceCell::new(),
         });
         let backend = service.inner();
         let uri = Uri::from_file_path("/test.actions").unwrap();
@@ -375,6 +380,7 @@ mod tests {
             client,
             documents: DashMap::new(),
             workspace_roots: OnceCell::new(),
+            client_capabilities: OnceCell::new(),
         });
         let result = service
             .inner()
@@ -402,6 +408,7 @@ mod tests {
             client,
             documents: DashMap::new(),
             workspace_roots: OnceCell::new(),
+            client_capabilities: OnceCell::new(),
         });
         let backend = service.inner();
         let uri = Uri::from_file_path(&source).unwrap();

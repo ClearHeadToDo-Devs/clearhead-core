@@ -4,10 +4,48 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use serde_json::{Value, json};
 use tower_lsp_server::ls_types::Uri;
 
+/// How long the client waits for one message before failing the test.
+const RECEIVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Wait for the server to exit, failing the test after `RECEIVE_TIMEOUT`.
+fn wait_for_exit(child: &mut Child) {
+    let deadline = std::time::Instant::now() + RECEIVE_TIMEOUT;
+    loop {
+        match child.try_wait().expect("wait for server") {
+            Some(status) => return assert!(status.success(), "server exit: {status}"),
+            None if std::time::Instant::now() > deadline => {
+                let _ = child.kill();
+                panic!("server still running {RECEIVE_TIMEOUT:?} after exit");
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+}
+
 struct LspProcess {
     child: Child,
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    messages: std::sync::mpsc::Receiver<Value>,
+}
+
+fn read_message(stdout: &mut BufReader<ChildStdout>) -> Option<Value> {
+    let mut content_length = None;
+    loop {
+        let mut line = String::new();
+        stdout.read_line(&mut line).ok()?;
+        if line.is_empty() {
+            return None;
+        }
+        if line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length:") {
+            content_length = Some(value.trim().parse::<usize>().unwrap());
+        }
+    }
+    let mut body = vec![0; content_length.expect("Content-Length header")];
+    stdout.read_exact(&mut body).ok()?;
+    Some(serde_json::from_slice(&body).expect("parse JSON-RPC message"))
 }
 
 impl LspProcess {
@@ -19,11 +57,19 @@ impl LspProcess {
             .spawn()
             .expect("start clearhead-lsp");
         let stdin = child.stdin.take().expect("server stdin");
-        let stdout = BufReader::new(child.stdout.take().expect("server stdout"));
+        let mut stdout = BufReader::new(child.stdout.take().expect("server stdout"));
+        let (tx, messages) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Some(message) = read_message(&mut stdout) {
+                if tx.send(message).is_err() {
+                    break;
+                }
+            }
+        });
         Self {
             child,
             stdin,
-            stdout,
+            messages,
         }
     }
 
@@ -35,22 +81,12 @@ impl LspProcess {
     }
 
     fn receive(&mut self) -> Value {
-        let mut content_length = None;
-        loop {
-            let mut line = String::new();
-            self.stdout.read_line(&mut line).expect("read LSP header");
-            assert!(!line.is_empty(), "server exited before sending a response");
-            if line == "\r\n" || line == "\n" {
-                break;
-            }
-            if let Some(value) = line.strip_prefix("Content-Length:") {
-                content_length = Some(value.trim().parse::<usize>().unwrap());
-            }
+        use std::sync::mpsc::RecvTimeoutError::*;
+        match self.messages.recv_timeout(RECEIVE_TIMEOUT) {
+            Ok(message) => message,
+            Err(Timeout) => panic!("no message from the server within {RECEIVE_TIMEOUT:?}"),
+            Err(Disconnected) => panic!("server exited before sending a message"),
         }
-
-        let mut body = vec![0; content_length.expect("Content-Length header")];
-        self.stdout.read_exact(&mut body).expect("read LSP body");
-        serde_json::from_slice(&body).expect("parse JSON-RPC response")
     }
 
     fn receive_until(&mut self, predicate: impl Fn(&Value) -> bool) -> Value {
@@ -68,7 +104,7 @@ impl LspProcess {
         assert_eq!(shutdown.get("result"), Some(&Value::Null));
         self.send(json!({"jsonrpc": "2.0", "method": "exit", "params": null}));
         drop(self.stdin);
-        assert!(self.child.wait().expect("wait for server").success());
+        wait_for_exit(&mut self.child);
     }
 }
 
@@ -586,4 +622,68 @@ fn stdio_hover_shows_the_notes_of_the_entity_under_the_cursor() {
     );
 
     lsp.stop();
+}
+
+/// Run a session with the given client capabilities and return every message
+/// the server sent up to its shutdown response. The client answers each
+/// request from the server; with `await_refresh` it first waits for the
+/// server to ask for an inlay-hint refresh.
+fn session_messages(capabilities: Value, await_refresh: bool) -> Vec<Value> {
+    let mut lsp = LspProcess::spawn();
+    let mut seen = Vec::new();
+    lsp.send(json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"capabilities": capabilities, "workspaceFolders": []}
+    }));
+    lsp.receive_until(|m| m.get("id") == Some(&json!(1)));
+    lsp.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+    lsp.send(json!({
+        "jsonrpc": "2.0", "method": "workspace/didChangeWatchedFiles",
+        "params": {"changes": []}
+    }));
+    let mut shutdown_sent = false;
+    loop {
+        if !shutdown_sent && (!await_refresh || requested(&seen, "workspace/inlayHint/refresh")) {
+            lsp.send(json!({"jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": null}));
+            shutdown_sent = true;
+        }
+        let message = lsp.receive();
+        // A request from the server: answer it as a client that supports it.
+        if let (Some(id), Some(_)) = (message.get("id"), message.get("method")) {
+            lsp.send(json!({"jsonrpc": "2.0", "id": id, "result": null}));
+        }
+        let done = message.get("id") == Some(&json!(99)) && message.get("method").is_none();
+        seen.push(message);
+        if done {
+            break;
+        }
+    }
+    lsp.send(json!({"jsonrpc": "2.0", "method": "exit", "params": null}));
+    drop(lsp.stdin);
+    wait_for_exit(&mut lsp.child);
+    seen
+}
+
+fn requested(seen: &[Value], method: &str) -> bool {
+    seen.iter().any(|m| m.get("method") == Some(&json!(method)))
+}
+
+#[test]
+fn stdio_server_asks_only_for_what_the_client_supports() {
+    let seen = session_messages(json!({}), false);
+    assert!(!requested(&seen, "client/registerCapability"), "{seen:?}");
+    assert!(!requested(&seen, "workspace/inlayHint/refresh"), "{seen:?}");
+}
+
+#[test]
+fn stdio_server_registers_a_watcher_and_refreshes_hints_when_supported() {
+    let seen = session_messages(
+        json!({"workspace": {
+            "didChangeWatchedFiles": {"dynamicRegistration": true},
+            "inlayHint": {"refreshSupport": true}
+        }}),
+        true,
+    );
+    assert!(requested(&seen, "client/registerCapability"), "{seen:?}");
+    assert!(requested(&seen, "workspace/inlayHint/refresh"), "{seen:?}");
 }
