@@ -274,3 +274,33 @@ fn entities_without_notes_leave_the_field_out() {
     let document: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(document["actions"][0].get("notes").is_none());
 }
+
+#[test]
+fn show_charter_text_lists_notes_then_the_legacy_log() {
+    let env = common::TestEnv::new();
+    env.write_text(
+        "charters/work.md",
+        &format!(
+            "---\nid: {CHARTER}\nalias: work\nstate: Active\n---\n# Work\n\n## Log\n\n- 2026-10-01 — old entry\n- undated\n"
+        ),
+    );
+    env.write_actions("work.actions", "");
+    jot(
+        &env,
+        "charters/work.actions",
+        CHARTER,
+        "new entry",
+        "2026-11-01T00:00:00Z",
+    );
+
+    env.command()
+        .args(["show", "charter", "work"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "notes:\n  2026-11-01T00:00:00Z  agent:test\n    new entry\n",
+        ))
+        .stdout(predicate::str::contains(
+            "log:\n  2026-10-01  old entry\n  undated\n",
+        ));
+}

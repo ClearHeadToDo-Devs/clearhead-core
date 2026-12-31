@@ -373,6 +373,18 @@ pub fn show_charter(ctx: &CommandContext, query: &str, json: bool) -> anyhow::Re
     if let Some(section) = crate::cli::notes::notes_section(&notes) {
         print!("\n{section}");
     }
+    // The legacy `## Log` stays readable here until it is migrated to notes.
+    let row = charter_row(root, source)?;
+    if let Some(entries) = row.get("log").and_then(|log| log.as_array()) {
+        println!("\nlog:");
+        for entry in entries {
+            let text = entry["text"].as_str().unwrap_or_default();
+            match entry["at"].as_str() {
+                Some(at) => println!("  {at}  {text}"),
+                None => println!("  {text}"),
+            }
+        }
+    }
     Ok(())
 }
 
