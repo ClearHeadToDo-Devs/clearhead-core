@@ -266,6 +266,19 @@ pub fn compute_semantic_tokens(_tree: &Tree) -> Vec<SemanticToken> {
     Vec::new()
 }
 
+/// The byte column of a position, whose `character` counts UTF-16 units.
+pub fn byte_column(text: &str, position: Position) -> usize {
+    let line = text.lines().nth(position.line as usize).unwrap_or("");
+    let mut units = 0;
+    line.char_indices()
+        .find(|(_, c)| {
+            let reached = units >= position.character as usize;
+            units += c.len_utf16();
+            reached
+        })
+        .map_or(line.len(), |(at, _)| at)
+}
+
 pub fn get_node_at_position(tree: &Tree, position: Position) -> Option<tree_sitter::Node<'_>> {
     let point = tree_sitter::Point::new(position.line as usize, position.character as usize);
     tree.root_node()

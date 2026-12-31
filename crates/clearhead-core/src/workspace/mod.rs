@@ -16,6 +16,7 @@ pub mod archive_facts;
 pub mod calendar;
 pub mod charter;
 pub mod charter_schema;
+pub mod cursor;
 pub mod habit_files;
 pub mod habit_stamp;
 pub mod init;
@@ -67,6 +68,7 @@ pub use charter::{
     edit_charter_document, format_charter, implicit_charter, parse_charter,
 };
 pub use charter_schema::{project_charter_schema, project_charters_schema, with_charter_notes};
+pub use cursor::entity_at;
 pub use init::{
     InitPlan, InitRequest, InitSnapshot, ReadmeId, RootId, plan_workspace_init, resolve_root_id,
 };

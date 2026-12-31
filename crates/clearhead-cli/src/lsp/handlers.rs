@@ -6,6 +6,8 @@ use crate::lsp::telemetry::{
 use chrono::Local;
 use clearhead_core::workspace::actions::format::FormatConfig;
 use clearhead_core::workspace::actions::{Diff, FieldChange, diff_actions, get_node_text};
+use clearhead_core::workspace::entity_at;
+use clearhead_core::workspace::sidecar::{notes_across, notes_markdown};
 use clearhead_core::{ParsedDocument, TrustedDocument, format_trusted_source};
 use tower_lsp_server::LanguageServer;
 use tower_lsp_server::jsonrpc::{Error, Result};
@@ -77,6 +79,7 @@ impl LanguageServer for Backend {
                     },
                 ))),
                 definition_provider: Some(OneOf::Left(true)),
+                hover_provider: Some(HoverProviderCapability::Simple(true)),
                 references_provider: Some(OneOf::Left(true)),
                 document_formatting_provider: Some(OneOf::Left(true)),
                 ..Default::default()
@@ -215,6 +218,35 @@ impl LanguageServer for Backend {
             return Ok(Some(compute_inlay_hints(parsed, None)));
         }
         Ok(None)
+    }
+
+    async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let position = params.text_document_position_params.position;
+
+        let Some((parsed, column)) = self.documents.get(&uri).and_then(|doc| {
+            let column = byte_column(&doc.text, position);
+            Some((doc.parsed.clone()?, column))
+        }) else {
+            return Ok(None);
+        };
+        let Some(workspace_root) = self.workspace_for_uri(&uri) else {
+            return Ok(None);
+        };
+
+        let card = tokio::task::spawn_blocking(move || {
+            notes_card(&workspace_root, &parsed, position.line as usize, column)
+        })
+        .await
+        .map_err(|e| internal_error(format!("Hover lookup panicked: {e}")))?;
+
+        Ok(card.map(|value| Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value,
+            }),
+            range: None,
+        }))
     }
 
     async fn goto_definition(
@@ -510,6 +542,22 @@ fn emit_diff_telemetry(diff: &Diff, current: &ParsedDocument, file_path: &str) {
 // =============================================================================
 // Workspace reference resolution helpers
 // =============================================================================
+
+/// The notes of the entity named at a position, or `None` when it has none.
+/// Reads the archive too, so hover works in an archived file.
+fn notes_card(
+    workspace_root: &std::path::Path,
+    parsed: &ParsedDocument,
+    row: usize,
+    column: usize,
+) -> Option<String> {
+    let read = crate::filesystem::read_workspace_with_archive(workspace_root)
+        .inspect_err(|e| warn!(error = %e, "Failed to read workspace for hover"))
+        .ok()?;
+    let entity = entity_at(parsed, &read.charters, row, column)?;
+    let notes = notes_across(read.sidecars.values(), entity);
+    (!notes.is_empty()).then(|| notes_markdown(&notes))
+}
 
 /// Resolve a reference string to a `(file_path, Range)` using the core reference resolver.
 ///

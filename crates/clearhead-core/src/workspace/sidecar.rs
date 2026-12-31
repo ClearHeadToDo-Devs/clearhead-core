@@ -97,6 +97,23 @@ pub fn notes_for(metadata: &CharterMetadata, entity: uuid::Uuid) -> &[Note] {
         .unwrap_or(&[])
 }
 
+/// Notes as Markdown for editors: a heading with the date and author of each
+/// note, then its text. Dates are absolute, since a card can stay on screen.
+pub fn notes_markdown(notes: &[Note]) -> String {
+    notes
+        .iter()
+        .map(|note| {
+            let at = note
+                .at
+                .with_timezone(&chrono::Utc)
+                .format("%Y-%m-%d %H:%M UTC");
+            let by = note.by.as_deref().unwrap_or("unknown");
+            format!("### {at} by {by}\n\n{}", note.text.trim_end())
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// One entity's notes across sidecars, sorted by `at`; ties keep input order.
 pub fn notes_across<'a>(
     sidecars: impl IntoIterator<Item = &'a CharterMetadata>,
@@ -753,6 +770,21 @@ mod tests {
             note("other", "2026-11-20T10:00:00Z"),
         );
         assert!(notes_for(&metadata, uuid::Uuid::now_v7()).is_empty());
+    }
+
+    #[test]
+    fn notes_markdown_heads_each_note_and_keeps_its_text_whole() {
+        let signed = Note {
+            by: Some("agent:claude".into()),
+            ..note("Tried:\n\n- one\n- two\n", "2026-11-20T10:00:00-05:00")
+        };
+        let unsigned = note("later", "2026-11-21T10:00:00Z");
+        assert_eq!(
+            notes_markdown(&[signed, unsigned]),
+            "### 2026-11-20 15:00 UTC by agent:claude\n\nTried:\n\n- one\n- two\n\n\
+             ### 2026-11-21 10:00 UTC by unknown\n\nlater"
+        );
+        assert_eq!(notes_markdown(&[]), "");
     }
 
     #[test]

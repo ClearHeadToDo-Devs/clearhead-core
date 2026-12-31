@@ -456,3 +456,134 @@ fn stdio_multiple_workspace_folders_route_by_path_despite_identical_root_anchor_
 
     lsp.stop();
 }
+
+fn open(lsp: &mut LspProcess, uri: &str, text: &str) {
+    lsp.send(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {
+            "uri": uri, "languageId": "actions", "version": 1, "text": text
+        }}
+    }));
+}
+
+/// The hover card at the first character of `token` on `line`.
+fn hover_at(
+    lsp: &mut LspProcess,
+    uri: &str,
+    text: &str,
+    line: usize,
+    token: &str,
+) -> Option<String> {
+    let source_line = text.lines().nth(line).unwrap();
+    let before = &source_line[..source_line.find(token).unwrap()];
+    lsp.send(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "textDocument/hover",
+        "params": {
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": before.encode_utf16().count()}
+        }
+    }));
+    let response = lsp.receive_until(|message| message.get("id") == Some(&json!(2)));
+    assert!(response.get("error").is_none(), "{response}");
+    response["result"]["contents"]["value"]
+        .as_str()
+        .map(str::to_string)
+}
+
+#[test]
+fn stdio_hover_shows_the_notes_of_the_entity_under_the_cursor() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let charters = project.join(".clearhead/charters");
+    std::fs::create_dir_all(&charters).unwrap();
+    std::fs::write(
+        charters.join("README.md"),
+        "---\nid: 01951111-0000-7000-0000-0000000000d0\nalias: home\nstate: Active\n---\n# Home\n",
+    )
+    .unwrap();
+    let source = charters.join("next.actions");
+    let text = concat!(
+        "[ ] First =first #01951111-0000-7000-0000-0000000000d1\n",
+        "[ ] Café 🦀 second <first *home #01951111-0000-7000-0000-0000000000d2\n",
+        "[ ] Third <missing #01951111-0000-7000-0000-0000000000d3\n",
+        "    >[ ] Child #01951111-0000-7000-0000-0000000000d4\n",
+        "[ ] Quiet #01951111-0000-7000-0000-0000000000d5\n",
+    );
+    std::fs::write(&source, text).unwrap();
+    let note = |text: &str| json!([{"at": "2026-12-29T08:51:00Z", "by": "ada", "text": text}]);
+    std::fs::write(
+        clearhead_core::workspace::sidecar::sidecar_path(&source),
+        json!({"notes": {
+            "01951111-0000-7000-0000-0000000000d0": note("on home"),
+            "01951111-0000-7000-0000-0000000000d1": note("on first"),
+            "01951111-0000-7000-0000-0000000000d2": note("on second"),
+            "01951111-0000-7000-0000-0000000000d3": note("on third"),
+            "01951111-0000-7000-0000-0000000000d4": note("on child"),
+            "01951111-0000-7000-0000-0000000000d6": note("on habit"),
+            "01951111-0000-7000-0000-0000000000d7": note("on step"),
+        }})
+        .to_string(),
+    )
+    .unwrap();
+
+    let root_uri = Uri::from_file_path(&project).unwrap().to_string();
+    let source_uri = Uri::from_file_path(&source).unwrap().to_string();
+    let mut lsp = LspProcess::spawn();
+    lsp.send(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "capabilities": {},
+            "workspaceFolders": [{"uri": root_uri, "name": "project"}]
+        }
+    }));
+    let initialize = lsp.receive_until(|message| message.get("id") == Some(&json!(1)));
+    assert_eq!(
+        initialize.pointer("/result/capabilities/hoverProvider"),
+        Some(&json!(true))
+    );
+    lsp.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+    open(&mut lsp, &source_uri, text);
+
+    let mut hover = |line, token| hover_at(&mut lsp, &source_uri, text, line, token);
+    let card = |text: &str| Some(format!("### 2026-12-29 08:51 UTC by ada\n\n{text}"));
+
+    assert_eq!(hover(0, "First"), card("on first"));
+    assert_eq!(hover(1, "second"), card("on second"));
+    // A reference names its target, from its sigil to its last character,
+    // even after characters whose UTF-16 and byte widths differ.
+    assert_eq!(hover(1, "<first"), card("on first"));
+    assert_eq!(hover(1, "t *home"), card("on first"));
+    assert_eq!(hover(1, "*home"), card("on home"));
+    assert_eq!(hover(1, "#0195"), card("on second"));
+    // An unresolved reference must not show its own action's notes.
+    assert_eq!(hover(2, "missing"), None);
+    assert_eq!(hover(2, "Third"), card("on third"));
+    assert_eq!(hover(3, "Child"), card("on child"));
+    assert_eq!(hover(4, "Quiet"), None);
+
+    // In a Habit file, a step's references reach its sibling template steps.
+    let habits = charters.join("next.habits.actions");
+    let habits_uri = Uri::from_file_path(&habits).unwrap().to_string();
+    let habits_text = concat!(
+        "[ ] Review @2026-11-05T08:00 R:FREQ=DAILY #01951111-0000-7000-0000-0000000000d6\n",
+        "    >[ ] Collect =collect #01951111-0000-7000-0000-0000000000d7\n",
+        "    >[ ] Decide <collect #01951111-0000-7000-0000-0000000000d8\n",
+    );
+    std::fs::write(&habits, habits_text).unwrap();
+    open(&mut lsp, &habits_uri, habits_text);
+    assert_eq!(
+        hover_at(&mut lsp, &habits_uri, habits_text, 0, "Review"),
+        card("on habit")
+    );
+    assert_eq!(
+        hover_at(&mut lsp, &habits_uri, habits_text, 2, "<collect"),
+        card("on step")
+    );
+
+    lsp.stop();
+}
