@@ -100,6 +100,12 @@
     "01a0f5be-21c8-7054-b41b-9e0819b8906c": {
       "created": "2026-10-01T04:34:33.544Z"
     },
+    "01a12e18-0bbb-71d1-a44a-b490a1aac3ee": {
+      "created": "2026-10-12T03:11:30.235Z"
+    },
+    "01a12e18-2176-7a21-be6d-655991fbd1f8": {
+      "created": "2026-10-12T03:11:35.798Z"
+    },
     "01a13b8b-5939-7600-b886-a5c9390b6512": {
       "created": "2026-10-14T17:52:30.521Z"
     },
@@ -147,6 +153,9 @@
     },
     "01a28fc6-6516-74b7-b072-2183bab9ed74": {
       "created": "2026-12-19T19:27:53.622Z"
+    },
+    "01a2d030-2929-7489-a53a-f2ae35c27382": {
+      "created": "2027-01-01T07:39:06.921Z"
     },
     "0a6b8f91-9cb0-4d0d-a5f0-0c012c1d9f01": {
       "created": "2026-04-10T06:40:00Z"
@@ -259,6 +268,13 @@
         "at": "2026-11-25T01:18:26Z",
         "by": "agent:facilitator",
         "text": "Found 2026-09-30 renaming plans-all-the-way-down to ground-the-ontology; fixed by hand with git mv."
+      }
+    ],
+    "01a12e18-0bbb-71d1-a44a-b490a1aac3ee": [
+      {
+        "at": "2026-11-25T01:18:24Z",
+        "by": "agent:facilitator",
+        "text": "Human, 2026-10-12: asked to narrow the New-charter report from open to in-progress actions."
       }
     ],
     "01a13b8b-5939-7600-b886-a5c9390b6512": [
