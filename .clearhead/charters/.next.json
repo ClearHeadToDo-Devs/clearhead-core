@@ -240,6 +240,11 @@
         "at": "2026-11-25T01:33:56Z",
         "by": "agent:facilitator",
         "text": "Also found 2026-10-01 folding implement-objectives into emit-the-ontology; the move was done by hand (from the support duplicate, now cancelled)."
+      },
+      {
+        "at": "2027-01-01T05:44:38Z",
+        "by": "agent:facilitator",
+        "text": "2027-01-01, decided with Darrion, whose next.actions in platform had grown too big to read: roots move, several at once; a child moves only when it is picked to become a root. Creating the charter stays a separate step (add charter, or promote-action in platform). Proposed by the facilitator, not confirmed: the command is clearhead move action REF... --to CHARTER. To reuse: prepare_action_move in Core's action_lifecycle already moves a root tree with its sidecar between a charter's active and completed files."
       }
     ],
     "01a0f44c-58a0-752e-a856-7a16b88781ef": [
