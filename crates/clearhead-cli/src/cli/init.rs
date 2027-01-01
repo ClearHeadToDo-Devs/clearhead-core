@@ -118,12 +118,14 @@ fn report(plan: &InitPlan) {
         // init writes the root as New (a workspace starts in planning,
         // specifications/workspace.md, The Root Charter); say so loudly, since
         // a New root's open Actions are otherwise silently hidden from
-        // engagement until someone activates it. Use the stable ID in the
-        // command: names can contain shell whitespace or metacharacters.
+        // engagement until someone activates it. Name it by alias
+        // when that is shell-safe, else by the stable ID.
         if let RootId::Resolved(root_id) = plan.root_id {
+            // A fresh root carries the workspace name as its alias.
+            let reference = clearhead_core::charter_reference(root_id, Some(name));
             println!(
                 "The root charter '{}' is New; its Actions are hidden from engagement until activated. \
-                 Run `clearhead update charter urn:uuid:{root_id} --state active` when ready.",
+                 Run `clearhead update charter {reference} --state active` when ready.",
                 name
             );
         } else {

@@ -591,3 +591,31 @@ fn read_charters_lists_the_same_tree_when_piped() {
     assert!(!stdout.contains("---"), "no frontmatter: {stdout}");
     assert!(!stdout.contains("long body"), "no document body: {stdout}");
 }
+
+#[test]
+fn an_alias_shared_across_workspaces_fails_loudly_instead_of_picking_one() {
+    let env = TestEnv::new();
+    env.write_text("charters/dup.md", "---\nalias: dup\n---\n# Dup One\n");
+    env.write_actions("dup.actions", "");
+    let second = env.work_dir.join("second");
+    fs::create_dir_all(second.join("charters")).unwrap();
+    fs::write(
+        second.join("charters/dup.md"),
+        "---\nalias: dup\n---\n# Dup Two\n",
+    )
+    .unwrap();
+    fs::write(second.join("charters/dup.actions"), "").unwrap();
+    env.write_config(&format!(
+        r#"{{"additional_workspaces":["{}"]}}"#,
+        second.display()
+    ));
+    env.command()
+        .args(["add", "action", "Where?", "--charter", "dup"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "Ambiguous charter reference 'dup' across workspaces",
+        ));
+    let actions = fs::read_to_string(env.data_dir.join("charters/dup.actions")).unwrap();
+    assert!(actions.is_empty(), "nothing may be written");
+}

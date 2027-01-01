@@ -226,7 +226,8 @@ fn test_add_action_into_a_new_charter_names_the_activation_command() {
         .as_str()
         .unwrap()
         .trim_start_matches("urn:uuid:");
-    let command = format!("clearhead update charter urn:uuid:{id} --state active");
+    let _ = id;
+    let command = "clearhead update charter someday --state active".to_string();
 
     env.command()
         .args(["add", "action", "Not yet", "--charter", "someday"])
@@ -937,7 +938,7 @@ fn test_add_action_by_file_reminds_for_a_document_only_charter() {
         "charters/notes.md",
         &format!("---\nid: {id}\nalias: notes\n---\n# Notes with spaces; $(echo unsafe)\n"),
     );
-    let reminder = format!("clearhead update charter urn:uuid:{id} --state active");
+    let reminder = "clearhead update charter notes --state active".to_string();
 
     // The anchor does not exist yet; the explicit absolute path must still
     // identify the document-only charter before delivery materializes it.

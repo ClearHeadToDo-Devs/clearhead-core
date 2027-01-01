@@ -72,15 +72,29 @@ fn fresh_init_names_the_activation_command_for_its_new_root() {
 
     let output = env.command().arg("init").assert().success();
     let readme = fs::read_to_string(env.work_dir.join(".clearhead/charters/README.md")).unwrap();
-    let id = readme
+    let alias = readme
         .lines()
-        .find_map(|line| line.strip_prefix("id: "))
-        .expect("init should assign a root ID");
+        .find_map(|line| line.strip_prefix("alias: "))
+        .expect("init should give the root an alias");
     output.stdout(
         predicate::str::contains("is New").and(predicate::str::contains(format!(
-            "clearhead update charter urn:uuid:{id} --state active"
+            "clearhead update charter {alias} --state active"
         ))),
     );
+}
+
+#[test]
+fn user_init_names_a_shell_safe_root_by_its_alias() {
+    let env = TestEnv::new();
+    let output = env
+        .command()
+        .args(["init", "--user"])
+        .env("USER", "alice")
+        .assert()
+        .success();
+    output.stdout(predicate::str::contains(
+        "clearhead update charter alice --state active",
+    ));
 }
 
 #[test]

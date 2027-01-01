@@ -64,7 +64,7 @@ pub use calendar::reconcile::{
 };
 pub use calendar::sync_store::{PlansSyncStore, decode_plans_sync_store, encode_plans_sync_store};
 pub use charter::{
-    CharterDocument, CharterIdSource, MarkdownCharter, charter_frontmatter_id,
+    CharterDocument, CharterIdSource, MarkdownCharter, charter_frontmatter_id, charter_reference,
     edit_charter_document, format_charter, implicit_charter, parse_charter,
 };
 pub use charter_schema::{project_charter_schema, project_charters_schema, with_charter_notes};

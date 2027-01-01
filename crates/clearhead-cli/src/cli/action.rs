@@ -1328,6 +1328,7 @@ pub(super) fn resolve_charter_across_workspaces(
     ctx: &CommandContext,
     query: &str,
 ) -> anyhow::Result<(clearhead_core::MarkdownCharter, PathBuf)> {
+    let mut found: Vec<(clearhead_core::MarkdownCharter, PathBuf)> = Vec::new();
     for (_, ws_root) in ctx.workspace_dirs() {
         let is_primary = ws_root == ctx.data_dir;
         let mcs = match clearhead_cli::filesystem::load_workspace(&ws_root) {
@@ -1339,10 +1340,27 @@ pub(super) fn resolve_charter_across_workspaces(
             }
         };
         if let Some(mc) = resolve_markdown_charter(&mcs, query)? {
-            return Ok((mc.clone(), ws_root));
+            found.push((mc.clone(), ws_root));
         }
     }
-    anyhow::bail!("No charter found matching '{}'", query)
+    // A reference matching charters in several workspaces must not resolve to
+    // whichever workspace is listed first.
+    if found.len() > 1 {
+        let candidates = found
+            .iter()
+            .map(|(mc, root)| format!("{} ({})", mc.id, root.display()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        anyhow::bail!(
+            "Ambiguous charter reference '{}' across workspaces; candidates: {}",
+            query,
+            candidates
+        );
+    }
+    match found.pop() {
+        Some(hit) => Ok(hit),
+        None => anyhow::bail!("No charter found matching '{}'", query),
+    }
 }
 
 /// Print a reminder when the just-added action landed in a `New` Charter: per
@@ -1354,10 +1372,10 @@ fn warn_if_charter_is_new(charter: Option<&clearhead_core::MarkdownCharter>, act
         return;
     };
     let name = mc.alias.as_deref().unwrap_or(&mc.title);
-    let id = mc.id;
+    let reference = clearhead_core::charter_reference(mc.id, mc.alias.as_deref());
     eprintln!(
         "note: Charter '{name}' is New; action '{action_name}' is hidden from engagement until \
-         it is activated. Run `clearhead update charter urn:uuid:{id} --state active`."
+         it is activated. Run `clearhead update charter {reference} --state active`."
     );
 }
 

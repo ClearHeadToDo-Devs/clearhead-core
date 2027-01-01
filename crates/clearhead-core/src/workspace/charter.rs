@@ -290,6 +290,23 @@ pub fn charter_frontmatter_id(content: &str) -> Result<Option<Uuid>, String> {
     }
 }
 
+/// The argument that names a charter in a command a person will paste: its
+/// alias when it has one the shell cannot reinterpret, else its stable
+/// `urn:uuid:` form.
+pub fn charter_reference(id: Uuid, alias: Option<&str>) -> String {
+    match alias {
+        Some(alias)
+            if !alias.is_empty()
+                && alias
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') =>
+        {
+            alias.to_owned()
+        }
+        _ => format!("urn:uuid:{id}"),
+    }
+}
+
 /// Create a minimal implicit charter from a name.
 ///
 /// Uses a deterministic v5 UUID so the same name always produces the same ID.
