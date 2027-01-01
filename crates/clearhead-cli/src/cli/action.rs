@@ -1021,8 +1021,8 @@ pub fn archive_actions(
 // move action
 // ============================================================================
 
-/// Move root actions (with their trees) to another charter of the workspace
-/// that holds the destination, all or nothing.
+/// Move root actions (with their trees) to another charter, all or nothing. The
+/// charter and the actions are each looked up in every workspace in view.
 pub fn move_to_charter(
     ctx: &CommandContext,
     queries: &[String],
@@ -1030,19 +1030,44 @@ pub fn move_to_charter(
     as_root: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
-    let (destination, ws_root) = resolve_charter_across_workspaces(ctx, to)?;
-    let model = clearhead_cli::filesystem::load_domain_model(&ws_root)?;
-    let actions = model.all_actions();
+    let (destination, to_root) = resolve_charter_across_workspaces(ctx, to)?;
+    let mut workspaces = Vec::new();
+    for (_, root) in ctx.workspace_dirs() {
+        match clearhead_cli::filesystem::load_domain_model(&root) {
+            Ok(model) => workspaces.push((root, model)),
+            Err(error) if root == ctx.data_dir => return Err(error.into()),
+            Err(error) => warn!("Skipping workspace '{}': {error}", root.display()),
+        }
+    }
     let mut ids = Vec::new();
+    let mut from_root: Option<&PathBuf> = None;
     for query in queries {
         let query = super::resolver::reference_argument(ctx, query)?;
-        let action = find_best_match(&actions, &query, |_| true)?.ok_or_else(|| {
-            anyhow::anyhow!("No action found matching '{query}' in this workspace")
-        })?;
-        ids.push(action.id);
+        let mut found = None;
+        for (root, model) in &workspaces {
+            if let Some(action) = find_best_match(&model.all_actions(), &query, |_| true)? {
+                found = Some((root, action.id));
+                break;
+            }
+        }
+        let (root, id) =
+            found.ok_or_else(|| anyhow::anyhow!("No action found matching '{query}'"))?;
+        if *from_root.get_or_insert(root) != root {
+            anyhow::bail!(
+                "these actions are in different workspaces: move one workspace's at a time"
+            );
+        }
+        ids.push(id);
     }
-    let plan =
-        clearhead_cli::filesystem::move_actions(&ws_root, &ids, destination.id, as_root, dry_run)?;
+    let from_root = from_root.expect("at least one action is required");
+    let plan = clearhead_cli::filesystem::move_actions(
+        from_root,
+        &to_root,
+        &ids,
+        destination.id,
+        as_root,
+        dry_run,
+    )?;
     let name = destination
         .alias
         .clone()

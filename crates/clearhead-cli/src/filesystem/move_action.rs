@@ -1,5 +1,5 @@
-//! Move root actions to another charter of the same workspace
-//! (`clearhead move action`), all or nothing.
+//! Move root actions to another charter (`clearhead move action`), of the same
+//! workspace or another one in view, all or nothing.
 //!
 //! Each action keeps its id and brings its subtree, its sidecar entries and its
 //! notes. A tree lives wholly in the open or the completed file of its charter
@@ -9,12 +9,17 @@
 //! calendar event of a dated action moves to the destination's collection, so
 //! the next sync finds one event where it looks. One checked effect batch
 //! delivers everything, or nothing.
+//!
+//! Between workspaces there are two batches: the destination's goes first and is
+//! undone if the source's fails, so an interruption leaves an action twice,
+//! never lost. Each workspace's `doctor` sees only its own, so a move that
+//! would leave a predecessor pointing across is refused. So is one of an action
+//! linked to a calendar event or a Habit, whose other half would stay behind.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use clearhead_core::domain::{Charter, DomainModel, collect_subtree_ids};
-use clearhead_core::workspace::WorkspaceError;
+use clearhead_core::domain::{Charter, DomainModel, PredecessorRef, collect_subtree_ids};
 use clearhead_core::workspace::action_files::completed_actions_path;
 use clearhead_core::workspace::actions::{OutputFormat, format};
 use clearhead_core::workspace::calendar::ics::calendar_component_uids;
@@ -23,12 +28,17 @@ use clearhead_core::workspace::resource::{
     Effect, EffectBatch, ExpectedResource, ResourceLocation, ResourcePrecondition, WorkspacePath,
 };
 use clearhead_core::workspace::sidecar::render_sidecar;
+use clearhead_core::workspace::{MarkdownCharter, WorkspaceError};
 use clearhead_core::{ReferenceOptions, ReferenceTarget, resolve_reference};
 use uuid::Uuid;
 
 use super::calendar::observe_calendar_resources;
+use super::durability::atomic_write;
 use super::mounts::load_workspace_model;
-use super::{NativeWorkspaceMounts, action_state, deliver, load_sidecar_state, snapshot};
+use super::{
+    NativeWorkspaceMounts, action_state, deliver, load_sidecar_state, snapshot,
+    validate_preconditions,
+};
 
 /// What a move does, for the caller to show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,44 +54,74 @@ pub struct ActionMovePlan {
 }
 
 struct Edit {
+    /// The data root its paths are relative to.
+    root: PathBuf,
     state: ActionResourceState,
     meta: SidecarResourceState,
     dirty: bool,
     meta_dirty: bool,
 }
 
+impl Edit {
+    fn load(root: &Path, path: &Path) -> Result<Self, WorkspaceError> {
+        let (snap, expected) = snapshot(root, path)?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            state: action_state(snap, expected)?,
+            meta: load_sidecar_state(root, path)?,
+            dirty: false,
+            meta_dirty: false,
+        })
+    }
+}
+
 fn refuse(message: impl Into<String>) -> WorkspaceError {
     WorkspaceError::Actions(message.into())
 }
 
-/// Move `ids` (with their trees) into the charter `destination`. A child is
-/// refused unless `as_root`. With `dry_run`, only plan.
+/// Move `ids` (with their trees) from `workspace_root` into the charter
+/// `destination` of `destination_root`, often the same. A child is refused
+/// unless `as_root`. With `dry_run`, only plan.
 pub fn move_actions(
     workspace_root: &Path,
+    destination_root: &Path,
     ids: &[Uuid],
     destination: Uuid,
     as_root: bool,
     dry_run: bool,
 ) -> Result<ActionMovePlan, WorkspaceError> {
+    // One workspace can be reached by two paths; it is still one.
+    let workspace_root = &std::fs::canonicalize(workspace_root)?;
+    let destination_root = &std::fs::canonicalize(destination_root)?;
     let mounts = NativeWorkspaceMounts::resolve(workspace_root);
     let data_root = mounts.workspace.clone();
     let charter_root = data_root.join("charters");
     let workspace = load_workspace_model(workspace_root)?;
-    let target = workspace
+    let target_mounts = NativeWorkspaceMounts::resolve(destination_root);
+    let across = target_mounts.workspace != data_root;
+    let target_workspace = if across {
+        Some(load_workspace_model(destination_root)?)
+    } else {
+        None
+    };
+    let target = target_workspace
+        .as_ref()
+        .unwrap_or(&workspace)
         .charters
         .iter()
         .find(|charter| charter.id == destination)
-        .ok_or_else(|| refuse(format!("charter {destination} not found in this workspace")))?;
+        .ok_or_else(|| refuse(format!("charter {destination} not found in its workspace")))?;
     let target_name = target.alias.clone().unwrap_or_else(|| target.title.clone());
     let target_file = target.actions_file.as_ref().ok_or_else(|| {
         refuse(format!(
             "charter '{target_name}' has no actions file to move into"
         ))
     })?;
-    let target_active = charter_root.join(target_file);
+    let target_active = target_mounts.charter_root().join(target_file);
     let target_completed = completed_actions_path(&target_active);
 
-    // Every charter's open and completed file, with its sidecar.
+    // Every charter's open and completed file, with its sidecar, and the
+    // destination's.
     let mut edits: BTreeMap<PathBuf, Edit> = BTreeMap::new();
     let mut owners: Vec<(PathBuf, PathBuf)> = Vec::new(); // (open, completed)
     for charter in &workspace.charters {
@@ -92,19 +132,15 @@ pub fn move_actions(
         let done = completed_actions_path(&open);
         for path in [&open, &done] {
             if !edits.contains_key(path) {
-                let (snap, expected) = snapshot(&data_root, path)?;
-                edits.insert(
-                    path.clone(),
-                    Edit {
-                        state: action_state(snap, expected)?,
-                        meta: load_sidecar_state(&data_root, path)?,
-                        dirty: false,
-                        meta_dirty: false,
-                    },
-                );
+                edits.insert(path.clone(), Edit::load(&data_root, path)?);
             }
         }
         owners.push((open, done));
+    }
+    if across {
+        for path in [&target_active, &target_completed] {
+            edits.insert(path.clone(), Edit::load(&target_mounts.workspace, path)?);
+        }
     }
 
     // Path references resolve against the workspace as it is now.
@@ -209,6 +245,10 @@ pub fn move_actions(
         }
     }
 
+    if across {
+        refuse_split(&workspace.charters, &edits, &data_root, &model, &moving)?;
+    }
+
     // A path to a moved action must keep resolving.
     let names_moved = |raw: &str| {
         raw.contains('/')
@@ -308,7 +348,7 @@ pub fn move_actions(
 
     // Calendar events follow into the destination's collection.
     let mut event_moves: Vec<(ResourceLocation, ResourceLocation, ExpectedResource)> = Vec::new();
-    if let Some(collection) = target.plans_dir.as_ref().and_then(|dir| dir.to_str()) {
+    if !across && let Some(collection) = target.plans_dir.as_ref().and_then(|dir| dir.to_str()) {
         let observation = observe_calendar_resources(workspace_root)?;
         let uids: HashSet<&str> = moved_plan_uids
             .iter()
@@ -348,7 +388,14 @@ pub fn move_actions(
         writes: edits
             .values()
             .filter(|edit| edit.dirty)
-            .map(|edit| edit.state.path.as_str().to_owned())
+            .map(|edit| {
+                let path = edit.state.path.as_str();
+                if edit.root == data_root {
+                    path.to_owned()
+                } else {
+                    edit.root.join(path).display().to_string()
+                }
+            })
             .collect(),
         events: event_moves
             .iter()
@@ -359,30 +406,7 @@ pub fn move_actions(
         return Ok(plan);
     }
 
-    let mut effects = Vec::new();
-    let mut preconditions = Vec::new();
-    for edit in edits.values().filter(|edit| edit.dirty) {
-        effects.push(Effect::Write {
-            path: ResourceLocation::workspace(edit.state.path.clone()),
-            bytes: format(&edit.state.actions, OutputFormat::Actions, None, None)
-                .map_err(|e| refuse(e.to_string()))?
-                .into_bytes(),
-        });
-        preconditions.push(ResourcePrecondition {
-            path: ResourceLocation::workspace(edit.state.path.clone()),
-            expected: edit.state.expected.clone(),
-        });
-        if edit.meta_dirty {
-            effects.push(Effect::Write {
-                path: ResourceLocation::workspace(edit.meta.path.clone()),
-                bytes: render_sidecar(&edit.meta.metadata)?.into_bytes(),
-            });
-            preconditions.push(ResourcePrecondition {
-                path: ResourceLocation::workspace(edit.meta.path.clone()),
-                expected: edit.meta.expected.clone(),
-            });
-        }
-    }
+    let (mut effects, mut preconditions) = writes(&edits, &data_root)?;
     for (from, to, expected) in event_moves {
         preconditions.push(ResourcePrecondition {
             path: from.clone(),
@@ -398,6 +422,137 @@ pub fn move_actions(
         });
     }
     let batch = EffectBatch::new(effects, preconditions).map_err(|e| refuse(e.to_string()))?;
-    deliver(&mounts, &batch)?;
-    Ok(plan)
+    if !across {
+        deliver(&mounts, &batch)?;
+        return Ok(plan);
+    }
+
+    let (effects, preconditions) = writes(&edits, &target_mounts.workspace)?;
+    let arrival = EffectBatch::new(effects, preconditions).map_err(|e| refuse(e.to_string()))?;
+    validate_preconditions(&mounts, batch.preconditions())?;
+    let mut before = Vec::new();
+    for condition in arrival.preconditions() {
+        let path = target_mounts.physical_path(&condition.path)?;
+        let bytes = match condition.expected {
+            ExpectedResource::Missing => None,
+            ExpectedResource::Revision(_) => Some(std::fs::read(&path)?),
+        };
+        before.push((path, bytes));
+    }
+    let Err(error) = deliver(&target_mounts, &arrival).and_then(|()| deliver(&mounts, &batch))
+    else {
+        return Ok(plan);
+    };
+    for (path, bytes) in before {
+        let undone = match bytes {
+            Some(bytes) => atomic_write(&path, bytes),
+            None if path.exists() => std::fs::remove_file(&path),
+            None => Ok(()),
+        };
+        undone.map_err(|undo| {
+            refuse(format!(
+                "{error}; and {} could not be put back ({undo}), so the moved actions may be in both workspaces",
+                path.display()
+            ))
+        })?;
+    }
+    Err(error)
+}
+
+/// The writes, and what they rely on, for the changed files under one data root.
+fn writes(
+    edits: &BTreeMap<PathBuf, Edit>,
+    root: &Path,
+) -> Result<(Vec<Effect>, Vec<ResourcePrecondition>), WorkspaceError> {
+    let mut effects = Vec::new();
+    let mut preconditions = Vec::new();
+    let mut write = |path: &WorkspacePath, expected: &ExpectedResource, bytes: Vec<u8>| {
+        let path = ResourceLocation::workspace(path.clone());
+        preconditions.push(ResourcePrecondition {
+            path: path.clone(),
+            expected: expected.clone(),
+        });
+        effects.push(Effect::Write { path, bytes });
+    };
+    for edit in edits
+        .values()
+        .filter(|edit| edit.dirty && edit.root == root)
+    {
+        let text = format(&edit.state.actions, OutputFormat::Actions, None, None)
+            .map_err(|e| refuse(e.to_string()))?;
+        write(&edit.state.path, &edit.state.expected, text.into_bytes());
+        if edit.meta_dirty {
+            let sidecar = render_sidecar(&edit.meta.metadata)?;
+            write(&edit.meta.path, &edit.meta.expected, sidecar.into_bytes());
+        }
+    }
+    Ok((effects, preconditions))
+}
+
+/// Refuse to take `moving` out of the workspace when something it is tied to
+/// would stay: a predecessor either way, a calendar event, a Habit.
+fn refuse_split(
+    charters: &[MarkdownCharter],
+    edits: &BTreeMap<PathBuf, Edit>,
+    root: &Path,
+    model: &DomainModel,
+    moving: &HashSet<Uuid>,
+) -> Result<(), WorkspaceError> {
+    let target = |pred: &PredecessorRef| {
+        pred.resolved_uuid.or_else(|| {
+            match resolve_reference(model, &pred.raw_ref, &ReferenceOptions::default()) {
+                Ok(ReferenceTarget::Action(id) | ReferenceTarget::Charter(id)) => Some(id),
+                _ => None,
+            }
+        })
+    };
+    let here: BTreeMap<Uuid, &str> = edits
+        .values()
+        .filter(|edit| edit.root == root)
+        .flat_map(|edit| &edit.state.actions)
+        .map(|action| (action.id, action.name.as_str()))
+        .chain(
+            charters
+                .iter()
+                .map(|charter| (charter.id, charter.title.as_str())),
+        )
+        .collect();
+    let split = |waiter: &str, moves: bool, pred: &PredecessorRef| {
+        let on = target(pred)?;
+        let name = here.get(&on)?;
+        (moving.contains(&on) != moves).then(|| {
+            refuse(format!(
+                "'{waiter}' waits on '{name}', and a link can't cross workspaces: move both, or remove the link first"
+            ))
+        })
+    };
+    for edit in edits.values().filter(|edit| edit.root == root) {
+        for action in &edit.state.actions {
+            let moves = moving.contains(&action.id);
+            for pred in action.predecessors.iter().flatten() {
+                if let Some(refusal) = split(&action.name, moves, pred) {
+                    return Err(refusal);
+                }
+            }
+            let meta = edit.meta.metadata.actions.get(&action.id.to_string());
+            let tie = meta.and_then(|meta| {
+                let event = meta.plan.as_ref().map(|_| "a calendar event");
+                event.or(meta.occurrence.as_ref().map(|_| "a Habit"))
+            });
+            if let Some(tie) = tie.filter(|_| moves) {
+                return Err(refuse(format!(
+                    "'{}' has {tie}, which can't follow it to another workspace",
+                    action.name
+                )));
+            }
+        }
+    }
+    for charter in charters {
+        for pred in charter.base.iter().flat_map(|base| &base.predecessors) {
+            if let Some(refusal) = split(&charter.title, false, pred) {
+                return Err(refusal);
+            }
+        }
+    }
+    Ok(())
 }

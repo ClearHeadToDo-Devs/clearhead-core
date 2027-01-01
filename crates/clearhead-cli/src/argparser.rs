@@ -197,7 +197,7 @@ pub enum Verb {
         target: ArchiveTarget,
     },
 
-    /// Move items to another charter of the same workspace
+    /// Move items to another charter, in this workspace or another in view
     Move {
         #[command(subcommand)]
         target: MoveTarget,
@@ -869,6 +869,10 @@ pub enum MoveTarget {
     /// Each action keeps its id and brings its children, notes and sidecar
     /// state; a dated action's calendar event follows it. A path predecessor that
     /// named a moved action is rewritten to its `#<uuid>`.
+    ///
+    /// The charter may be in any workspace in view (`additional_workspaces`).
+    /// A link can't cross workspaces, so a move that would leave one waiting on
+    /// the other is refused, as is an action tied to a calendar event or a Habit.
     Action {
         /// Root actions to move: '#<uuid or prefix>' (quoted), alias or path
         #[arg(required = true)]

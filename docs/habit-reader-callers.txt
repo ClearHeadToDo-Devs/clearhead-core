@@ -27,7 +27,7 @@
 2 crates/clearhead-cli/src/filesystem/habits/fast_forward.rs
 22 crates/clearhead-cli/src/filesystem/mod.rs
 5 crates/clearhead-cli/src/filesystem/mounts.rs
-23 crates/clearhead-cli/src/filesystem/move_action.rs
+26 crates/clearhead-cli/src/filesystem/move_action.rs
 6 crates/clearhead-cli/src/filesystem/rename_charter.rs
 4 crates/clearhead-cli/src/filesystem/templates.rs
 6 crates/clearhead-cli/src/lib.rs
