@@ -258,7 +258,7 @@ impl LanguageServer for Backend {
                 .workspace_for_uri(&uri)
                 .map(|root| action_notes(&root, parsed))
                 .unwrap_or_default();
-            return Ok(Some(compute_inlay_hints(parsed, None, &notes)));
+            return Ok(Some(compute_inlay_hints(parsed, &doc.text, None, &notes)));
         }
         Ok(None)
     }

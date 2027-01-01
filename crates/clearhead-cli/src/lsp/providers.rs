@@ -192,6 +192,7 @@ pub fn compute_code_actions(
 
 pub fn compute_inlay_hints(
     doc: &ParsedDocument,
+    text: &str,
     base_time: Option<DateTime<Local>>,
     notes: &std::collections::HashMap<Uuid, String>,
 ) -> Vec<InlayHint> {
@@ -204,7 +205,10 @@ pub fn compute_inlay_hints(
             if let Some(markdown) = notes.get(&action.id) {
                 let end = metadata.line_range;
                 hints.push(InlayHint {
-                    position: Position::new(end.end_row as u32, end.end_col as u32),
+                    position: Position::new(
+                        end.end_row as u32,
+                        utf16_column(text, end.end_row, end.end_col),
+                    ),
                     label: InlayHintLabel::String(" 📝".to_string()),
                     kind: None,
                     text_edits: None,
@@ -283,6 +287,16 @@ pub fn compute_inlay_hints(
 /// let tree-sitter own highlighting.
 pub fn compute_semantic_tokens(_tree: &Tree) -> Vec<SemanticToken> {
     Vec::new()
+}
+
+/// The UTF-16 column of a byte column on a line, as LSP positions count.
+pub fn utf16_column(text: &str, row: usize, byte_col: usize) -> u32 {
+    let line = text.lines().nth(row).unwrap_or("");
+    let end = byte_col.min(line.len());
+    line.char_indices()
+        .take_while(|(at, _)| *at < end)
+        .map(|(_, c)| c.len_utf16() as u32)
+        .sum()
 }
 
 /// The byte column of a position, whose `character` counts UTF-16 units.
@@ -473,7 +487,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
 
-        let hints = compute_inlay_hints(&parsed, Some(base_time), &Default::default());
+        let hints = compute_inlay_hints(&parsed, text, Some(base_time), &Default::default());
 
         assert_eq!(hints.len(), 1);
         match &hints[0].label {
@@ -492,7 +506,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
 
-        let hints = compute_inlay_hints(&parsed, Some(base_time), &Default::default());
+        let hints = compute_inlay_hints(&parsed, text, Some(base_time), &Default::default());
 
         assert_eq!(hints.len(), 1);
         match &hints[0].label {
@@ -509,7 +523,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
 
-        let hints = compute_inlay_hints(&parsed, Some(base_time), &Default::default());
+        let hints = compute_inlay_hints(&parsed, text, Some(base_time), &Default::default());
 
         assert_eq!(hints.len(), 1);
         match &hints[0].label {
@@ -528,7 +542,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
 
-        let hints = compute_inlay_hints(&parsed, Some(base_time), &Default::default());
+        let hints = compute_inlay_hints(&parsed, text, Some(base_time), &Default::default());
 
         assert_eq!(hints.len(), 1);
         match &hints[0].label {
@@ -546,23 +560,28 @@ mod tests {
         let text = "[ ] Plain task #019baaec-00b6-7991-be34-94b68212619a";
         let parsed = get_parsed_document(text).unwrap();
 
-        let hints = compute_inlay_hints(&parsed, None, &Default::default());
+        let hints = compute_inlay_hints(&parsed, text, None, &Default::default());
 
         assert!(hints.is_empty(), "Expected no hints for task without dates");
     }
 
     #[test]
     fn test_inlay_hint_marks_action_with_notes() {
-        let text = "[ ] Noted task #019baaec-00b6-7991-be34-94b68212619a";
+        // Non-ASCII: 'é' is 2 bytes, '😀' 4 bytes but 2 UTF-16 units.
+        let text = "[ ] Noted café 😀 task #019baaec-00b6-7991-be34-94b68212619a";
         let parsed = get_parsed_document(text).unwrap();
         let id = parsed.actions[0].id;
         let notes = std::collections::HashMap::from([(id, "### note".to_string())]);
 
-        let hints = compute_inlay_hints(&parsed, None, &notes);
+        let hints = compute_inlay_hints(&parsed, text, None, &notes);
 
         assert_eq!(hints.len(), 1);
         assert_eq!(hints[0].position.line, 0);
-        assert_eq!(hints[0].position.character as usize, text.len());
+        assert_ne!(text.encode_utf16().count(), text.len());
+        assert_eq!(
+            hints[0].position.character as usize,
+            text.encode_utf16().count()
+        );
         match &hints[0].tooltip {
             Some(InlayHintTooltip::MarkupContent(m)) => assert_eq!(m.value, "### note"),
             other => panic!("Expected markdown tooltip, got {other:?}"),
@@ -575,7 +594,7 @@ mod tests {
         let parsed = get_parsed_document(text).unwrap();
         let other = std::collections::HashMap::from([(Uuid::nil(), "x".to_string())]);
 
-        assert!(compute_inlay_hints(&parsed, None, &other).is_empty());
+        assert!(compute_inlay_hints(&parsed, text, None, &other).is_empty());
     }
 
     // Unit tests for compute_semantic_tokens
