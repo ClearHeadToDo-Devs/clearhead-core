@@ -197,6 +197,12 @@ pub enum Verb {
         target: ArchiveTarget,
     },
 
+    /// Move items to another charter of the same workspace
+    Move {
+        #[command(subcommand)]
+        target: MoveTarget,
+    },
+
     /// Rename an item, moving everything that follows its name
     Rename {
         #[command(subcommand)]
@@ -855,6 +861,32 @@ pub enum PatchTarget {
 // =============================================================================
 // Collection operation targets
 // =============================================================================
+
+#[derive(Subcommand)]
+pub enum MoveTarget {
+    /// Move root actions to another charter, all or nothing.
+    ///
+    /// Each action keeps its id and brings its children, notes and sidecar
+    /// state; a dated action's calendar event follows it. A path predecessor that
+    /// named a moved action is rewritten to its `#<uuid>`.
+    Action {
+        /// Root actions to move: '#<uuid or prefix>' (quoted), alias or path
+        #[arg(required = true)]
+        queries: Vec<String>,
+
+        /// Destination charter: '#<uuid or prefix>' (quoted), alias or title
+        #[arg(long)]
+        to: String,
+
+        /// Let a child move, becoming a root of the destination
+        #[arg(long)]
+        as_root: bool,
+
+        /// Show what would move without writing
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
 
 #[derive(Subcommand)]
 pub enum RenameTarget {

@@ -967,6 +967,14 @@ fn dispatch(cli: &argparser::Cli, ctx: &CommandContext) -> anyhow::Result<()> {
                 dry_run,
             } => charter::archive_charter(ctx, query, file, *closed, *force, *dry_run),
         },
+        Verb::Move { target } => match target {
+            argparser::MoveTarget::Action {
+                queries,
+                to,
+                as_root,
+                dry_run,
+            } => action::move_to_charter(ctx, queries, to, *as_root, *dry_run),
+        },
         Verb::Rename { target } => match target {
             argparser::RenameTarget::Charter {
                 query,

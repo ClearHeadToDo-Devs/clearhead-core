@@ -10,6 +10,7 @@ pub mod habits;
 pub mod init;
 pub mod manifest;
 pub mod mounts;
+pub mod move_action;
 pub mod rename_charter;
 pub mod sidecar;
 pub mod templates;
@@ -36,6 +37,7 @@ pub use mounts::{
     load_workspace_envelope, load_workspace_model, plans_root, read_workspace,
     read_workspace_with_archive, root_charter_name, workspace_data_root,
 };
+pub use move_action::{ActionMovePlan, move_actions};
 pub use rename_charter::{CharterRenamePlan, RenameCharterError, rename_charter};
 
 use std::collections::HashSet;

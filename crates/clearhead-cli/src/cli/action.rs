@@ -1018,6 +1018,57 @@ pub fn archive_actions(
 }
 
 // ============================================================================
+// move action
+// ============================================================================
+
+/// Move root actions (with their trees) to another charter of the workspace
+/// that holds the destination, all or nothing.
+pub fn move_to_charter(
+    ctx: &CommandContext,
+    queries: &[String],
+    to: &str,
+    as_root: bool,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let (destination, ws_root) = resolve_charter_across_workspaces(ctx, to)?;
+    let model = clearhead_cli::filesystem::load_domain_model(&ws_root)?;
+    let actions = model.all_actions();
+    let mut ids = Vec::new();
+    for query in queries {
+        let query = super::resolver::reference_argument(ctx, query)?;
+        let action = find_best_match(&actions, &query, |_| true)?.ok_or_else(|| {
+            anyhow::anyhow!("No action found matching '{query}' in this workspace")
+        })?;
+        ids.push(action.id);
+    }
+    let plan =
+        clearhead_cli::filesystem::move_actions(&ws_root, &ids, destination.id, as_root, dry_run)?;
+    let name = destination
+        .alias
+        .clone()
+        .unwrap_or_else(|| destination.title.clone());
+    let verb = if dry_run { "Would move" } else { "Moved" };
+    println!(
+        "{verb} {} action(s) to charter '{name}' ({} with children)",
+        plan.roots.len(),
+        plan.total
+    );
+    for (id, title) in &plan.roots {
+        println!("  {title} #{id}");
+    }
+    for path in &plan.writes {
+        println!("  {} {path}", if dry_run { "would write" } else { "wrote" });
+    }
+    for (from, to) in &plan.events {
+        println!("  event {from} → {to}");
+    }
+    if !dry_run {
+        ctx.refresh_collection_displaynames();
+    }
+    Ok(())
+}
+
+// ============================================================================
 // Private helpers
 // ============================================================================
 
