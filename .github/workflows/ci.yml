@@ -78,3 +78,14 @@ jobs:
         env:
           CLEARHEAD_SPEC_DIR: ${{ github.workspace }}/specifications
         run: cargo test --workspace --locked
+
+      # The optional conformance suites: Core's and the CLI's projections
+      # against the specification's published examples. One test projects
+      # through pyshacl, which `uv` fetches on demand.
+      - name: Install uv
+        run: pipx install uv
+
+      - name: Spec conformance
+        env:
+          CLEARHEAD_SPEC_DIR: ${{ github.workspace }}/specifications
+        run: cargo test --workspace --locked --features clearhead_core/spec-conformance,clearhead/spec-conformance

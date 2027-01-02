@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Declares specification v0.18.1, whose graph example writes its references with a hash. CI now runs the `spec-conformance` tests of Core and the CLI against it.
+
 ### Added
 
 - A charter's own frontmatter `predecessors` are read, resolved as `base`'s are, kept by a rewrite of the charter, and projected as `app:after` and `app:waitsOn` on the charter. They do not reach the actions it holds. `Charter` and `MarkdownCharter` gain a `predecessors` field; code that builds them field by field passes `predecessors: vec![]`.

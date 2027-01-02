@@ -2,7 +2,7 @@
 
 #[test]
 fn habit_release_uses_published_registry_grammar_and_specification() {
-    assert_eq!(clearhead_core::SPECIFICATION, "v0.18.0");
+    assert_eq!(clearhead_core::SPECIFICATION, "v0.18.1");
     assert_eq!(
         clearhead_core::grammar_version().as_deref(),
         Some("v0.15.0")
