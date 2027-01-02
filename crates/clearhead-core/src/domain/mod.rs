@@ -559,6 +559,10 @@ pub struct Charter {
     /// charters' (specifications/charters.md `base`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<CharterBase>,
+    /// What the charter itself waits on (charters.md `predecessors`); they do
+    /// not reach the Actions it holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predecessors: Vec<PredecessorRef>,
     /// [`Plan`]s organized under this charter (nested hierarchy)
     pub plans: Vec<Plan>,
     /// Native recurring prescriptions, separate from executable Actions.
@@ -612,6 +616,7 @@ pub struct WorkspaceCharter {
 pub fn charter_from_plans_and_name(name: String, plans: Vec<Plan>) -> Charter {
     Charter {
         base: None,
+        predecessors: Vec::new(),
         id: Uuid::new_v4(),
         title: name.clone(),
         description: None,

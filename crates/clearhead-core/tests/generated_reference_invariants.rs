@@ -71,6 +71,7 @@ fn charter(
 ) -> Charter {
     Charter {
         base: None,
+        predecessors: vec![],
         id,
         title: format!("Charter {alias}"),
         description: None,
@@ -116,6 +117,7 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
 
         let mut root = Charter {
             base: None,
+            predecessors: vec![],
             id: root_id,
             title: format!("Root {seed}"),
             description: None,
@@ -129,6 +131,7 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
         };
         let mut child_charter = Charter {
             base: None,
+            predecessors: vec![],
             id: child_charter_id,
             title: format!("Child {seed}"),
             description: None,
@@ -142,6 +145,7 @@ fn reference_scenario() -> impl Strategy<Value = ReferenceScenario> {
         };
         let mut distractor = Charter {
             base: None,
+            predecessors: vec![],
             id: distractor_id,
             title: format!("Distractor {seed}"),
             description: None,
@@ -612,6 +616,7 @@ proptest! {
         let candidates = vec![
             Charter {
                 base: None,
+                predecessors: vec![],
                 id: alias_id,
                 habits: vec![],
                 title: "Alias candidate".to_string(),
@@ -625,6 +630,7 @@ proptest! {
             },
             Charter {
                 base: None,
+                predecessors: vec![],
                 id: identity_id,
                 habits: vec![],
                 title: "Identity candidate".to_string(),

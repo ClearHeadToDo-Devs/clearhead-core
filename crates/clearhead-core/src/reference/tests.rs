@@ -217,6 +217,7 @@ mod cases {
 
         let charter = Charter {
             base: None,
+            predecessors: vec![],
             id: charter_id,
             title: "Build".to_string(),
             description: None,
@@ -231,6 +232,7 @@ mod cases {
 
         let child_charter = Charter {
             base: None,
+            predecessors: vec![],
             id: child_charter_id,
             title: "Observability".to_string(),
             description: None,
@@ -245,6 +247,7 @@ mod cases {
 
         let implicit_charter = Charter {
             base: None,
+            predecessors: vec![],
             id: implicit_charter_id,
             title: "".to_string(),
             description: None,

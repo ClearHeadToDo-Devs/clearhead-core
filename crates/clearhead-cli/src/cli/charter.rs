@@ -446,6 +446,7 @@ pub(super) fn new_charter(
 ) -> Charter {
     Charter {
         base: None,
+        predecessors: vec![],
         id,
         title: title.to_string(),
         description: None,
@@ -913,6 +914,7 @@ mod tests {
     fn charter_needing_md(actions_file: &str) -> MarkdownCharter {
         let mut mc = MarkdownCharter::from(Charter {
             base: None,
+            predecessors: vec![],
             id: uuid::Uuid::nil(),
             title: "Platform".to_string(),
             habits: vec![],

@@ -62,6 +62,8 @@ pub struct MarkdownCharter {
     pub state: Option<CharterState>,
     /// Conditions every Action it holds carries (charters.md `base`).
     pub base: Option<CharterBase>,
+    /// What the charter itself waits on (charters.md `predecessors`).
+    pub predecessors: Vec<PredecessorRef>,
     pub plans: Vec<ICSPlan>,
     pub actions: Vec<SourcedAction>,
     pub habits: Vec<crate::domain::Habit>,
@@ -89,6 +91,7 @@ impl From<MarkdownCharter> for Charter {
             objectives: mc.objectives,
             state: mc.state,
             base: mc.base,
+            predecessors: mc.predecessors,
             habits: mc.habits,
             plans: mc.plans.into_iter().map(|ip| ip.plan).collect(),
             actions: mc.actions.into_iter().map(|sa| sa.action).collect(),
@@ -111,6 +114,7 @@ impl From<Charter> for MarkdownCharter {
             objectives: c.objectives,
             state: c.state,
             base: c.base,
+            predecessors: c.predecessors,
             plans: c
                 .plans
                 .into_iter()
@@ -155,6 +159,7 @@ struct CharterFrontmatter {
     objectives: Option<Vec<String>>,
     state: Option<CharterState>,
     base: Option<BaseFrontmatter>,
+    predecessors: Option<Vec<String>>,
 }
 
 /// Frontmatter `base`: two keys, the rest reserved (charters.md). Values are
@@ -166,6 +171,15 @@ struct BaseFrontmatter {
     predecessors: Option<Vec<String>>,
 }
 
+fn predecessor_refs(raw: Vec<String>) -> Vec<PredecessorRef> {
+    raw.into_iter()
+        .map(|raw_ref| PredecessorRef {
+            resolved_uuid: Uuid::parse_str(raw_ref.trim()).ok(),
+            raw_ref,
+        })
+        .collect()
+}
+
 impl BaseFrontmatter {
     fn into_base(self) -> Result<CharterBase, String> {
         let due_date = self
@@ -175,18 +189,9 @@ impl BaseFrontmatter {
                     .map_err(|error| format!("Invalid charter base dueDateTime '{text}': {error}"))
             })
             .transpose()?;
-        let predecessors = self
-            .predecessors
-            .unwrap_or_default()
-            .into_iter()
-            .map(|raw_ref| PredecessorRef {
-                resolved_uuid: Uuid::parse_str(raw_ref.trim()).ok(),
-                raw_ref,
-            })
-            .collect();
         Ok(CharterBase {
             due_date,
-            predecessors,
+            predecessors: predecessor_refs(self.predecessors.unwrap_or_default()),
         })
     }
 }
@@ -208,6 +213,7 @@ pub struct CharterDocument {
     pub objectives: Option<Vec<String>>,
     pub state: Option<CharterState>,
     pub base: Option<CharterBase>,
+    pub predecessors: Vec<PredecessorRef>,
 }
 
 impl CharterDocument {
@@ -227,6 +233,7 @@ impl CharterDocument {
             objectives: self.objectives,
             state: self.state,
             base: self.base,
+            predecessors: self.predecessors,
             habits: vec![],
             plans: vec![],
             actions: vec![],
@@ -273,6 +280,7 @@ pub fn parse_charter(content: &str) -> Result<CharterDocument, String> {
         objectives: fm.objectives,
         state: fm.state,
         base: fm.base.map(BaseFrontmatter::into_base).transpose()?,
+        predecessors: predecessor_refs(fm.predecessors.unwrap_or_default()),
     })
 }
 
@@ -321,9 +329,19 @@ pub fn implicit_charter(name: &str) -> Charter {
         objectives: None,
         state: None,
         base: None,
+        predecessors: Vec::new(),
         habits: vec![],
         plans: vec![],
         actions: vec![],
+    }
+}
+
+/// A reference as a YAML scalar: `#` opens a comment, so it is quoted.
+fn yaml_scalar(text: &str) -> String {
+    if text.starts_with('#') {
+        format!("\"{text}\"")
+    } else {
+        text.to_owned()
     }
 }
 
@@ -349,6 +367,12 @@ pub fn format_charter(charter: &Charter) -> String {
     if let Some(ref state) = charter.state {
         out.push_str(&format!("state: {}\n", state));
     }
+    if !charter.predecessors.is_empty() {
+        out.push_str("predecessors:\n");
+        for predecessor in &charter.predecessors {
+            out.push_str(&format!("  - {}\n", yaml_scalar(&predecessor.raw_ref)));
+        }
+    }
     if let Some(base) = &charter.base {
         out.push_str("base:\n");
         if let Some(due) = &base.due_date {
@@ -357,7 +381,7 @@ pub fn format_charter(charter: &Charter) -> String {
         if !base.predecessors.is_empty() {
             out.push_str("  predecessors:\n");
             for predecessor in &base.predecessors {
-                out.push_str(&format!("    - {}\n", predecessor.raw_ref));
+                out.push_str(&format!("    - {}\n", yaml_scalar(&predecessor.raw_ref)));
             }
         }
     }
@@ -690,6 +714,7 @@ Stay healthy and fit through regular exercise and diet.
     fn test_format_charter_round_trip() {
         let charter = Charter {
             base: None,
+            predecessors: vec![],
             id: Uuid::new_v5(&CHARTER_NS, b"Test"),
             title: "Test".to_string(),
             description: Some("A test charter.".to_string()),

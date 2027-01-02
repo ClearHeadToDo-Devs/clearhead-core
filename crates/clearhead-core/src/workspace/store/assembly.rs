@@ -301,6 +301,9 @@ pub fn assemble_workspace(input: &WorkspaceAssemblyInput) -> Result<WorkspaceRea
                 if explicit.base.is_some() {
                     implicit.base = explicit.base.clone();
                 }
+                if !explicit.predecessors.is_empty() {
+                    implicit.predecessors = explicit.predecessors.clone();
+                }
                 implicit.md_file = Some(md_relative.clone());
             })
             .or_insert_with(|| {
@@ -898,6 +901,7 @@ fn resolve_predecessors(
             .base
             .iter_mut()
             .flat_map(|base| &mut base.predecessors)
+            .chain(&mut charter.predecessors)
         {
             resolve_predecessor(scope, predecessor, &waiter, &md_file, findings);
         }

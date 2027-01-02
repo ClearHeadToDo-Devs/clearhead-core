@@ -4,6 +4,12 @@ All notable changes to clearhead-core will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A charter's own frontmatter `predecessors` are read, resolved as `base`'s are, kept by a rewrite of the charter, and projected as `app:after` and `app:waitsOn` on the charter. They do not reach the actions it holds. `Charter` and `MarkdownCharter` gain a `predecessors` field; code that builds them field by field passes `predecessors: vec![]`.
+
 ## [0.16.0] - 2027-01-02
 
 Included in the ClearHead 0.16.0 binary release. Declares specification v0.18.0 and uses registry tree-sitter-actions `=0.15.0`.

@@ -193,6 +193,10 @@ fn project_charter(out: &mut Graph, charter: &Charter, model: &DomainModel) {
         charter.description.as_deref(),
     );
     out.text(&subject, app("alias"), charter.alias.as_deref());
+    for predecessor in charter.predecessors.iter().filter_map(|p| p.resolved_uuid) {
+        out.node(&subject, app("after"), uuid_node(predecessor));
+        out.node(&subject, app("waitsOn"), uuid_node(predecessor));
+    }
     out.node(
         &subject,
         app("state"),
