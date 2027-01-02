@@ -1,0 +1,68 @@
+{
+  "$schema": "https://clearhead.dev/schemas/v0.16.0/charter_metadata.schema.json",
+  "charter": {
+    "id": "01a2d45d-7f12-7396-b0ee-0ef385a3a057"
+  },
+  "actions": {
+    "01a0d4a7-f0bd-7465-8583-757b4b3e7dc1": {
+      "created": "2026-09-24T18:22:51.069Z"
+    },
+    "01a0d71a-88a1-7319-b7f2-0b7964cfb13a": {
+      "created": "2026-09-25T05:47:15.489Z"
+    },
+    "01a24503-2c1d-7503-a72c-5e26c6d8fcb5": {
+      "created": "2026-12-05T07:02:45.533Z"
+    }
+  },
+  "notes": {
+    "01a0d4a7-f0bd-7465-8583-757b4b3e7dc1": [
+      {
+        "at": "2026-11-25T01:18:26Z",
+        "by": "agent:facilitator",
+        "text": "Claim c41."
+      }
+    ],
+    "01a0d71a-88a1-7319-b7f2-0b7964cfb13a": [
+      {
+        "at": "2026-12-23T23:09:27Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Rescoped 2026-12-19 (agent:claude, Darrion's cleanup run): docs/cookbook/radicale-vdirsyncer.md no longer exists, and the earlier plan (separate clearhead-sync and vdirsyncer units on staggered timers) is not what works: tiny-server runs one ordered cycle (vdirsyncer sync, apply habits, sync calendar, vdirsyncer sync, metasync) from one timer. Write docs/tutorials/run-calendar-sync-unattended.md, the next step after sync-a-calendar.md: the cycle in order, a systemd timer, a stored password (systemd-creds, never on argv), exit 2 as a journal warning and not a failure, discovery of a new charter's calendar as a deliberate step, and the plans_names pair so names never need setting by hand. The wait on personal-os =services-up is dropped: what it lacks now (telemetry, backups) has nothing to do with sync."
+      }
+    ],
+    "01a24503-2c1d-7503-a72c-5e26c6d8fcb5": [
+      {
+        "at": "2026-12-23T23:09:27Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found by the Claude review of =caldav-move-zone (run 20261205-064607, 2026-12-05), pre-existing: with_planned_start in domain/time.rs shifts a Day-precision end by a non-whole-day delta (a whole-day start moved to a timed instant, or a timed start with a date end), leaving a Day bound with a time of day. Example: 2037-01-05/2037-01-06 moved to 2037-01-07T10:00 writes /2037-01-08, but in memory the end is 2037-01-09T10:00 while the reparsed file says 2037-01-09T00:00. apply_report masks it because with_planned_end follows; start-only callers see it."
+      }
+    ],
+    "01a27cf7-fdde-7302-b9d1-d1ddac169333": [
+      {
+        "at": "2026-12-23T23:09:26Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Split from =one-off-utc-pull, 2026-12-16: a VTODO whose start is a date gets its end as DURATION:PT86400S (set_todo_end in ics.rs); RFC 5545 3.8.2.5 asks for a dur-day or dur-week value with a DATE start (P1D). Test first."
+      }
+    ],
+    "01a28fc6-6481-71e9-ad4f-e924f0bb7aa2": [
+      {
+        "at": "2026-12-23T23:09:27Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-19 in the tutorial: sync calendar --conflict calendar --action dentist says no unresolved calendar conflict matches dentist while that Action has one; only #<uuid or prefix> and urn:uuid work. Accept an alias like every other reference, and when the reference resolves but has no conflict, say so. Progress 2026-12-19: Core 30437c1 resolves an Action's or Habit's alias to its urn:uuid before matching conflicts (tests in plans.rs and habit_calendar_roundtrip.rs); the tutorial's --action dentist step runs. Left: an alias whose item has no conflict is refused naming its urn:uuid, not the alias typed."
+      }
+    ],
+    "01a28fc6-64a9-77f0-8293-f2db1ebd46ba": [
+      {
+        "at": "2026-12-23T23:09:28Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-19: an event whose DTSTART moved past its DTEND was pulled as @2026-12-22T10:00/2026-12-22T09:30, and doctor stayed clean. RFC 5545 3.6.1 asks DTEND later than DTSTART. Hold it as a conflict or report it, never write an inverted block; and lint an inverted @ block in any file."
+      }
+    ],
+    "01a28fc6-64d1-7065-b1ed-c77622be61ea": [
+      {
+        "at": "2026-12-23T23:09:28Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: sync calendar prints \"codec migration deferred until calendar synchronization conflicts are resolved\" beside every conflict (seen 2026-12-19 in the tutorial). A user cannot act on it. Name what waits (rewriting an event in the current format) or leave it to --debug."
+      }
+    ]
+  }
+}

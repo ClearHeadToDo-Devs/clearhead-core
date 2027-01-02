@@ -1,23 +1,41 @@
 {
-  "$schema": "https://raw.githubusercontent.com/ClearHeadToDo-Devs/specifications/v0.1.0/schemas/charter_metadata.schema.json",
+  "$schema": "https://clearhead.dev/schemas/v0.16.0/charter_metadata.schema.json",
   "charter": {
     "id": "019f738f-7c3e-7401-a189-8d7b9684f6a4"
   },
   "actions": {
     "019f738f-7c4d-7df2-bcdc-d8fbfe295900": {
-      "created": "2026-07-17T21:50:11.149-07:00"
+      "created": "2026-07-18T04:50:11.149Z"
     },
     "019f738f-7c5a-7e63-933a-f5e5389f1fc8": {
-      "created": "2026-07-17T21:50:11.162-07:00"
+      "created": "2026-07-18T04:50:11.162Z"
     },
     "019f738f-7c66-7922-bccb-0f2f489d854b": {
-      "created": "2026-07-17T21:50:11.174-07:00"
+      "created": "2026-07-18T04:50:11.174Z"
     },
     "019f738f-7c71-7480-bca2-bd1c180b2988": {
-      "created": "2026-07-17T21:50:11.185-07:00"
+      "created": "2026-07-18T04:50:11.185Z"
     },
     "019f738f-7c7d-7c93-8195-efd158fc8c6c": {
-      "created": "2026-07-17T21:50:11.197-07:00"
+      "created": "2026-07-18T04:50:11.197Z"
+    },
+    "01a228ce-582a-7412-848e-6b9d3e6fffe9": {
+      "created": "2026-11-29T19:35:41.354Z"
+    },
+    "01a2672b-5ec2-7b01-942c-81771ce225df": {
+      "created": "2026-12-11T22:13:45.282Z"
+    },
+    "01a2c0fe-eac1-763d-a15a-e7ee0535d8a7": {
+      "created": "2026-12-29T08:51:01.441Z"
     }
+  },
+  "notes": {
+    "01a2672b-5ec2-7b01-942c-81771ce225df": [
+      {
+        "at": "2026-12-23T23:09:32Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: From =stale-writer-guard (Darrion, 2026-12-11: the guard is checkhealth's version check). clearhead-lsp --version prints nothing today, so checkhealth can only say the binary exists. Done when clearhead-lsp --version prints \"(specification vX, grammar vY)\" like the CLI and health.lua warns when it differs from the CLI's grammar, with a test in tests/health_spec.lua. Worker job via dispatch."
+      }
+    ]
   }
 }

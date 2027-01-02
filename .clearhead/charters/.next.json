@@ -76,9 +76,6 @@
     "01a0d4a7-f0c4-775b-adcb-b7f6402d7e43": {
       "created": "2026-09-24T18:22:51.076Z"
     },
-    "01a0d71a-88a1-7319-b7f2-0b7964cfb13a": {
-      "created": "2026-09-25T05:47:15.489Z"
-    },
     "01a0d9b6-2e52-7ab0-9bc1-0f4ae5ca4869": {
       "created": "2026-09-25T17:56:30.418Z"
     },
@@ -91,20 +88,23 @@
     "01a0f44c-58a0-752e-a856-7a16b88781ef": {
       "created": "2026-09-30T21:50:39.264Z"
     },
-    "01a0f45f-0295-70b4-86e7-939924878aee": {
-      "created": "2026-09-30T22:11:02.421Z"
-    },
     "01a0f5be-21c8-7054-b41b-9e0819b8906c": {
       "created": "2026-10-01T04:34:33.544Z"
-    },
-    "01a12e18-2176-7a21-be6d-655991fbd1f8": {
-      "created": "2026-10-12T03:11:35.798Z"
     },
     "01a13b8b-5939-7600-b886-a5c9390b6512": {
       "created": "2026-10-14T17:52:30.521Z"
     },
     "01a13b8b-5941-7053-8922-5eae17ae877c": {
       "created": "2026-10-14T17:52:30.529Z"
+    },
+    "01a19883-511c-7842-832c-4e9c81464e44": {
+      "created": "2026-11-01T19:08:25.244Z"
+    },
+    "01a199e5-fac1-7723-bb1c-a1fb52a8bf1c": {
+      "created": "2026-11-02T01:35:48.417Z"
+    },
+    "01a19b0e-eed4-7cb2-8227-231c947948a1": {
+      "created": "2026-11-02T07:00:09.556Z"
     },
     "01a1aafc-cf96-7a60-8489-4c32bbbebe48": {
       "created": "2026-11-05T09:14:17.366Z"
@@ -121,11 +121,8 @@
     "01a21188-a8c2-7500-84a7-755b414380b9": {
       "created": "2026-11-25T07:08:18.498Z"
     },
-    "01a2154f-ac60-7890-a2d2-01e0677a6817": {
-      "created": "2026-11-26T00:44:32.736Z"
-    },
-    "01a24503-2c1d-7503-a72c-5e26c6d8fcb5": {
-      "created": "2026-12-05T07:02:45.533Z"
+    "01a21e5c-c052-7140-84a6-49f9dc21d961": {
+      "created": "2026-11-27T18:55:24.754Z"
     },
     "01a24d2a-0e07-7222-95a6-36d4922f2630": {
       "created": "2026-12-06T21:02:11.463Z"
@@ -139,14 +136,8 @@
     "01a277e2-096d-7e02-92c0-d6161e1af35c": {
       "created": "2026-12-15T04:07:11.981Z"
     },
-    "01a27e07-5801-7c50-b497-436c87e60ced": {
-      "created": "2026-12-16T08:45:40.225Z"
-    },
     "01a28fc6-64f1-74e0-9152-50a71e0e7c7a": {
       "created": "2026-12-19T19:27:53.585Z"
-    },
-    "01a28fc6-6516-74b7-b072-2183bab9ed74": {
-      "created": "2026-12-19T19:27:53.622Z"
     },
     "0a6b8f91-9cb0-4d0d-a5f0-0c012c1d9f01": {
       "created": "2026-04-10T06:40:00Z"
@@ -223,13 +214,6 @@
         "text": "Claim c42."
       }
     ],
-    "01a0d71a-88a1-7319-b7f2-0b7964cfb13a": [
-      {
-        "at": "2026-12-23T23:09:27Z",
-        "by": "agent:facilitator",
-        "text": "Description until 2026-12-23, kept word for word: Rescoped 2026-12-19 (agent:claude, Darrion's cleanup run): docs/cookbook/radicale-vdirsyncer.md no longer exists, and the earlier plan (separate clearhead-sync and vdirsyncer units on staggered timers) is not what works: tiny-server runs one ordered cycle (vdirsyncer sync, apply habits, sync calendar, vdirsyncer sync, metasync) from one timer. Write docs/tutorials/run-calendar-sync-unattended.md, the next step after sync-a-calendar.md: the cycle in order, a systemd timer, a stored password (systemd-creds, never on argv), exit 2 as a journal warning and not a failure, discovery of a new charter's calendar as a deliberate step, and the plans_names pair so names never need setting by hand. The wait on personal-os =services-up is dropped: what it lacks now (telemetry, backups) has nothing to do with sync."
-      }
-    ],
     "01a0dafb-2037-7302-8099-77a95be083b8": [
       {
         "at": "2026-11-25T01:18:26Z",
@@ -275,6 +259,13 @@
         "text": "2026-11-25: blocked moving closed children's long descriptions to notes; update action returns already-closed, so the 7 in platform next.actions were trimmed by hand after jot."
       }
     ],
+    "01a199e5-fac1-7723-bb1c-a1fb52a8bf1c": [
+      {
+        "at": "2026-11-25T01:18:24Z",
+        "by": "agent:facilitator",
+        "text": "From =close-individually; checked at Core 5e18864. Decision 58 called W002 'an optional lint'. A general capability, not part of =close-individually."
+      }
+    ],
     "01a210ae-7e72-7981-b33b-5ece49d095a6": [
       {
         "at": "2026-12-23T23:09:26Z",
@@ -289,18 +280,11 @@
         "text": "Description until 2026-12-23, kept word for word: Darrion chose workspace-level templates only (platform charter-local-templates, 2026-11-25), matching the spec. Drop charter_dir/templates from template_candidates in workspace/templates.rs and resolve only root templates/. Update or remove the charter-local cases in generated_template_invariants.rs, clearhead-cli tests/fs_wrappers.rs and filesystem/templates.rs. No workspace has a charter-local templates/ folder today."
       }
     ],
-    "01a2154f-ac60-7890-a2d2-01e0677a6817": [
+    "01a21e5c-c052-7140-84a6-49f9dc21d961": [
       {
-        "at": "2026-12-23T23:09:27Z",
+        "at": "2026-12-23T23:09:31Z",
         "by": "agent:facilitator",
-        "text": "Description until 2026-12-23, kept word for word: A child marker at the top level (E004) or a skipped level (E005) is reported as a generic syntax-error 'unexpected token', though linting.md names both codes. Report them by code with the offending line. Also, recover-mode reads, LSP and doctor take parent links from tree-sitter's error recovery, which can change with any grammar edit: treat an action recovered inside an ERROR node as having no parent. Split from merge-actions core-error-structure, 2026-11-26."
-      }
-    ],
-    "01a24503-2c1d-7503-a72c-5e26c6d8fcb5": [
-      {
-        "at": "2026-12-23T23:09:27Z",
-        "by": "agent:facilitator",
-        "text": "Description until 2026-12-23, kept word for word: Found by the Claude review of =caldav-move-zone (run 20261205-064607, 2026-12-05), pre-existing: with_planned_start in domain/time.rs shifts a Day-precision end by a non-whole-day delta (a whole-day start moved to a timed instant, or a timed start with a date end), leaving a Day bound with a time of day. Example: 2037-01-05/2037-01-06 moved to 2037-01-07T10:00 writes /2037-01-08, but in memory the end is 2037-01-09T10:00 while the reparsed file says 2037-01-09T00:00. apply_report masks it because with_planned_end follows; start-only callers see it."
+        "text": "Description until 2026-12-23, kept word for word: stamp_sidecar_entries and stamp_charter_id in clearhead-cli/src/filesystem/sidecar.rs read, modify and write the sidecar without lock_sidecar, which append_note_to and doctor take. The LSP stamps on every save (lsp/handlers.rs:136), so a save that lands while the CLI appends a note can write back the sidecar it read before the note and drop the note. Found by reading the code on 2026-11-27, not reproduced: first write a test that interleaves the two, then take the lock in both stamp functions."
       }
     ],
     "01a2734a-5f0c-7802-a0b7-94d61aa5b22a": [
@@ -324,25 +308,11 @@
         "text": "Description until 2026-12-23, kept word for word: Found 2026-12-15: in a workspace with three occurrences named 'Weekly review', clearhead show action review (and 'revi') matched no alias, fell back to names and showed the first, with no ambiguity error. Spec v0.10.0 (action_file_format.md, reference_syntax.md): names are not references; a client may search by name but not resolve by it. Either refuse with the candidates or drop the fallback."
       }
     ],
-    "01a27e07-5801-7c50-b497-436c87e60ced": [
-      {
-        "at": "2026-12-23T23:09:28Z",
-        "by": "agent:facilitator",
-        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-16 while scoping =rename-charter: in a scratch workspace, '< nothere/ship' and the unrooted '< work/ship' (paths start at the root charter) resolve to nothing, yet 'clearhead lint file' says no issues and doctor reports nothing; dangling-predecessor appears to cover UUID references only. Done when an alias or path predecessor that resolves nowhere gets a finding, per reference_syntax.md."
-      }
-    ],
     "01a28fc6-64f1-74e0-9152-50a71e0e7c7a": [
       {
         "at": "2026-12-23T23:09:28Z",
         "by": "agent:facilitator",
         "text": "Description until 2026-12-23, kept word for word: Found 2026-12-19: '#01a28fc2-1199' is refused (needs a full UUID or at least four hex digits) though it is the start of a UUID; '#01a28fc2' works. People copy the first groups of an id with the dash. Spec first if references.md defines the prefix as hex only."
-      }
-    ],
-    "01a28fc6-6516-74b7-b072-2183bab9ed74": [
-      {
-        "at": "2026-12-23T23:09:29Z",
-        "by": "agent:facilitator",
-        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-19 writing the calendar tutorial: add action has no recurrence option, so a Habit is written by hand into <charter>.habits.actions and then normalize file -w gives it an id; until then apply habits fails with habit-id-missing. A verb (or add action --recurrence routed to the habits file) would make Habits discoverable."
       }
     ],
     "af439c6c-83af-5ba4-aaa9-e15a76ee2230": [

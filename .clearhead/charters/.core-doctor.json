@@ -1,0 +1,36 @@
+{
+  "$schema": "https://clearhead.dev/schemas/v0.16.0/charter_metadata.schema.json",
+  "charter": {
+    "id": "01a2d45d-58bd-73a9-b553-8fedc4e320e1"
+  },
+  "actions": {
+    "01a0f45f-0295-70b4-86e7-939924878aee": {
+      "created": "2026-09-30T22:11:02.421Z"
+    },
+    "01a12e18-2176-7a21-be6d-655991fbd1f8": {
+      "created": "2026-10-12T03:11:35.798Z"
+    },
+    "01a2154f-ac60-7890-a2d2-01e0677a6817": {
+      "created": "2026-11-26T00:44:32.736Z"
+    },
+    "01a27e07-5801-7c50-b497-436c87e60ced": {
+      "created": "2026-12-16T08:45:40.225Z"
+    }
+  },
+  "notes": {
+    "01a2154f-ac60-7890-a2d2-01e0677a6817": [
+      {
+        "at": "2026-12-23T23:09:27Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: A child marker at the top level (E004) or a skipped level (E005) is reported as a generic syntax-error 'unexpected token', though linting.md names both codes. Report them by code with the offending line. Also, recover-mode reads, LSP and doctor take parent links from tree-sitter's error recovery, which can change with any grammar edit: treat an action recovered inside an ERROR node as having no parent. Split from merge-actions core-error-structure, 2026-11-26."
+      }
+    ],
+    "01a27e07-5801-7c50-b497-436c87e60ced": [
+      {
+        "at": "2026-12-23T23:09:28Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-16 while scoping =rename-charter: in a scratch workspace, '< nothere/ship' and the unrooted '< work/ship' (paths start at the root charter) resolve to nothing, yet 'clearhead lint file' says no issues and doctor reports nothing; dangling-predecessor appears to cover UUID references only. Done when an alias or path predecessor that resolves nowhere gets a finding, per reference_syntax.md."
+      }
+    ]
+  }
+}

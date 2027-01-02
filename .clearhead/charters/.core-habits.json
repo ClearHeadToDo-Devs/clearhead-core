@@ -1,0 +1,48 @@
+{
+  "$schema": "https://clearhead.dev/schemas/v0.16.0/charter_metadata.schema.json",
+  "charter": {
+    "id": "01a2d45d-7f3f-726f-ac10-e365e6c5a710"
+  },
+  "actions": {
+    "01a1ab37-39ce-7511-9eb7-98b83ed9ee93": {
+      "created": "2026-11-05T10:18:05.646Z"
+    },
+    "01a1abe9-2640-7d00-a878-621b82adcff3": {
+      "created": "2026-11-05T13:32:26.048Z"
+    },
+    "01a2114f-2b0f-7c40-bc96-7ff5b00494d9": {
+      "created": "2026-11-25T06:05:30.767Z"
+    },
+    "01a28fc6-6516-74b7-b072-2183bab9ed74": {
+      "created": "2026-12-19T19:27:53.622Z"
+    }
+  },
+  "notes": {
+    "01a1abe9-2640-7d00-a878-621b82adcff3": [
+      {
+        "at": "2026-11-25T01:18:25Z",
+        "by": "agent:facilitator",
+        "text": "Nit from review 20261105-101921/3: harmless, but looser than the published key."
+      },
+      {
+        "at": "2026-12-23T23:09:30Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: canonical_slot in clearhead-core domain/habit_slots.rs (line ~121) accepts 20261026T09:00:00 and 2026-10-26T090000, which ISO 8601 forbids. Check the spec's accepted input forms first; refusing mixed forms is how-level unless the spec says otherwise."
+      }
+    ],
+    "01a28fc6-6516-74b7-b072-2183bab9ed74": [
+      {
+        "at": "2026-12-23T23:09:29Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Found 2026-12-19 writing the calendar tutorial: add action has no recurrence option, so a Habit is written by hand into <charter>.habits.actions and then normalize file -w gives it an id; until then apply habits fails with habit-id-missing. A verb (or add action --recurrence routed to the habits file) would make Habits discoverable."
+      }
+    ],
+    "01a2919e-644b-7516-82f3-bab7d92986a1": [
+      {
+        "at": "2026-12-23T23:09:30Z",
+        "by": "agent:facilitator",
+        "text": "Description until 2026-12-23, kept word for word: Split from =kind-change-limits (Darrion 2026-12-20). observability.md specifies habit_edited, habit_completed and habit_catchup_pending, but Core emits none of them (telemetry.rs has only instance_generated, instance_completed, instance_skipped and converted_to_habit), so no Habit ending is recorded: by hand, a series deleted on the calendar (Decision 73), or a recurring -> one-off accept (kind_change.rs end_habit). Spec first: whether the accept that ends a Habit is habit_completed or an event of its own, and the calendar_link_held row, whose hold Decision 73 withdrew."
+      }
+    ]
+  }
+}
