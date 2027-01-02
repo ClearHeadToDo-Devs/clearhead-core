@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## 0.16.0 - 2027-01-02
+
+Ships Core 0.16.0, specification v0.18.0 and grammar v0.15.0. A written time can name its zone and keeps it through a calendar sync, a time ClearHead cannot read is never erased, and actions can move between charters. Earlier releases cannot read a time with a zone, so upgrade every machine that shares a workspace before writing one.
+
+### Added
+
+- **A time can name its zone:** `@2027-03-10T09:00[America/Los_Angeles]`. It is that moment wherever it is read, goes to the calendar with its own TZID, and keeps its zone when the calendar moves it. Each end of a range keeps its own zone, and a Habit's occurrences keep the Habit's.
+- `move action <action>... --to <charter>` moves root actions, with their children, notes and calendar event, to another charter. `--as-root` lets a child move, and `--dry-run` lists what would change. Between workspaces it refuses actions tied to a calendar event or a Habit, and moves that would split a predecessor from its action.
+- LSP: hover shows the notes of what is under the cursor, and an inlay hint marks an action that has notes.
+- `show charter` lists the charter's legacy Log after its notes.
+
+### Changed
+
+- New and rewritten files name their schema without a release, such as `https://clearhead.dev/schemas/workspace.schema.json`. Files with an older URL still load.
+- The hint for activating a charter prints its alias instead of its UUID. `--charter <alias>` fails when more than one workspace has that alias, where it used to take the first.
+- `file` seeds an implicit `charters/README.md` as `next`, not `charters`.
+
+### Fixed
+
+- **A time ClearHead cannot read is no longer erased.** Changing one action in a file used to drop a time like `@2027-13-45T09:00` from another. Commands now leave such a file unchanged and name the line and the time. Until it is fixed, the file's actions are hidden and calendar sync stops, as with a syntax error.
+
 ## 0.15.1 - 2026-12-28
 
 Ships Core 0.15.1; specification v0.16.0 and grammar v0.14.0 are unchanged. Commands behave as in 0.15.0.

@@ -4,6 +4,20 @@ All notable changes to clearhead-core will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2027-01-02
+
+Included in the ClearHead 0.16.0 binary release. Declares specification v0.18.0 and uses registry tree-sitter-actions `=0.15.0`.
+
+### Added
+
+- `Bound::zone`, the IANA zone a written time names. It is never set together with `offset`. Code that builds a `Bound` field by field passes `zone: None` for the old behaviour.
+- `charter_stem` is public: the one definition of the name a charter's files share.
+- The `unreadable-time` lint error. A time that does not parse makes its document untrusted, so nothing rewrites it.
+
+### Changed
+
+- `WORKSPACE_SCHEMA_URL` and `CHARTER_METADATA_SCHEMA_URL` name no release (platform Decision 82).
+
 ## [0.15.1] - 2026-12-28
 
 Included in the ClearHead 0.15.1 binary release. Declares specification v0.16.0 and uses registry tree-sitter-actions `=0.14.0`.
