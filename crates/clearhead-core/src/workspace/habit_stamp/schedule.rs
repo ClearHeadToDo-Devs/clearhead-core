@@ -64,7 +64,10 @@ impl SlotShift {
             let local = wall_time(bound, &self.frame, self.offset)
                 .checked_add_signed(self.wall_delta)
                 .ok_or("shifted time outside supported range")?;
+            // A time with a zone in its text keeps it, and has no offset; a
+            // time that names another zone is shifted in its own wall time.
             let offset = match self.frame {
+                _ if bound.zone.is_some() => None,
                 SlotFrame::Tzid(zone) => Some(series_offset(zone, local)?),
                 SlotFrame::UtcOffset => Some(self.offset),
                 SlotFrame::Date | SlotFrame::Floating => bound.offset,

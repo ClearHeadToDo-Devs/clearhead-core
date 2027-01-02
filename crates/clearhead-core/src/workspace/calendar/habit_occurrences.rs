@@ -58,13 +58,12 @@ fn into_host_zone(bound: Bound) -> Bound {
     }
 }
 
-/// Whether a Habit is in the host's zone: written with a time and no zone
-/// (Decision 77).
+/// Whether a Habit is in the host's zone: written with a time and neither an
+/// offset nor a zone of its own (Decisions 77 and 81).
 pub(super) fn host_zoned(habit: &crate::domain::Habit) -> bool {
-    habit
-        .definition
-        .planned
-        .is_some_and(|p| p.start.precision != Precision::Day && p.start.offset.is_none())
+    habit.definition.planned.is_some_and(|p| {
+        p.start.precision != Precision::Day && p.start.offset.is_none() && p.start.zone.is_none()
+    })
 }
 
 /// The canonical key of the slot an override's RECURRENCE-ID names. For a
@@ -160,7 +159,14 @@ pub(super) fn overlay(
         action.description = Some(body.to_owned());
     }
     if event.property_value("DTSTART").is_some() {
-        let mut planned = SeriesBlock::peer(calendar, event, None)?.planned;
+        let peer = SeriesBlock::peer(calendar, event, None)?;
+        // A time whose text names a zone stays in it, whatever zone the
+        // calendar now shows (Decision 81).
+        let peer = match action.planned {
+            Some(text) => peer.in_zone_of(&SeriesBlock::from_planned(text, None, None), None),
+            None => peer,
+        };
+        let mut planned = peer.planned;
         if host_zoned {
             planned.start = into_host_zone(planned.start);
             planned.end = planned.end.map(into_host_zone);

@@ -121,6 +121,7 @@ impl From<Charter> for MarkdownCharter {
                     schedule_end: None,
                     planned: None,
                     start_zone: None,
+                    end_zone: None,
                     task_fields: None,
                 })
                 .collect(),

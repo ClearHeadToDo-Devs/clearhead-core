@@ -41,6 +41,8 @@ pub struct ICSPlan {
     /// The zone DTSTART names (its TZID), which with `planned` is the form the
     /// calendar holds the block in.
     pub start_zone: Option<String>,
+    /// The zone DTEND names, when the component has a DTEND at all.
+    pub end_zone: Option<Option<String>>,
     /// Task-client fields present only when the observed codec is VTODO.
     pub task_fields: Option<PlanTaskFields>,
     /// Observed wire codec. Mutation follows the resource being patched rather
@@ -288,6 +290,10 @@ fn component_to_plan<T: Component>(
             .get("DTSTART")
             .and_then(|start| start.params().get("TZID"))
             .map(|tzid| tzid.value().to_owned()),
+        end_zone: component
+            .properties()
+            .get("DTEND")
+            .map(|end| end.params().get("TZID").map(|tzid| tzid.value().to_owned())),
         schedule_end,
         task_fields: None,
         component_kind,
@@ -350,8 +356,10 @@ pub(crate) fn parse_description_directives(desc: &str) -> (Option<String>, Optio
 
 /// The planned block as the calendar wrote it (ics_schedule_spec.md: time
 /// frames are preserved): a date stays a date, a floating time floating, and a
-/// UTC time `Z`. The actions syntax cannot name a zone yet, so a TZID time is
-/// still read as local floating time. The end takes the start's frame.
+/// UTC time `Z`. A TZID time is read as the host's wall time: an Action whose
+/// text names a zone keeps it, because the reconcile step compares instants and
+/// moves the text's own bounds (`with_planned_start`), never this block
+/// (Decision 81). The end takes the start's frame.
 fn written_block<T: Component>(component: &T, end: Option<DateTime<Local>>) -> Option<Planned> {
     let timed = |local: NaiveDateTime, offset: Option<FixedOffset>| Bound {
         local,
@@ -476,7 +484,8 @@ pub(crate) fn set_event_end(event: &mut Event, planned: Option<&Planned>, host: 
 /// One bound of a planned block as written (ics_schedule_spec.md: time frames
 /// are preserved): a date is a `VALUE=DATE`, a time without an offset is in
 /// the sync host's zone (`host`, Decision 77; floating when the host has no
-/// zone name), and one with an offset is the UTC instant it names. A block
+/// zone name), one with a zone written in its text is in that zone, and one
+/// with an offset is the UTC instant it names. A block
 /// whose bounds differ in frame, which one RFC 5545 component cannot hold, is
 /// written as UTC instants.
 fn block_property(planned: &Planned, is_end: bool, host: Option<&str>) -> Option<Property> {
@@ -485,18 +494,22 @@ fn block_property(planned: &Planned, is_end: bool, host: Option<&str>) -> Option
     } else {
         ("DTSTART", planned.start)
     };
+    // Each end may be in its own zone (RFC 5545 allows a TZID on each).
     let frame = |b: Bound| (b.precision == Precision::Day, b.offset.is_some());
     if planned
         .end
         .is_none_or(|end| frame(end) == frame(planned.start))
-        && let Ok(property) = super::habit_projection::bound_property(
+    {
+        // A zone written in the text is the time's own zone, not the host's.
+        let own = bound.zone.map(|zone| zone.name());
+        if let Ok(property) = super::habit_projection::bound_property(
             name,
             bound,
-            host.filter(|_| bound.offset.is_none()),
+            own.or(host.filter(|_| bound.offset.is_none())),
             is_end,
-        )
-    {
-        return Some(property);
+        ) {
+            return Some(property);
+        }
     }
     let at = if is_end {
         bound.end_instant()

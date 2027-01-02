@@ -112,8 +112,12 @@ pub fn plan_habit_catch_up(
 }
 
 /// Whether a start has come by `now`: a date by its day, a time without a
-/// zone by the clock's wall time, a zoned time by its instant.
+/// zone by the clock's wall time, a zoned time (an offset or a zone named in
+/// its text) by its instant.
 fn has_started(start: &Bound, now: &DateTime<FixedOffset>) -> bool {
+    if start.zone.is_some() && start.precision != Precision::Day {
+        return start.at_in(&chrono::Utc).naive_utc() <= now.naive_utc();
+    }
     match (start.precision, start.offset) {
         (Precision::Day, _) => start.local.date() <= now.date_naive(),
         (_, Some(offset)) => start
@@ -190,4 +194,21 @@ fn select_batch(
         batch.occurrences.push(occurrence);
     }
     Ok(batch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A time with a zone in its text has begun at its instant, not when the
+    /// host's clock shows the same wall time (Decision 81).
+    #[test]
+    fn a_zoned_start_has_begun_at_its_instant_not_the_hosts_wall_time() {
+        let start: Bound = "2027-03-10T09:00[America/Los_Angeles]".parse().unwrap();
+        // 12:00 in Berlin is 11:00Z, six hours before 17:00Z.
+        let before = DateTime::parse_from_rfc3339("2027-03-10T12:00:00+01:00").unwrap();
+        assert!(!has_started(&start, &before));
+        let after = DateTime::parse_from_rfc3339("2027-03-10T18:30:00+01:00").unwrap();
+        assert!(has_started(&start, &after));
+    }
 }

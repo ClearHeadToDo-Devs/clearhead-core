@@ -44,6 +44,7 @@ fn recurrence(anchor: Bound, frame: &SlotFrame, rule: &str) -> Result<RRuleSet, 
 fn anchor_frame(anchor: Bound) -> SlotFrame {
     match (anchor.precision, anchor.offset) {
         (Precision::Day, _) => SlotFrame::Date,
+        (_, None) if anchor.zone.is_some() => SlotFrame::Tzid(anchor.zone.unwrap()),
         (_, None) => SlotFrame::Floating,
         (_, Some(_)) => SlotFrame::UtcOffset,
     }
@@ -216,6 +217,15 @@ fn label(anchor: Bound, frame: &SlotFrame, wall: NaiveDateTime) -> String {
 /// give the anchor the offset it was written with.
 fn series_frame(anchor: Bound, recorded: Option<&str>) -> Result<SlotFrame, String> {
     let implied = anchor_frame(anchor);
+    if let Some(zone) = anchor.zone {
+        // A zone written in the text is the frame; a recorded one must agree.
+        return match recorded {
+            Some(name) if name != zone.name() => Err(format!(
+                "Habit time frame '{name}' does not match its @ anchor"
+            )),
+            _ => Ok(implied),
+        };
+    }
     let Some(name) = recorded else {
         return Ok(implied);
     };

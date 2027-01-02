@@ -584,8 +584,8 @@ pub fn plan_one_off_sync_in(
 
 /// Whether the calendar holds a one-off's block in the form sync writes for
 /// its text: a date as a DATE, and a time without a zone in the host's zone,
-/// or floating on a host whose zone has no IANA name (Decision 77). A time with
-/// an offset keeps the frame it was written in.
+/// or floating on a host whose zone has no IANA name (Decision 77), and one with
+/// a zone in its text in that zone. A time with an offset keeps the frame it was written in.
 fn in_written_form(action: Option<&Planned>, plan: &ICSPlan, host: Option<&str>) -> bool {
     let (Some(action), Some(calendar)) = (action, plan.planned.as_ref()) else {
         return true;
@@ -593,13 +593,26 @@ fn in_written_form(action: Option<&Planned>, plan: &ICSPlan, host: Option<&str>)
     if action.start.precision == Precision::Day {
         return calendar.start.precision == Precision::Day;
     }
+    // A time without an offset is written in the zone its text names, or in
+    // the host's; each end in its own (Decision 81). Floating on a host with no
+    // IANA zone.
     if action.start.offset.is_some() {
         return true;
     }
-    match host {
-        Some(host) => plan.start_zone.as_deref() == Some(host),
-        None => calendar.start.offset.is_none() && plan.start_zone.is_none(),
-    }
+    let expected = |bound: crate::domain::time::Bound| -> Option<Option<&str>> {
+        if bound.offset.is_some() || bound.precision == Precision::Day {
+            return None;
+        }
+        Some(bound.zone.map(|zone| zone.name()).or(host))
+    };
+    let start_ok = expected(action.start).is_none_or(|zone| {
+        plan.start_zone.as_deref() == zone && (zone.is_some() || calendar.start.offset.is_none())
+    });
+    let end_ok = match (action.end.and_then(expected), &plan.end_zone) {
+        (Some(zone), Some(written)) => written.as_deref() == zone,
+        _ => true,
+    };
+    start_ok && end_ok
 }
 
 /// Merge a planned block. Its start and end reconcile independently while both
@@ -1490,23 +1503,32 @@ pub fn render_action_mirror(
 ) -> Result<String, WorkspaceError> {
     let mut calendar =
         render_mirror_components(content, uid, action, fields, component_kind, host)?;
-    if let (Some(host), Some(planned)) = (host, action.planned.as_ref()) {
-        let uses_host = calendar.components.iter().any(|component| {
-            let bounds = match component {
-                CalendarComponent::Event(event) => event.properties(),
-                CalendarComponent::Todo(todo) => todo.properties(),
-                _ => return false,
-            };
-            ["DTSTART", "DTEND"].iter().any(|key| {
-                bounds
-                    .get(*key)
-                    .and_then(|bound| bound.params().get("TZID"))
-                    .is_some_and(|tzid| tzid.value() == host)
-            })
-        });
-        if uses_host {
-            define_iana_zone(&mut calendar, host, planned.start.local)
-                .map_err(WorkspaceError::Parse)?;
+    // The zones sync writes a time in: the host's, and any a time names in its text.
+    if let Some(planned) = action.planned.as_ref() {
+        let written = host.into_iter().chain(
+            [Some(planned.start), planned.end]
+                .into_iter()
+                .flatten()
+                .filter_map(|bound| bound.zone.map(|zone| zone.name())),
+        );
+        for zone in written {
+            let used = calendar.components.iter().any(|component| {
+                let bounds = match component {
+                    CalendarComponent::Event(event) => event.properties(),
+                    CalendarComponent::Todo(todo) => todo.properties(),
+                    _ => return false,
+                };
+                ["DTSTART", "DTEND"].iter().any(|key| {
+                    bounds
+                        .get(*key)
+                        .and_then(|bound| bound.params().get("TZID"))
+                        .is_some_and(|tzid| tzid.value() == zone)
+                })
+            });
+            if used {
+                define_iana_zone(&mut calendar, zone, planned.start.local)
+                    .map_err(WorkspaceError::Parse)?;
+            }
         }
     }
     // A zone the host wrote before its zone changed names no time any more.

@@ -277,14 +277,24 @@ pub(super) fn render_habit_master(
     let mut calendar = Calendar::new();
     calendar.push(event);
     let mut content = super::ics_write::write(calendar);
-    let zone = match fixed {
-        Some(offset) => Some(fixed_timezone(offset)),
-        None if super::habit_time::iana_frame(&series_block.frame) => Some(
-            super::habit_time::iana_timezone(&series_block.frame, block.start.local)?,
-        ),
-        None => None,
+    let mut zones = match fixed {
+        Some(offset) => vec![fixed_timezone(offset)],
+        None if super::habit_time::iana_frame(&series_block.frame) => {
+            vec![super::habit_time::iana_timezone(
+                &series_block.frame,
+                block.start.local,
+            )?]
+        }
+        None => vec![],
     };
-    if let Some(zone) = zone {
+    // An end in a zone of its own needs that zone defined too (Decision 81).
+    if let (Some(end_frame), Some(end)) = (&series_block.end_frame, block.end)
+        && super::habit_time::iana_frame(end_frame)
+    {
+        zones.push(super::habit_time::iana_timezone(end_frame, end.local)?);
+    }
+    let zone = zones.concat();
+    if !zone.is_empty() {
         const FOOTER: &str = "END:VCALENDAR\r\n";
         let body = content.strip_suffix(FOOTER).expect("calendar footer");
         content = format!("{body}{zone}{FOOTER}");

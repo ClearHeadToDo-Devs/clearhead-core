@@ -309,8 +309,9 @@ impl HabitSeriesInput {
         }
         habit.validate()?;
         let mut proposed = habit.clone();
+        let local = SeriesFields::local(habit, metadata, self.host_zone.as_deref())?;
         let block = match SeriesBlock::peer(calendar, event, self.host_zone.as_deref()) {
-            Ok(block) => Some(block),
+            Ok(block) => Some(block.in_zone_of(&local.block, self.host_zone.as_deref())),
             Err(error) => {
                 self.warnings.push(format!(
                     "Habit #{} block held at {}: {error}",
@@ -332,7 +333,7 @@ impl HabitSeriesInput {
             uid: event.get_uid().ok_or("missing calendar UID")?.to_owned(),
             path: path.to_path_buf(),
             calendar: resource.clone(),
-            local: SeriesFields::local(habit, metadata, self.host_zone.as_deref())?,
+            local,
             peer: SeriesFields {
                 title: title.to_owned(),
                 rule: proposed.recurrence_rule,
@@ -1208,6 +1209,7 @@ fn override_block(
         .map(|series| SeriesBlock {
             planned: block.planned,
             frame: series.frame,
+            end_frame: None,
         })
         .filter(|zoned| zoned.properties().is_ok());
     Ok(zoned.unwrap_or_else(|| block.clone()))
@@ -1222,7 +1224,9 @@ pub(super) fn written_zones(
     Ok(blocks
         .into_iter()
         .filter(|(_, block)| {
-            block.planned.start.offset.is_none()
+            block.planned.start.zone.is_none()
+                && block.planned.end.is_none_or(|end| end.zone.is_none())
+                && block.planned.start.offset.is_none()
                 && block.planned.start.precision != Precision::Day
                 && iana_frame(&block.frame)
         })
@@ -1253,6 +1257,12 @@ fn calendar_schedule(calendar: &Calendar, host: Option<&str>) -> Option<HabitSch
 /// Define the zone a block is written in the first time it reaches this
 /// calendar: a ClearHead fixed-offset zone, or an IANA zone (Decision 77).
 fn add_fixed_zone(calendar: &mut Calendar, block: &SeriesBlock) -> Result<(), WorkspaceError> {
+    // The end may be in a zone of its own (Decision 81).
+    if let (Some(end_frame), Some(end)) = (&block.end_frame, block.planned.end)
+        && super::habit_time::iana_frame(end_frame)
+    {
+        define_iana_zone(calendar, end_frame, end.local).map_err(WorkspaceError::Parse)?;
+    }
     let defined = calendar.components.iter().any(|component| {
         matches!(component, CalendarComponent::Other(zone)
             if zone.component_kind() == "VTIMEZONE"

@@ -51,6 +51,10 @@ pub(super) fn equivalent_descriptions(left: &Option<String>, right: &Option<Stri
 pub struct SeriesBlock {
     pub planned: Planned,
     pub frame: String,
+    /// The zone the end is in when it is not the start's: each end may name
+    /// its own zone (Decision 81). `None` when both are in `frame`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_frame: Option<String>,
 }
 
 impl SeriesBlock {
@@ -73,21 +77,46 @@ impl SeriesBlock {
         facts: Option<&serde_json::Value>,
         host: Option<&str>,
     ) -> Self {
-        let frame = facts
-            .and_then(|facts| facts.get("frame"))
-            .and_then(|v| v.as_str())
-            .filter(|frame| {
-                !matches!(*frame, "DATE" | "floating" | "UTC")
-                    && !frame.starts_with("ClearHead-UTC")
+        // A zone written in the text is the series' own zone (Decision 81).
+        let frame = planned
+            .start
+            .zone
+            .map(|zone| zone.name().to_owned())
+            .or_else(|| {
+                facts
+                    .and_then(|facts| facts.get("frame"))
+                    .and_then(|v| v.as_str())
+                    .filter(|frame| {
+                        !matches!(*frame, "DATE" | "floating" | "UTC")
+                            && !frame.starts_with("ClearHead-UTC")
+                    })
+                    .map(str::to_owned)
             })
-            .map(str::to_owned)
             .unwrap_or_else(|| match (planned.start.precision, planned.start.offset) {
                 (Precision::Day, _) => "DATE".into(),
                 (_, None) => host.unwrap_or("floating").into(),
                 (_, Some(offset)) if offset.local_minus_utc() == 0 => "UTC".into(),
                 (_, Some(offset)) => fixed_tzid(offset),
             });
-        Self { planned, frame }
+        let end_frame = planned
+            .end
+            .filter(|end| {
+                end.precision != Precision::Day
+                    && end.offset.is_none()
+                    && (end.zone.is_some() || planned.start.zone.is_some())
+            })
+            .map(|end| {
+                end.zone.map_or_else(
+                    || host.unwrap_or("floating").to_owned(),
+                    |z| z.name().to_owned(),
+                )
+            })
+            .filter(|end_frame| *end_frame != frame);
+        Self {
+            planned,
+            frame,
+            end_frame,
+        }
     }
 
     /// The calendar's block. A time in `host`, the sync host's zone, reads as
@@ -128,7 +157,8 @@ impl SeriesBlock {
             let end_property = &event.properties()["DTEND"];
             if (end.precision == Precision::Day) != (planned.start.precision == Precision::Day)
                 || end.offset.is_some() != planned.start.offset.is_some()
-                || end_property.params().get("TZID") != start.params().get("TZID")
+                || end_property.params().get("TZID").is_some()
+                    != start.params().get("TZID").is_some()
             {
                 return Err("DTEND must use the same time frame as DTSTART".into());
             }
@@ -143,7 +173,13 @@ impl SeriesBlock {
             }),
             ..planned
         };
-        let planned = if host == Some(frame.as_str()) {
+        let end_frame = event
+            .properties()
+            .get("DTEND")
+            .and_then(|end| end.params().get("TZID"))
+            .map(|p| p.value().to_owned())
+            .filter(|end_frame| *end_frame != frame);
+        let planned = if host == Some(frame.as_str()) && end_frame.is_none() {
             let unzoned = |bound: crate::domain::time::Bound| crate::domain::time::Bound {
                 offset: None,
                 ..bound
@@ -155,13 +191,79 @@ impl SeriesBlock {
         } else {
             planned
         };
-        Ok(Self { planned, frame })
+        Ok(Self {
+            planned,
+            frame,
+            end_frame,
+        })
+    }
+
+    /// The calendar's block read in the zone the Habit's text names: a moment
+    /// the calendar holds in another zone, in UTC or floating (read in the
+    /// host's zone) is converted to that zone, which stays (Decision 81).
+    /// Dates, and a floating time with no host zone, are left as they are.
+    pub(super) fn in_zone_of(self, local: &Self, host: Option<&str>) -> Self {
+        use crate::domain::time::Bound;
+        let (start_zone, end_zone) = (
+            local.planned.start.zone,
+            match local.planned.end {
+                Some(end) => end.zone,
+                None => local.planned.start.zone,
+            },
+        );
+        if (start_zone.is_none() && end_zone.is_none())
+            || self.planned.start.precision == Precision::Day
+        {
+            return self;
+        }
+        let host_zone: Option<chrono_tz::Tz> = host.and_then(|host| host.parse().ok());
+        // A bound without a zone in the text is in the host's zone.
+        let convert = |bound: Bound, target: Option<chrono_tz::Tz>| {
+            let at = match (bound.offset, bound.zone, host_zone) {
+                (None, None, Some(host)) => bound.at_in(&host).to_utc(),
+                (None, None, None) => bound.at_in(&chrono::Local).to_utc(),
+                _ => bound.at_in(&chrono::Utc),
+            };
+            let local = match target.or(host_zone) {
+                Some(zone) => at.with_timezone(&zone).naive_local(),
+                None => at.with_timezone(&chrono::Local).naive_local(),
+            };
+            Some(Bound {
+                local,
+                offset: None,
+                zone: target,
+                ..bound
+            })
+        };
+        let converted = convert(self.planned.start, start_zone).and_then(|start| {
+            let end = match self.planned.end {
+                Some(end) => Some(convert(end, end_zone)?),
+                None => None,
+            };
+            Some(Planned { start, end })
+        });
+        let Some(planned) = converted else {
+            return self;
+        };
+        let frame = start_zone.map_or_else(|| host.unwrap_or("floating"), |z| z.name());
+        let end_frame = planned
+            .end
+            .filter(|end| end.precision != Precision::Day)
+            .map(|_| end_zone.map_or_else(|| host.unwrap_or("floating"), |z| z.name()))
+            .filter(|end_frame| *end_frame != frame)
+            .map(str::to_owned);
+        Self {
+            planned,
+            frame: frame.to_owned(),
+            end_frame,
+        }
     }
 
     /// The frame the Habit's own time is in, recorded in its facts: a block
     /// in the host's zone is a time without a zone (Decision 77).
     pub(super) fn habit_frame(&self) -> &str {
-        if self.planned.start.offset.is_none()
+        if self.planned.start.zone.is_none()
+            && self.planned.start.offset.is_none()
             && self.planned.start.precision != Precision::Day
             && super::habit_time::iana_frame(&self.frame)
         {
@@ -174,7 +276,8 @@ impl SeriesBlock {
     /// Whether `floating` is this block written floating, when this block is
     /// a time without a zone in the host's IANA zone (Decision 77).
     pub(super) fn is_host_zoned_form_of(&self, floating: &Self) -> bool {
-        floating.frame == "floating"
+        self.planned.start.zone.is_none()
+            && floating.frame == "floating"
             && super::habit_time::iana_frame(&self.frame)
             && self.planned.start.offset.is_none()
             && self.planned.start.precision != Precision::Day
@@ -192,6 +295,7 @@ impl SeriesBlock {
                 && (left.precision == Precision::Day) == (right.precision == Precision::Day)
         }
         self.frame == other.frame
+            && self.end_frame == other.end_frame
             && bound(self.planned.start, other.planned.start)
             && match (self.planned.end, other.planned.end) {
                 (Some(left), Some(right)) => bound(left, right),
@@ -212,7 +316,12 @@ impl SeriesBlock {
             .then_some(self.frame.as_str());
         let mut properties = vec![bound_property("DTSTART", self.planned.start, tzid, false)?];
         if let Some(end) = self.planned.end {
-            properties.push(bound_property("DTEND", end, tzid, true)?);
+            let end_tzid = self
+                .end_frame
+                .as_deref()
+                .filter(|frame| !matches!(*frame, "DATE" | "floating" | "UTC"))
+                .or(tzid);
+            properties.push(bound_property("DTEND", end, end_tzid, true)?);
         }
         // A time without a zone in a named zone is that zone's wall time.
         if let Some(tzid) = tzid
