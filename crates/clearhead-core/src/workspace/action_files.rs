@@ -136,8 +136,8 @@ impl ActionsFile {
 /// stem, regardless of project or user scope. Any other `.md` or `.actions`
 /// file (`.completed.`, `.upcoming.`, `.habits.` included) is named by its stem.
 ///
-/// This is the single definition; the nvim plugin keeps a copy tested against
-/// the same fixture (`tests/fixtures/charter-stem/cases.tsv`).
+/// The rule is specifications/workspace.md, "Charter names from paths". `next`
+/// is the root's file stem, never its name: that is its document's `alias`.
 pub fn charter_stem(path: &Path) -> String {
     let filename = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
     let (stem, primary) = match classify_action_file(path) {

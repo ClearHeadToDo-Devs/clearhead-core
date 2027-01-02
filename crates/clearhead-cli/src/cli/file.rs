@@ -247,7 +247,7 @@ pub fn normalize_file(
 /// `.actions`, `.completed.actions`, or `.upcoming.actions` sibling. Returns
 /// the stem to seed the new document's alias and title with
 /// ([`clearhead_core::workspace::charter_stem`], the one shared definition). The *workspace* root
-/// (bare `README.md` at the charter tree's own root, no parent directory) is
+/// (`README.md` in `charters/` itself, or bare with no parent directory) is
 /// excluded — its missing document is `clearhead init`'s job, not this one's,
 /// per 01a0dab7's exclusion of root identity.
 fn implicit_charter_stem(md_path: &std::path::Path) -> Option<String> {
@@ -255,7 +255,7 @@ fn implicit_charter_stem(md_path: &std::path::Path) -> Option<String> {
 
     let is_readme = md_path.file_name().and_then(|n| n.to_str()) == Some("README.md");
     let dir = md_path.parent().unwrap_or_else(|| std::path::Path::new(""));
-    if is_readme && dir.as_os_str().is_empty() {
+    if is_readme && (dir.as_os_str().is_empty() || dir.ends_with("charters")) {
         return None;
     }
     let anchor = actions_anchor_for_document(md_path)?;

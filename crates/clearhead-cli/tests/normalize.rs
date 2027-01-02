@@ -75,6 +75,22 @@ fn doctors_implicit_charter_command_works_from_project_root() {
     }
 }
 
+/// The root's name is its alias, seeded by `init`; a file role or directory
+/// must never become one (specifications/workspace.md, "Charter names from paths").
+#[test]
+fn normalize_leaves_a_missing_root_document_to_init() {
+    let env = TestEnv::new();
+    env.write_text("charters/next.actions", "");
+    let document = env.data_dir.join("charters/README.md");
+
+    env.command()
+        .args(["normalize", "file", document.to_str().unwrap(), "-w"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("file not found"));
+    assert!(!document.exists());
+}
+
 #[test]
 fn normalize_charter_stamps_once_and_doctor_clears_warning() {
     let env = TestEnv::new();
