@@ -32,6 +32,7 @@ pub(super) fn read_bound(calendar: &Calendar, property: &Property) -> Result<Bou
         return Ok(Bound {
             local: date.and_time(NaiveTime::MIN),
             offset: None,
+            zone: None,
             precision: Precision::Day,
         });
     }
@@ -60,6 +61,7 @@ pub(super) fn read_bound(calendar: &Calendar, property: &Property) -> Result<Bou
     Ok(Bound {
         local,
         offset,
+        zone: None,
         precision,
     })
 }

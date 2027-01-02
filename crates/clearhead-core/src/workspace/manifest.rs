@@ -14,8 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Published schema for `workspace.json`, stamped on write so editors validate.
-pub const WORKSPACE_SCHEMA_URL: &str =
-    "https://clearhead.dev/schemas/v0.16.0/workspace.schema.json";
+pub const WORKSPACE_SCHEMA_URL: &str = "https://clearhead.dev/schemas/workspace.schema.json";
 
 /// The identity facts that name a workspace and its RDF named graph.
 ///

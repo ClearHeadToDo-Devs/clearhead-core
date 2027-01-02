@@ -356,6 +356,7 @@ fn written_block<T: Component>(component: &T, end: Option<DateTime<Local>>) -> O
     let timed = |local: NaiveDateTime, offset: Option<FixedOffset>| Bound {
         local,
         offset,
+        zone: None,
         precision: if local.second() == 0 && local.nanosecond() == 0 {
             Precision::Minute
         } else {
@@ -366,6 +367,7 @@ fn written_block<T: Component>(component: &T, end: Option<DateTime<Local>>) -> O
         DatePerhapsTime::Date(date) => Bound {
             local: date.and_time(chrono::NaiveTime::MIN),
             offset: None,
+            zone: None,
             precision: Precision::Day,
         },
         DatePerhapsTime::DateTime(CalendarDateTime::Floating(local)) => timed(local, None),

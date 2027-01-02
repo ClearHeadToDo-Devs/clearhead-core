@@ -218,6 +218,27 @@ fn a_retired_duration_parses_as_its_block() {
 }
 
 #[test]
+fn a_written_zone_is_read_as_its_moment_and_written_back() {
+    use chrono::Utc;
+    let source = fixture("parse/zone_suffix.actions");
+    let actions = parse_actions(&source).unwrap();
+    let start_utc = |i: usize| actions[i].planned.unwrap().start.at_in(&Utc).to_rfc3339();
+    assert_eq!(start_utc(0), "2027-03-10T17:00:00+00:00");
+    assert_eq!(start_utc(1), "2027-03-14T10:30:00+00:00");
+    let tokyo = actions[2].planned.unwrap();
+    assert_eq!(
+        tokyo.start.at_in(&Utc).to_rfc3339(),
+        "2027-03-10T00:00:00+00:00"
+    );
+    assert_eq!(
+        tokyo.end.unwrap().end_instant_in(&Utc).to_rfc3339(),
+        "2027-03-10T08:00:00+00:00"
+    );
+    let written = format(&actions, OutputFormat::Actions, None, None).unwrap();
+    assert_eq!(written, source);
+}
+
+#[test]
 fn semantic_edge_fixture_covers_decoded_text_hierarchy_and_references() {
     let actions = parse_actions(&fixture("parse/semantic_edges.actions")).unwrap();
     assert_eq!(actions.len(), 2);

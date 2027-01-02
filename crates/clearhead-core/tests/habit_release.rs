@@ -2,18 +2,18 @@
 
 #[test]
 fn habit_release_uses_published_registry_grammar_and_specification() {
-    assert_eq!(clearhead_core::SPECIFICATION, "v0.16.0");
+    assert_eq!(clearhead_core::SPECIFICATION, "v0.18.0");
     assert_eq!(
         clearhead_core::grammar_version().as_deref(),
-        Some("v0.14.0")
+        Some("v0.15.0")
     );
     assert_eq!(
         clearhead_core::workspace::sidecar::CHARTER_METADATA_SCHEMA_URL,
-        "https://clearhead.dev/schemas/v0.16.0/charter_metadata.schema.json"
+        "https://clearhead.dev/schemas/charter_metadata.schema.json"
     );
     assert_eq!(
         clearhead_core::workspace::manifest::WORKSPACE_SCHEMA_URL,
-        "https://clearhead.dev/schemas/v0.16.0/workspace.schema.json"
+        "https://clearhead.dev/schemas/workspace.schema.json"
     );
 
     let output = std::process::Command::new("cargo")
@@ -30,12 +30,12 @@ fn habit_release_uses_published_registry_grammar_and_specification() {
         .filter(|package| package["name"] == "tree-sitter-actions")
         .collect();
     assert_eq!(grammars.len(), 1, "one registry grammar, no local patch");
-    assert_eq!(grammars[0]["version"], "0.14.0");
+    assert_eq!(grammars[0]["version"], "0.15.0");
     assert_eq!(
         grammars[0]["source"],
         "registry+https://github.com/rust-lang/crates.io-index"
     );
     assert!(include_str!("../../../Cargo.lock").contains(
-        "checksum = \"1dec0816d681c2eece456dc71d914107f22c9828b53bd7a2fcf75bf88a4f4c06\""
+        "checksum = \"7ba801f978ba0cc199590b37f6f8957d9dd49e14b367954f5220bf7e45d82d62\""
     ));
 }

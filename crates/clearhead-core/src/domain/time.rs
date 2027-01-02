@@ -10,6 +10,7 @@ use chrono::{
     DateTime, Duration, FixedOffset, Local, LocalResult, NaiveDate, NaiveDateTime, NaiveTime,
     Offset, TimeZone, Timelike,
 };
+use chrono_tz::Tz;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::str::FromStr;
@@ -55,6 +56,9 @@ pub struct Bound {
     pub local: NaiveDateTime,
     /// The offset the file wrote, if any. A date never has one.
     pub offset: Option<FixedOffset>,
+    /// The IANA zone the file named (`[Area/City]`), which is then the zone of
+    /// `local`, wherever it is read. Never set together with an offset.
+    pub zone: Option<Tz>,
     pub precision: Precision,
 }
 
@@ -64,6 +68,7 @@ impl Bound {
         Self {
             local: at.date_naive().and_time(NaiveTime::MIN),
             offset: None,
+            zone: None,
             precision: Precision::Day,
         }
     }
@@ -77,6 +82,7 @@ impl Bound {
                 .and_then(|t| t.with_nanosecond(0))
                 .unwrap_or(local),
             offset: None,
+            zone: None,
             precision: Precision::Minute,
         }
     }
@@ -88,7 +94,10 @@ impl Bound {
     }
 
     /// The bound's first instant in `zone`.
-    pub fn at_in<Tz: TimeZone>(&self, zone: &Tz) -> DateTime<Tz> {
+    pub fn at_in<Z: TimeZone>(&self, zone: &Z) -> DateTime<Z> {
+        if let Some(own) = self.zone {
+            return resolve_local(self.local, &own).with_timezone(zone);
+        }
         match self.offset {
             Some(offset) => (self.local - Duration::seconds(offset.local_minus_utc().into()))
                 .and_utc()
@@ -104,7 +113,7 @@ impl Bound {
     }
 
     /// [`end_instant`](Self::end_instant) in `zone`.
-    pub fn end_instant_in<Tz: TimeZone>(&self, zone: &Tz) -> DateTime<Tz> {
+    pub fn end_instant_in<Z: TimeZone>(&self, zone: &Z) -> DateTime<Z> {
         match self.precision {
             Precision::Day => resolve_local(self.local + Duration::days(1), zone),
             Precision::Minute | Precision::Second => self.at_in(zone),
@@ -132,9 +141,10 @@ impl Bound {
     /// The same bound moved by `delta` of elapsed time, written in its own
     /// frame and precision.
     fn shifted(self, delta: Duration) -> Self {
-        let local = match self.offset {
-            Some(_) => self.local + delta,
-            None => (self.at() + delta).naive_local(),
+        let local = match (self.zone, self.offset) {
+            (Some(zone), _) => (self.at_in(&zone) + delta).naive_local(),
+            (None, Some(_)) => self.local + delta,
+            (None, None) => (self.at() + delta).naive_local(),
         };
         let local = if self.precision == Precision::Minute {
             local
@@ -150,8 +160,19 @@ impl Bound {
 
 /// Split `start/end`, the only ISO 8601 interval form the DSL admits.
 fn split_range(s: &str) -> Result<(Bound, Option<Bound>), String> {
-    match s.trim().split_once('/') {
-        Some((start, end)) => Ok((start.parse()?, Some(end.parse()?))),
+    let s = s.trim();
+    // The `/` of a zone name (`[Area/City]`) is not the range's.
+    let mut in_zone = false;
+    let split = s.char_indices().find(|&(_, c)| {
+        match c {
+            '[' => in_zone = true,
+            ']' => in_zone = false,
+            _ => {}
+        }
+        c == '/' && !in_zone
+    });
+    match split {
+        Some((at, _)) => Ok((s[..at].parse()?, Some(s[at + 1..].parse()?))),
         None => Ok((s.parse()?, None)),
     }
 }
@@ -170,6 +191,29 @@ fn written_precision(s: &str) -> Precision {
             }
         }
     }
+}
+
+/// Split a written zone suffix (`[Area/City]`) from a date-time. A suffix
+/// needs a time and no offset, and names a zone this build knows.
+fn split_zone(s: &str) -> Result<(&str, Option<Tz>), String> {
+    let Some(open) = s.find('[') else {
+        return Ok((s, None));
+    };
+    let (text, suffix) = s.split_at(open);
+    let name = suffix
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .ok_or_else(|| format!("invalid zone: {suffix}"))?;
+    let (_, clock) = text
+        .split_once('T')
+        .ok_or_else(|| format!("a zone needs a time: {s}"))?;
+    if clock.ends_with('Z') || clock.contains(['+', '-']) {
+        return Err(format!("a time has an offset or a zone, not both: {s}"));
+    }
+    let zone = name
+        .parse::<Tz>()
+        .map_err(|_| format!("unknown zone: {name}"))?;
+    Ok((text, Some(zone)))
 }
 
 /// Split a written offset (`Z`, `+hh:mm`, `-hh:mm`) from a date-time.
@@ -212,11 +256,13 @@ impl FromStr for Bound {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
-        let (local, offset) = split_offset(s)?;
+        let (s_no_zone, zone) = split_zone(s)?;
+        let (local, offset) = split_offset(s_no_zone)?;
         Ok(Self {
             local: parse_local(local).ok_or_else(|| format!("invalid date/time: {s}"))?,
             offset,
-            precision: written_precision(s),
+            zone,
+            precision: written_precision(s_no_zone),
         })
     }
 }
@@ -232,7 +278,10 @@ impl fmt::Display for Bound {
         match self.offset {
             Some(offset) if offset.local_minus_utc() == 0 => write!(f, "Z"),
             Some(offset) => write!(f, "{offset}"),
-            None => Ok(()),
+            None => match self.zone {
+                Some(zone) => write!(f, "[{}]", zone.name()),
+                None => Ok(()),
+            },
         }
     }
 }
@@ -658,6 +707,68 @@ mod tests {
                 .end_instant_in(&chrono::Utc)
                 .to_rfc3339(),
             "2026-10-05T00:00:00+00:00"
+        );
+    }
+
+    #[test]
+    fn a_written_zone_is_kept_and_is_the_moment_wherever_read() {
+        let bound: Bound = "2027-03-10T09:00[America/Los_Angeles]".parse().unwrap();
+        assert_eq!(bound.to_string(), "2027-03-10T09:00[America/Los_Angeles]");
+        assert_eq!(bound.precision, Precision::Minute);
+        for viewer in [chrono_tz::Asia::Tokyo, chrono_tz::Europe::Berlin] {
+            assert_eq!(
+                bound.at_in(&viewer).to_utc().to_rfc3339(),
+                "2027-03-10T17:00:00+00:00"
+            );
+        }
+        let seconds: Bound = "2027-03-10T09:00:30[Asia/Tokyo]".parse().unwrap();
+        assert_eq!(seconds.to_string(), "2027-03-10T09:00:30[Asia/Tokyo]");
+    }
+
+    #[test]
+    fn a_written_zone_follows_the_local_time_rule() {
+        let gap: Bound = "2027-03-14T02:30[America/Los_Angeles]".parse().unwrap();
+        assert_eq!(
+            gap.at_in(&chrono::Utc).to_rfc3339(),
+            "2027-03-14T10:30:00+00:00"
+        );
+        let twice: Bound = "2026-11-01T01:30[America/Los_Angeles]".parse().unwrap();
+        assert_eq!(
+            twice.at_in(&chrono::Utc).to_rfc3339(),
+            "2026-11-01T08:30:00+00:00"
+        );
+    }
+
+    #[test]
+    fn a_range_keeps_each_ends_zone() {
+        let written = "2027-03-10T09:00[Asia/Tokyo]/2027-03-10T17:00[Asia/Tokyo]";
+        assert_eq!(planned(written).to_string(), written);
+        assert_eq!(planned(written).duration_in(&LA), Some(Duration::hours(8)));
+    }
+
+    #[test]
+    fn a_zone_needs_a_time_and_no_offset() {
+        for bad in [
+            "2027-03-10[America/Los_Angeles]",
+            "2027-03-10T09:00Z[Europe/Paris]",
+            "2027-03-10T09:00-08:00[America/Los_Angeles]",
+            "2027-03-10T09:00[Mars/Olympus]",
+        ] {
+            assert!(bad.parse::<Bound>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn moving_a_zoned_time_keeps_its_zone() {
+        let at = chrono::Utc.with_ymd_and_hms(2027, 3, 10, 18, 0, 0).unwrap();
+        let moved = with_planned_start(
+            Some(planned("2027-03-10T09:00[America/Los_Angeles]")),
+            Some(at.with_timezone(&Local)),
+        )
+        .unwrap();
+        assert_eq!(
+            moved.start.to_string(),
+            "2027-03-10T10:00[America/Los_Angeles]"
         );
     }
 
