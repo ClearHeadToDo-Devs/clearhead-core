@@ -4,4 +4,4 @@ alias: core-doctor
 parent: clearhead-core
 state: Active
 ---
-# Core doctor
+# Core health checks
