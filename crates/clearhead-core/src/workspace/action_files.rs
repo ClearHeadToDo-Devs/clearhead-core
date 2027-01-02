@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::workspace::actions::ActionList;
 use crate::workspace::actions::repository::SourcedAction;
+use crate::workspace::store::{PRIMARY_DOCUMENT_FILE, ROOT_ANCHOR_STEM};
 
 /// The semantic role of an actions resource. Classify before deriving stems.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,43 +127,36 @@ impl ActionsFile {
 // Path derivation
 // ============================================================================
 
-/// Derive the charter stem from an actions file path.
+/// Derive the charter stem from a charter's actions or document path.
 ///
-/// When the filename is a primary file (`next.actions`) inside a subdirectory,
-/// uses the directory name as the stem — matching how charter names are
-/// inferred. The root anchor itself (`charters/next.actions`) is the one
-/// exception: its parent is the literal workspace container `charters/`, not
-/// a charter directory, so it keeps the reserved `next` stem regardless of
-/// project or user scope.
+/// `README.md` is the root charter's document and `next.actions` its actions;
+/// either one, or both together, make the one charter. So both are primary
+/// files: inside a subdirectory they take the directory's name, and at the
+/// `charters/` container (or with no directory) they keep the reserved `next`
+/// stem, regardless of project or user scope. Any other `.md` or `.actions`
+/// file (`.completed.`, `.upcoming.`, `.habits.` included) is named by its stem.
 ///
-/// - `health.actions`                                → `health`
-/// - `next.actions`                                  → `next`
-/// - `build_clearhead/next.actions`                  → `build_clearhead`
-/// - `/repo/.clearhead/charters/next.actions`        → `next`
-/// - `/data/clearhead/charters/next.actions`         → `next`
-/// - `build_clearhead/obs.actions`                   → `obs`
-pub(crate) fn charter_stem(actions_path: &Path) -> String {
-    let filename = actions_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
+/// This is the single definition; the nvim plugin keeps a copy tested against
+/// the same fixture (`tests/fixtures/charter-stem/cases.tsv`).
+pub fn charter_stem(path: &Path) -> String {
+    let filename = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let (stem, primary) = match classify_action_file(path) {
+        Some((stem, _)) => (stem, stem == ROOT_ANCHOR_STEM),
+        None if filename == PRIMARY_DOCUMENT_FILE => (ROOT_ANCHOR_STEM, true),
+        None => (filename.strip_suffix(".md").unwrap_or(filename), false),
+    };
 
-    // Primary file (next.actions) inside a subdirectory → use parent dir name,
-    // except for the root anchor, whose parent is the literal workspace
-    // container `charters/`.
-    if classify_action_file(actions_path).is_some_and(|(stem, _)| stem == "next")
-        && let Some(parent) = actions_path.parent()
-        && let Some(dir_name) = parent.file_name().and_then(|s| s.to_str())
+    if primary
+        && let Some(dir_name) = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
         && dir_name != "charters"
         && !dir_name.is_empty()
     {
         return dir_name.to_string();
     }
-
-    classify_action_file(actions_path)
-        .map(|(stem, _)| stem)
-        .unwrap_or(filename)
-        .to_string()
+    stem.to_string()
 }
 
 /// Derive the completed actions path for a `.actions` file.

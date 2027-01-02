@@ -43,7 +43,7 @@
 5 crates/clearhead-core/src/rdf/app.rs
 11 crates/clearhead-core/src/reference.rs
 12 crates/clearhead-core/src/reference/tests.rs
-35 crates/clearhead-core/src/workspace/action_files.rs
+34 crates/clearhead-core/src/workspace/action_files.rs
 18 crates/clearhead-core/src/workspace/action_lifecycle.rs
 7 crates/clearhead-core/src/workspace/actions/convert.rs
 3 crates/clearhead-core/src/workspace/actions/format.rs

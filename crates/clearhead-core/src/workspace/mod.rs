@@ -34,7 +34,7 @@ pub mod templates;
 pub mod transaction;
 
 // Re-export key types at workspace level
-pub use action_files::{ActionsFile, completed_actions_path};
+pub use action_files::{ActionsFile, charter_stem, completed_actions_path};
 pub use actions::{
     Action, ActionList, ActionState, Diff, IntegrityError, OutputFormat, ParseFailure, ParseMode,
     ParseOutcome, ParsedDocument, RecoveryReport, SourceMetadata, SourceRange, SourcedAction,

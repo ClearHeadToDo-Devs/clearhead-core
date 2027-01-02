@@ -1,0 +1,21 @@
+# Shared conformance fixture for the charter-stem derivation.
+# <path>	<stem>   (tab separated; '#' lines are comments)
+# README.md is the root charter's document and next.actions its actions: both are
+# the same charter. At the charters/ container (or bare) that charter is `next`;
+# inside a directory it is named by that directory.
+health.actions	health
+health.completed.actions	health
+health.upcoming.actions	health
+health.md	health
+next.actions	next
+next.completed.actions	next
+README.md	next
+charters/next.actions	next
+charters/README.md	next
+/repo/.clearhead/charters/next.actions	next
+/repo/.clearhead/charters/README.md	next
+/data/clearhead/charters/next.actions	next
+build_clearhead/next.actions	build_clearhead
+build_clearhead/README.md	build_clearhead
+build_clearhead/obs.actions	obs
+build_clearhead/obs.md	obs
