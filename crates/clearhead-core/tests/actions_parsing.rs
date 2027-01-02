@@ -264,3 +264,23 @@ fn clean_source_can_acquire_rewrite_capability() {
     assert_eq!(trusted.actions().len(), 1);
     assert_eq!(trusted.actions()[0].name, "Safe");
 }
+
+#[test]
+fn a_time_core_cannot_read_is_a_lint_error_naming_line_and_time() {
+    let source = "[ ] Fine\n[ ] Travel @2027-03-10T09:00[Mars/Olympus] :2027-13-45T09:00\n";
+    let parsed = clearhead_core::parse_document(source).unwrap();
+    let errors = clearhead_core::workspace::actions::lint_document(&parsed).errors;
+    let unreadable: Vec<_> = errors
+        .iter()
+        .filter(|e| e.code == "unreadable-time")
+        .collect();
+    assert_eq!(unreadable.len(), 2, "{errors:?}");
+    assert!(
+        unreadable[0]
+            .message
+            .contains("2027-03-10T09:00[Mars/Olympus]")
+    );
+    assert!(unreadable[1].message.contains("2027-13-45T09:00"));
+    assert!(unreadable.iter().all(|e| e.range.start_row == 1));
+    assert!(TrustedDocument::try_from(parsed).is_err());
+}

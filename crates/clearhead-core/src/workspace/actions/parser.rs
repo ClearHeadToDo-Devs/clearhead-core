@@ -1,3 +1,4 @@
+use super::lint::LintDiagnostic;
 use super::source::{
     NodeWrapper, SourceMetadata, SourceRange, create_node_wrapper, get_node_text,
     get_prefixed_text, prefixed_value_range,
@@ -228,6 +229,7 @@ pub fn parse_action_recursive(
     parent_id: Option<Uuid>,
     source_map: &mut HashMap<Uuid, SourceMetadata>,
     tag_index: &mut HashMap<String, Vec<SourceRange>>,
+    unreadable: &mut Vec<LintDiagnostic>,
 ) -> Result<Vec<Action>, &'static str> {
     let mut actions = Vec::new();
     let action_range = SourceRange::from_node(&node.node);
@@ -323,16 +325,18 @@ pub fn parse_action_recursive(
                     );
                 }
                 recurrence_rule = rule;
-                (planned, do_date_range) = parse_planned_field(&meta, &node.source);
+                (planned, do_date_range) = parse_planned_field(&meta, &node.source, unreadable);
             }
             "due_date" => {
-                (due_date_time, due_date_range) = parse_due_field(&meta, &node.source);
+                (due_date_time, due_date_range) = parse_due_field(&meta, &node.source, unreadable);
             }
             "completed_date" => {
-                (completed_date_time, completed_date_range) = parse_date_field(&meta, &node.source);
+                (completed_date_time, completed_date_range) =
+                    parse_date_field(&meta, &node.source, unreadable);
             }
             "created_date" => {
-                (created_date_time, created_date_range) = parse_date_field(&meta, &node.source);
+                (created_date_time, created_date_range) =
+                    parse_date_field(&meta, &node.source, unreadable);
             }
             "id" => {
                 if let Some(id_val) = get_prefixed_text(&meta, &node.source, '#') {
@@ -425,6 +429,7 @@ pub fn parse_action_recursive(
             Some(action_id),
             source_map,
             tag_index,
+            unreadable,
         )?);
     }
 
@@ -460,14 +465,38 @@ fn index_tag(
         .push(SourceRange::from_node(node));
 }
 
+/// Read a written time. One Core cannot read is reported, never dropped
+/// silently: the file is then not trusted, so nothing rewrites it and the time
+/// is lost (it names the time, and lint reports it as an error).
+fn read_time(
+    node: &tree_sitter::Node,
+    source: &str,
+    unreadable: &mut Vec<LintDiagnostic>,
+) -> Option<Bound> {
+    let text = get_node_text(node, source);
+    match text.parse() {
+        Ok(bound) => Some(bound),
+        Err(reason) => {
+            let reason: String = reason;
+            unreadable.push(LintDiagnostic::error(
+                "unreadable-time",
+                format!("unreadable time '{text}' ({reason})"),
+                SourceRange::from_node(node),
+            ));
+            None
+        }
+    }
+}
+
 /// Parse a date field (completed_date, created_date), as written, returning
 /// it and its source range
 fn parse_date_field(
     node: &tree_sitter::Node,
     source: &str,
+    unreadable: &mut Vec<LintDiagnostic>,
 ) -> (Option<Bound>, Option<SourceRange>) {
     if let Some(datetime_node) = node.child_by_field_name("datetime") {
-        let datetime = get_node_text(&datetime_node, source).parse().ok();
+        let datetime = read_time(&datetime_node, source, unreadable);
         let range = Some(SourceRange::from_node(node));
         (datetime, range)
     } else {
@@ -476,19 +505,19 @@ fn parse_date_field(
 }
 
 /// Parse the due window (`:end` or `:start/end`) returning it and its source range
-fn parse_due_field(node: &tree_sitter::Node, source: &str) -> (Option<Due>, Option<SourceRange>) {
-    let bound = |field| {
-        node.child_by_field_name(field)
-            .and_then(|n| get_node_text(&n, source).parse().ok())
-    };
-    match bound("end") {
-        Some(end) => (
-            Some(Due {
-                start: bound("start"),
-                end,
-            }),
-            Some(SourceRange::from_node(node)),
-        ),
+fn parse_due_field(
+    node: &tree_sitter::Node,
+    source: &str,
+    unreadable: &mut Vec<LintDiagnostic>,
+) -> (Option<Due>, Option<SourceRange>) {
+    let start = node
+        .child_by_field_name("start")
+        .and_then(|n| read_time(&n, source, unreadable));
+    let end = node
+        .child_by_field_name("end")
+        .and_then(|n| read_time(&n, source, unreadable));
+    match end {
+        Some(end) => (Some(Due { start, end }), Some(SourceRange::from_node(node))),
         None => (None, None),
     }
 }
@@ -499,19 +528,22 @@ fn parse_due_field(node: &tree_sitter::Node, source: &str) -> (Option<Due>, Opti
 fn parse_planned_field(
     node: &tree_sitter::Node,
     source: &str,
+    unreadable: &mut Vec<LintDiagnostic>,
 ) -> (Option<Planned>, Option<SourceRange>) {
-    let bound = |field| {
+    let mut bound = |field| {
         node.child_by_field_name(field)
-            .and_then(|n| get_node_text(&n, source).parse().ok())
+            .and_then(|n| read_time(&n, source, unreadable))
     };
     let minutes = node
         .child_by_field_name("duration")
         .and_then(|d| d.child_by_field_name("minutes"))
         .and_then(|m| get_node_text(&m, source).parse().ok());
-    let Some(start) = bound("start") else {
+    let start = bound("start");
+    let end = bound("end");
+    let Some(start) = start else {
         return (None, None);
     };
-    let planned = match (bound("end"), minutes) {
+    let planned = match (end, minutes) {
         (None, Some(minutes)) => Planned::from_minutes(start, minutes),
         (end, _) => Planned { start, end },
     };

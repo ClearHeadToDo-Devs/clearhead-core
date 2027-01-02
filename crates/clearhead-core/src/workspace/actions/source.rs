@@ -313,7 +313,13 @@ impl TryFrom<TreeWrapper> for ParsedDocument {
         for root_action in root.children(&mut cursor) {
             if root_action.kind() == "root_action" {
                 let wrapper = create_node_wrapper(root_action, value.source.clone());
-                match parse_action_recursive(wrapper, None, &mut source_map, &mut tag_index) {
+                match parse_action_recursive(
+                    wrapper,
+                    None,
+                    &mut source_map,
+                    &mut tag_index,
+                    &mut syntax_errors,
+                ) {
                     Ok(parsed_actions) => action_list.extend(parsed_actions),
                     Err(err) => {
                         syntax_errors.push(LintDiagnostic::error(
